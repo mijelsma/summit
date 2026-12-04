@@ -7072,6 +7072,42 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         WorkingHours::new(540, 1050)
     );
     assert!(backend.preferences.borrow()[&first].working_hours.is_none());
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("Unavailable", "Edit working hours…", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    backend.fail_next_save.set(true);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("save-notification-schedule", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("notification-schedule-error");
+        window.click("cancel-notification-schedule", cx);
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("Save failed", "Notification settings", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("disable-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!backend.preferences.borrow()[&second].enabled);
+    assert_eq!(
+        backend.preferences.borrow()[&second].working_hours,
+        WorkingHours::new(540, 1050)
+    );
 }
 
 fn choose_alert_menu(

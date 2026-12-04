@@ -239,10 +239,11 @@ impl WorkspaceConnection {
         }) else {
             return false;
         };
-        // A failed write keeps delivery quiet. Retry that exact action before a
-        // different setting can clear the failure and allow alerts again.
-        if alerts.failed_pause_expired()
-            || alerts.failed_change.is_some_and(|failed| failed != change)
+        // Retry the failed write before accepting an unrelated setting. Opting
+        // out is safe even if the earlier change could not be saved.
+        if change != MessageAlertChange::Enabled(false)
+            && (alerts.failed_pause_expired()
+                || alerts.failed_change.is_some_and(|failed| failed != change))
         {
             return false;
         }
@@ -407,6 +408,14 @@ impl WorkspaceConnection {
                     if connection.managed_account() != Some(&account) {
                         return;
                     }
+                    // Refresh a stale retry label instead of treating it as
+                    // consent to discard an expired pause and allow delivery.
+                    if connection.failed_message_alert_change() != failed_change
+                        || connection.failed_pause_expired() != expired
+                    {
+                        cx.notify();
+                        return;
+                    }
                     if expired {
                         connection.discard_expired_pause(&account, cx);
                     } else if let Some(change) = failed_change {
@@ -422,7 +431,7 @@ impl WorkspaceConnection {
                     }
                 })
             });
-        let disable = (resume && failed_change.is_none()).then(|| {
+        let disable = (enabled && (resume || failed_change.is_some())).then(|| {
             Button::new("disable-message-alerts")
                 .outline()
                 .label("Turn off alerts")
