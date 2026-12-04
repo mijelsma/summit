@@ -182,7 +182,7 @@ impl Render for DisplayNameDialog {
             ProfileError::RequestFailed if self.original.is_none() => {
                 "Couldn’t load your profile. Check your connection and try again."
             }
-            ProfileError::RequestFailed => {
+            ProfileError::RequestFailed | ProfileError::CachedPictureUnavailable => {
                 "Couldn’t save your display name. Your edit is still here."
             }
         });
