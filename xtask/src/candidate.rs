@@ -10,7 +10,7 @@ use std::{
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
-use super::{CheckError, cargo};
+use super::{cargo, check_error::CheckError};
 
 pub(super) const PACKAGE: &str = "matrix-workspace-shell";
 pub(super) const EXECUTABLE: &str = "matrix-workspace-client";
@@ -52,9 +52,7 @@ pub(super) fn extract_source(
             .stdin(stream),
     );
     let status = archive.wait()?;
-    if !status.success() {
-        return Err(CheckError::new("archive committed package source", status).into());
-    }
+    CheckError::check("archive committed package source", status)?;
     extracted
 }
 
@@ -215,17 +213,13 @@ pub(super) fn checksum(archive: &Path) -> Result<String, Box<dyn Error>> {
 pub(super) fn run_command(label: &str, command: &mut Command) -> Result<(), Box<dyn Error>> {
     println!("running {label}");
     let status = command.status()?;
-    if !status.success() {
-        return Err(CheckError::new(label, status).into());
-    }
+    CheckError::check(label, status)?;
     Ok(())
 }
 
 pub(super) fn output(label: &str, command: &mut Command) -> Result<String, Box<dyn Error>> {
     let output = command.stderr(Stdio::inherit()).output()?;
-    if !output.status.success() {
-        return Err(CheckError::new(label, output.status).into());
-    }
+    CheckError::check(label, output.status)?;
     Ok(String::from_utf8(output.stdout)?)
 }
 

@@ -9,9 +9,9 @@ use std::{
 use serde_json::Value;
 
 use crate::{
-    CheckError,
     candidate::{DISPLAY_NAME, EXECUTABLE, PACKAGE, package_version},
     cargo,
+    check_error::CheckError,
     package::{MacBundleSigning, assemble_mac_bundle},
     repository_root,
 };
@@ -82,9 +82,7 @@ fn build_executable(repository: &Path) -> Result<PathBuf, Box<dyn Error>> {
     let stdout = cargo.stdout.take().ok_or("missing Cargo build output")?;
     let executable = read_executable(BufReader::new(stdout));
     let status = cargo.wait()?;
-    if !status.success() {
-        return Err(CheckError::new("build the development executable", status).into());
-    }
+    CheckError::check("build the development executable", status)?;
     executable
 }
 

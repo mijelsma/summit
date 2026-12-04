@@ -1,4 +1,5 @@
 mod candidate;
+mod check_error;
 mod mac_dev;
 mod mac_icon;
 mod mac_release_configuration;
@@ -10,10 +11,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     env,
     error::Error,
-    fmt, fs,
+    fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+
+use check_error::CheckError;
 
 const WASM_TARGET: &str = "wasm32-unknown-unknown";
 const PROJECT_SKILLS: [&str; 7] = [
@@ -145,9 +148,7 @@ fn wasm() -> Result<(), Box<dyn Error>> {
     let installed = Command::new("rustup")
         .args(["target", "list", "--installed"])
         .output()?;
-    if !installed.status.success() {
-        return Err(CheckError::new("query installed Rust targets", installed.status).into());
-    }
+    CheckError::check("query installed Rust targets", installed.status)?;
 
     let targets = String::from_utf8(installed.stdout)?;
     if !targets.lines().any(|target| target == WASM_TARGET) {
@@ -179,9 +180,7 @@ fn architecture() -> Result<(), Box<dyn Error>> {
     let output = Command::new(cargo())
         .args(["metadata", "--format-version", "1", "--no-deps"])
         .output()?;
-    if !output.status.success() {
-        return Err(CheckError::new("read Cargo metadata", output.status).into());
-    }
+    CheckError::check("read Cargo metadata", output.status)?;
 
     let metadata: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     let packages = metadata["packages"]
@@ -307,38 +306,13 @@ fn run_cargo(label: &str, args: &[&str]) -> Result<(), Box<dyn Error>> {
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .status()?;
-    if !status.success() {
-        return Err(CheckError::new(label, status).into());
-    }
+    CheckError::check(label, status)?;
     Ok(())
 }
 
 fn cargo() -> String {
     env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned())
 }
-
-#[derive(Debug)]
-struct CheckError {
-    label: String,
-    status: std::process::ExitStatus,
-}
-
-impl CheckError {
-    fn new(label: impl Into<String>, status: std::process::ExitStatus) -> Self {
-        Self {
-            label: label.into(),
-            status,
-        }
-    }
-}
-
-impl fmt::Display for CheckError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{} failed with {}", self.label, self.status)
-    }
-}
-
-impl Error for CheckError {}
 
 #[cfg(test)]
 mod tests {
