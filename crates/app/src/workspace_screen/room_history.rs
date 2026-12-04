@@ -13,7 +13,9 @@ use matrix_workspace_core::{
     RoomHistoryError, RoomHistoryPage, RoomHistoryRequest, RoomTimeline,
 };
 
-use super::{TimelineRowLayout, WorkspaceScreen, conversation_width};
+use super::{
+    TimelineRowLayout, WorkspaceScreen, conversation_width, timeline_layout::TimelineLayoutCache,
+};
 use crate::{
     WorkspaceStatus,
     design::{
@@ -49,6 +51,7 @@ enum HistoryPhase {
 
 struct LoadedHistory {
     timeline: ConversationTimeline,
+    layout: TimelineLayoutCache,
     earlier: EarlierHistory,
     fetched_positions: HashSet<String>,
 }
@@ -89,6 +92,13 @@ impl RoomHistory {
         self.timeline().map_or(&[], ConversationTimeline::messages)
     }
 
+    pub(super) fn layout_cache(&self) -> Option<&TimelineLayoutCache> {
+        let HistoryPhase::Loaded(loaded) = &self.phase else {
+            return None;
+        };
+        Some(&loaded.layout)
+    }
+
     pub(super) fn timeline(&self) -> Option<&ConversationTimeline> {
         let HistoryPhase::Loaded(loaded) = &self.phase else {
             return None;
@@ -102,6 +112,7 @@ impl RoomHistory {
         };
         let changed = loaded.timeline.apply_edit(edit);
         if changed {
+            loaded.layout.invalidate();
             self.message_revision = self.message_revision.wrapping_add(1);
         }
         changed
@@ -159,8 +170,11 @@ impl RoomHistory {
             let affects_messages = affects_searchable_messages(&incoming);
             let timeline = &mut loaded.timeline;
             let changed = timeline.append(incoming);
-            if changed && affects_messages {
-                self.message_revision = self.message_revision.wrapping_add(1);
+            if changed {
+                loaded.layout.invalidate();
+                if affects_messages {
+                    self.message_revision = self.message_revision.wrapping_add(1);
+                }
             }
             return changed.then_some(timeline.messages().len());
         }
@@ -292,6 +306,7 @@ impl WorkspaceScreen {
                 }
                 HistoryPhase::Loaded(Box::new(LoadedHistory {
                     timeline,
+                    layout: TimelineLayoutCache::default(),
                     earlier: if source == MatrixDataSource::DeviceCache {
                         EarlierHistory::Cached { refresh: None }
                     } else {
@@ -379,6 +394,8 @@ impl WorkspaceScreen {
             live.history.message_revision = live.history.message_revision.wrapping_add(1);
         }
         let inserted = timeline.prepend(incoming);
+        // Overlapping pages can still update receipts, edits or reactions.
+        loaded.layout.invalidate();
         let Some(old_first_height) = old_first_height.filter(|_| inserted > 0) else {
             return;
         };
@@ -573,14 +590,7 @@ impl WorkspaceScreen {
                             self.history_recovery_action(cx),
                         )
                     }))
-                    .child(self.render_timeline(
-                        loaded.timeline.messages(),
-                        narrow,
-                        width,
-                        palette,
-                        window,
-                        cx,
-                    ))
+                    .child(self.render_timeline(narrow, width, palette, window, cx))
                     .into_any_element();
             }
             Some(HistoryPhase::Loaded(loaded))
@@ -645,6 +655,7 @@ mod tests {
         let mut history = RoomHistory::default();
         history.set_phase(HistoryPhase::Loaded(Box::new(LoadedHistory {
             timeline: ConversationTimeline::default(),
+            layout: TimelineLayoutCache::default(),
             earlier: EarlierHistory::Exhausted,
             fetched_positions: HashSet::new(),
         })));
