@@ -120,13 +120,14 @@ impl WorkspaceScreen {
         self.connection.as_ref()?.read(cx).authenticated_account()
     }
 
-    pub(super) fn is_selected_conversation(
+    pub(super) fn is_selected_conversation<'a>(
         &self,
-        account: &AuthenticatedAccount,
+        account: impl Into<Option<&'a AuthenticatedAccount>>,
         room_id: &str,
         cx: &App,
     ) -> bool {
-        self.active_account(cx) == Some(account)
+        self.can_show_conversations(cx)
+            && self.active_account(cx) == account.into()
             && self
                 .workspace
                 .selected_room()

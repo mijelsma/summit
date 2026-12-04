@@ -12,7 +12,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use matrix_workspace_core::{AuthenticatedAccount, Message};
+use matrix_workspace_core::{AuthenticatedAccount, Message, Room};
 
 use super::WorkspaceScreen;
 use crate::{
@@ -24,25 +24,22 @@ use crate::{
 };
 
 struct MessageSearch {
-    screen: WeakEntity<WorkspaceScreen>,
-    account: Option<AuthenticatedAccount>,
-    room_id: String,
     results: Entity<ListState<MessageResults>>,
     room_observer: Option<Subscription>,
     _events: Subscription,
 }
 
-struct SearchMessage {
-    event_id: String,
-    author: String,
-    excerpt: String,
-    content: String,
+struct MessageResults {
+    screen: WeakEntity<WorkspaceScreen>,
+    account: Option<AuthenticatedAccount>,
+    room_id: String,
+    matches: Vec<MessageMatch>,
+    query: String,
 }
 
-struct MessageResults {
-    messages: Vec<SearchMessage>,
-    matches: Vec<usize>,
-    searched: bool,
+struct MessageMatch {
+    event_id: String,
+    timeline_index: usize,
 }
 
 impl WorkspaceScreen {
@@ -56,7 +53,9 @@ impl WorkspaceScreen {
             .into_any_element()
     }
 
-    pub(super) fn room_overflow_trigger(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn room_overflow_trigger(&self, room: &Room, cx: &Context<Self>) -> AnyElement {
+        let room_id = room.id.clone();
+        let account = self.active_account(cx).cloned();
         let screen = cx.weak_entity();
         Button::new("room-overflow")
             .compact()
@@ -65,21 +64,39 @@ impl WorkspaceScreen {
             .tooltip("More conversation actions")
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 let details = screen.clone();
+                let details_account = account.clone();
+                let details_room = room_id.clone();
                 let copy = screen.clone();
+                let copy_account = account.clone();
+                let copy_room = room_id.clone();
                 menu.accessibility_label("More conversation actions")
                     .item(PopupMenuItem::new("Conversation details").on_click(
                         move |_, window, cx| {
                             let _ = details.update(cx, |screen, cx| {
-                                screen.set_conversation_view(ConversationView::Details, window, cx);
+                                if screen.is_selected_conversation(
+                                    details_account.as_ref(),
+                                    &details_room,
+                                    cx,
+                                ) {
+                                    screen.set_conversation_view(
+                                        ConversationView::Details,
+                                        window,
+                                        cx,
+                                    );
+                                }
                             });
                         },
                     ))
                     .item(
                         PopupMenuItem::new("Copy Matrix room ID").on_click(move |_, _, cx| {
                             if let Some(screen) = copy.upgrade()
-                                && let Some(room) = screen.read(cx).workspace.selected_room()
+                                && screen.read(cx).is_selected_conversation(
+                                    copy_account.as_ref(),
+                                    &copy_room,
+                                    cx,
+                                )
                             {
-                                cx.write_to_clipboard(ClipboardItem::new_string(room.id.clone()));
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy_room.clone()));
                             }
                         }),
                     )
@@ -109,9 +126,14 @@ impl WorkspaceScreen {
         let room_id = room.id.clone();
         let account = self.active_account(cx).cloned();
         let screen = cx.entity();
-        let results = MessageResults::new(self.searchable_messages(cx));
-        let search =
-            cx.new(|cx| MessageSearch::new(&screen, account, room_id, results, window, cx));
+        let results = MessageResults {
+            screen: screen.downgrade(),
+            account,
+            room_id,
+            matches: Vec::new(),
+            query: String::new(),
+        };
+        let search = cx.new(|cx| MessageSearch::new(&screen, results, window, cx));
         let focus = search.read(cx).results.read(cx).focus_handle(cx);
         window.open_dialog(cx, move |dialog, window, _| {
             let closing = search.clone();
@@ -131,8 +153,6 @@ impl WorkspaceScreen {
 impl MessageSearch {
     fn new(
         screen: &Entity<WorkspaceScreen>,
-        account: Option<AuthenticatedAccount>,
-        room_id: String,
         results: MessageResults,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -143,7 +163,7 @@ impl MessageSearch {
             window,
             |search, list, event, window, cx| match event {
                 ListEvent::Confirm(index) => {
-                    if let Some(message) = list.read(cx).delegate().result(index.row) {
+                    if let Some(message) = list.read(cx).delegate().matches.get(index.row) {
                         search.jump_to(message.event_id.clone(), window, cx);
                     }
                 }
@@ -152,27 +172,44 @@ impl MessageSearch {
             },
         );
         let room_observer = cx.observe_in(screen, window, |search, screen, window, cx| {
-            if !search.is_current(screen.read(cx), cx) {
+            if !search
+                .results
+                .read(cx)
+                .delegate()
+                .is_current(screen.read(cx), cx)
+            {
                 search.close(window, cx);
+                return;
             }
+            search.results.update(cx, |list, cx| {
+                let results = list.delegate();
+                if results.query.is_empty() {
+                    return;
+                }
+                let selected = list
+                    .selected_index()
+                    .and_then(|index| results.matches.get(index.row))
+                    .map(|hit| hit.event_id.clone());
+                // Resolve against current messages so edits and redactions also
+                // invalidate matches while the dialog is open.
+                list.delegate_mut().refresh_matches(cx);
+                let selection = selected.and_then(|selected| {
+                    let row = list
+                        .delegate()
+                        .matches
+                        .iter()
+                        .position(|hit| hit.event_id == selected)?;
+                    Some(IndexPath::new(row))
+                });
+                list.set_selected_index(selection, window, cx);
+                cx.notify();
+            });
         });
         Self {
-            screen: screen.downgrade(),
-            account,
-            room_id,
             results: list,
             room_observer: Some(room_observer),
             _events: events,
         }
-    }
-
-    fn is_current(&self, screen: &WorkspaceScreen, cx: &App) -> bool {
-        screen.can_show_conversations(cx)
-            && screen.active_account(cx) == self.account.as_ref()
-            && screen
-                .workspace
-                .selected_room()
-                .is_some_and(|room| room.id == self.room_id)
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -183,8 +220,12 @@ impl MessageSearch {
 
     fn jump_to(&mut self, event_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.close(window, cx);
-        let _ = self.screen.update(cx, |screen, cx| {
-            if self.is_current(screen, cx)
+        let results = self.results.read(cx).delegate();
+        let screen = results.screen.clone();
+        let room_id = results.room_id.clone();
+        let account = results.account.clone();
+        let _ = screen.update(cx, |screen, cx| {
+            if screen.is_selected_conversation(account.as_ref(), &room_id, cx)
                 && let Some(index) = screen
                     .searchable_messages(cx)
                     .iter()
@@ -209,28 +250,40 @@ impl Render for MessageSearch {
 }
 
 impl MessageResults {
-    fn new(messages: &[Message]) -> Self {
-        let messages = messages
-            .iter()
-            .rev()
-            .filter_map(|message| {
-                Some(SearchMessage {
-                    event_id: message.id.clone(),
-                    author: message.author_label().to_owned(),
-                    excerpt: message.excerpt()?,
-                    content: message.body().to_lowercase(),
-                })
-            })
-            .collect();
-        Self {
-            messages,
-            matches: Vec::new(),
-            searched: false,
-        }
+    fn is_current(&self, screen: &WorkspaceScreen, cx: &App) -> bool {
+        screen.is_selected_conversation(self.account.as_ref(), &self.room_id, cx)
     }
 
-    fn result(&self, row: usize) -> Option<&SearchMessage> {
-        self.messages.get(*self.matches.get(row)?)
+    fn messages<'a>(&self, cx: &'a App) -> &'a [Message] {
+        self.screen.upgrade().map_or(&[], |screen| {
+            let screen = screen.read(cx);
+            if self.is_current(screen, cx) {
+                screen.searchable_messages(cx)
+            } else {
+                &[]
+            }
+        })
+    }
+
+    fn matches_query(&self, message: &Message) -> bool {
+        !message.is_redacted() && message.body().to_lowercase().contains(&self.query)
+    }
+
+    fn refresh_matches(&mut self, cx: &App) {
+        self.matches = if self.query.is_empty() {
+            Vec::new()
+        } else {
+            self.messages(cx)
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(_, message)| self.matches_query(message))
+                .map(|(timeline_index, message)| MessageMatch {
+                    event_id: message.id.clone(),
+                    timeline_index,
+                })
+                .collect()
+        };
     }
 }
 
@@ -243,18 +296,8 @@ impl ListDelegate for MessageResults {
         window: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Task<()> {
-        let query = query.trim().to_lowercase();
-        self.searched = !query.is_empty();
-        self.matches.clear();
-        if self.searched {
-            self.matches.extend(
-                self.messages
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, message)| message.content.contains(&query))
-                    .map(|(index, _)| index),
-            );
-        }
+        self.query = query.trim().to_lowercase();
+        self.refresh_matches(cx);
         super::conversation_finder::select_first_search_result(
             |results| !results.matches.is_empty(),
             window,
@@ -278,21 +321,27 @@ impl ListDelegate for MessageResults {
         &mut self,
         index: IndexPath,
         _: &mut Window,
-        _: &mut Context<ListState<Self>>,
+        cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
-        let message = self.result(index.row)?;
+        let hit = self.matches.get(index.row)?;
+        let message = self.messages(cx).get(hit.timeline_index)?;
+        if message.id != hit.event_id || !self.matches_query(message) {
+            return None;
+        }
+        let author = message.author_label().to_owned();
+        let excerpt = message.excerpt()?;
         Some(
             ListItem::new(("message-search-result", index.row))
                 .h(px(dimension::CONVERSATION_ROW_NARROW))
-                .accessibility_label(format!("{}: {}", message.author, message.excerpt))
+                .accessibility_label(format!("{author}: {excerpt}"))
                 .child(
                     div()
                         .min_w_0()
                         .flex()
                         .gap(px(space::SM))
                         .text_size(px(typography::META))
-                        .child(div().flex_shrink_0().child(message.author.clone()))
-                        .child(div().min_w_0().truncate().child(message.excerpt.clone())),
+                        .child(div().flex_shrink_0().child(author))
+                        .child(div().min_w_0().truncate().child(excerpt)),
                 ),
         )
     }
@@ -307,7 +356,7 @@ impl ListDelegate for MessageResults {
             .test_support()
             .px(px(space::MD))
             .py(px(space::SM))
-            .child(if self.searched {
+            .child(if !self.query.is_empty() {
                 "No matching messages"
             } else {
                 "Type to search messages in this conversation"

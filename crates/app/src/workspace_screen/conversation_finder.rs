@@ -46,7 +46,6 @@ struct ConversationResults {
 
 pub(super) enum ConversationFinderTrigger {
     Sidebar,
-    ConversationHeader,
     TopBar,
 }
 
@@ -165,11 +164,6 @@ impl WorkspaceScreen {
                 scope.title(),
                 &self.conversation_finder_focus,
             ),
-            ConversationHeader => (
-                "header-conversation-search",
-                scope.title(),
-                &self.conversation_finder_focus,
-            ),
             TopBar => (
                 "top-bar-conversation-search",
                 "Search conversations",
@@ -181,38 +175,35 @@ impl WorkspaceScreen {
             .compact()
             .accessibility_label(label)
             .track_focus(focus)
-            .map(|button| match placement {
-                ConversationHeader => button.icon(IconName::Search),
-                Sidebar | TopBar => button
-                    .custom(
-                        ButtonCustomVariant::new(cx)
-                            .color(
-                                rgb(match placement {
-                                    TopBar => palette.nav_search,
-                                    _ => palette.nav_hover,
-                                })
-                                .into(),
-                            )
-                            .foreground(rgb(palette.nav_text).into())
-                            .hover(rgb(palette.nav_search).into())
-                            .active(rgb(palette.nav_hover).into()),
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .color(
+                        rgb(match placement {
+                            TopBar => palette.nav_search,
+                            Sidebar => palette.nav_hover,
+                        })
+                        .into(),
                     )
-                    .h(px(match placement {
-                        TopBar => dimension::WORKSPACE_TOP_BAR_ACTION,
-                        _ => dimension::HEADER_ACTION,
-                    }))
+                    .foreground(rgb(palette.nav_text).into())
+                    .hover(rgb(palette.nav_search).into())
+                    .active(rgb(palette.nav_hover).into()),
+            )
+            .h(px(match placement {
+                TopBar => dimension::WORKSPACE_TOP_BAR_ACTION,
+                Sidebar => dimension::HEADER_ACTION,
+            }))
+            .w_full()
+            .child(
+                div()
                     .w_full()
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(space::SM))
-                            .text_size(px(typography::META))
-                            .child(Icon::new(IconName::Search).size(px(typography::BODY)))
-                            .child(label),
-                    ),
-            })
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::SM))
+                    .text_size(px(typography::META))
+                    .child(Icon::new(IconName::Search).size(px(typography::BODY)))
+                    .child(div().min_w_0().truncate().child(label)),
+            )
             .on_click(cx.listener(move |screen, _, window, cx| {
                 action_focus.focus(window, cx);
                 screen.open_conversation_finder(scope, window, cx);
