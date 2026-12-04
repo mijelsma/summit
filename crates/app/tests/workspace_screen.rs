@@ -674,6 +674,7 @@ fn searches_messages_in_only_the_selected_conversation(cx: &mut TestAppContext) 
         window.render_frame(cx);
         assert!(window.try_find("room-message-search-dialog").is_none());
         assert_eq!(window.find("workspace-heading").label(), Some("#product"));
+        assert_eq!(window.find("room-message-search").focused(), Some(true));
     })
     .unwrap();
 }
@@ -745,6 +746,7 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
             window.find("conversation-messages-tab").selected(),
             Some(true)
         );
+        assert_eq!(window.find("timeline").focused(), Some(true));
         let target = window.find(("message-content", 0usize)).bounds();
         let timeline = window.find("timeline").bounds();
         assert!(target.top() >= timeline.top() && target.bottom() <= timeline.bottom());

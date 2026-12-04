@@ -49,7 +49,11 @@ impl WorkspaceScreen {
             .icon(IconName::Search)
             .accessibility_label("Search this conversation")
             .tooltip("Search this conversation")
-            .on_click(cx.listener(|screen, _, window, cx| screen.open_message_search(window, cx)))
+            .track_focus(&self.room_search_focus)
+            .on_click(cx.listener(|screen, _, window, cx| {
+                screen.room_search_focus.focus(window, cx);
+                screen.open_message_search(window, cx);
+            }))
             .into_any_element()
     }
 
@@ -233,6 +237,9 @@ impl MessageSearch {
             {
                 screen.set_conversation_view(ConversationView::Messages, window, cx);
                 screen.scroll_to_message(index);
+                if screen.live_rooms.is_some() {
+                    screen.timeline_focus.focus(window, cx);
+                }
                 cx.notify();
             }
         });
