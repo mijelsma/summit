@@ -687,7 +687,22 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
         room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
     adapter.history.borrow_mut().push_back((
         "!studio:example.org",
-        Box::pin(async { Ok(history_fixture_page(0..45, None)) }),
+        Box::pin(async { Ok(history_fixture_page(45..90, Some("before-45"))) }),
+    ));
+    let earlier_ready = Rc::new(Cell::new(false));
+    let earlier_waiting = Rc::new(Cell::new(None));
+    let ready = earlier_ready.clone();
+    let waiter = earlier_waiting.clone();
+    adapter.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(poll_fn(move |cx| {
+            if ready.get() {
+                Poll::Ready(Ok(history_fixture_page(0..45, None)))
+            } else {
+                waiter.set(Some(cx.waker().clone()));
+                Poll::Pending
+            }
+        })),
     ));
     let released = Rc::new(Cell::new(false));
     let waiting = Rc::new(Cell::new(None));
@@ -705,7 +720,7 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
                 timelines: vec![RoomTimelineUpdate {
                     room_id: "!studio:example.org".into(),
                     timeline: RoomTimeline {
-                        redactions: vec!["$history-entry-0".into()],
+                        redactions: vec!["$history-entry-45".into()],
                         ..RoomTimeline::default()
                     },
                 }],
@@ -720,6 +735,21 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find(("message-content", 44usize)).is_some());
+        window.scroll(
+            "timeline",
+            ScrollDelta::Pixels(point(px(0.), px(25_000.))),
+            cx,
+        );
+        assert!(window.try_find("earlier-history-loading").is_some());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.scroll(
+            "timeline",
+            ScrollDelta::Pixels(point(px(0.), px(-25_000.))),
+            cx,
+        );
         assert!(window.try_find(("message-content", 0usize)).is_none());
         window.click("conversation-details-tab", cx);
         window.render_frame(cx);
@@ -728,14 +758,29 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
-        window.input("History entry 0", cx);
+        window.input("History entry 45", cx);
     })
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find(("message-search-result", 0usize)).is_some());
-        window.press("enter", cx);
+        // Unlike TestWindowExt::press, this dispatch leaves the pending
+        // reveal unapplied until after the earlier page is delivered.
+        window.dispatch_event(
+            gpui_kit::KeyDownEvent {
+                keystroke: gpui_kit::Keystroke::parse("enter").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        earlier_ready.set(true);
+        earlier_waiting
+            .take()
+            .expect("earlier history is pending")
+            .wake();
     })
     .unwrap();
     cx.run_until_parked();
@@ -747,7 +792,7 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
             Some(true)
         );
         assert_eq!(window.find("timeline").focused(), Some(true));
-        let target = window.find(("message-content", 0usize)).bounds();
+        let target = window.find(("message-content", 45usize)).bounds();
         let timeline = window.find("timeline").bounds();
         assert!(target.top() >= timeline.top() && target.bottom() <= timeline.bottom());
         window.click("room-message-search", cx);
@@ -755,7 +800,7 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
-        window.input("History entry 0", cx);
+        window.input("History entry 45", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -776,7 +821,7 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
         assert!(window.try_find(("message-search-result", 0usize)).is_none());
         assert_eq!(
             window.find_by_label("Search loaded messages").value(),
-            Some("History entry 0")
+            Some("History entry 45")
         );
         window.press("enter", cx);
         window.render_frame(cx);
