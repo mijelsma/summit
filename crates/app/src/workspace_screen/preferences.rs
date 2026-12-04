@@ -1,6 +1,6 @@
 use gpui_kit::{
     AnyElement, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
-    Subscription, TestSupportExt as _, Window, actions,
+    Subscription, TestSupportExt as _, WeakEntity, Window, actions,
     assets::IconName,
     component::{
         ActiveTheme as _, Selectable as _, WindowExt as _,
@@ -59,11 +59,13 @@ struct PreferencesDialog {
     appearance: Entity<AppearanceSettings>,
     connection: Option<Entity<WorkspaceConnection>>,
     conversation_notifications: Option<Entity<ConversationNotifications>>,
-    first_category: FocusHandle,
-    second_category: FocusHandle,
+    appearance_category: FocusHandle,
+    notifications_category: FocusHandle,
     back: FocusHandle,
+    sidebar_workspace: Option<WeakEntity<WorkspaceScreen>>,
     _account: Option<Subscription>,
     _notification_rules: Option<Subscription>,
+    _resize: Subscription,
 }
 
 impl WorkspaceScreen {
@@ -107,6 +109,10 @@ impl WorkspaceScreen {
         if window.has_active_dialog(cx) {
             return;
         }
+        let sidebar_workspace = self
+            .preferences_focus
+            .is_focused(window)
+            .then(|| cx.weak_entity());
         let dialog = cx.new(|cx| {
             let connection = self.connection.clone();
             let account = connection.as_ref().map(|connection| {
@@ -116,32 +122,33 @@ impl WorkspaceScreen {
             let notification_rules = conversation_notifications
                 .as_ref()
                 .map(|rules| cx.observe(rules, |_: &mut PreferencesDialog, _, cx| cx.notify()));
+            let resize = cx.observe_window_bounds(window, PreferencesDialog::window_resized);
             PreferencesDialog {
-                category: None,
+                category: (!is_compact(window)).then_some(Category::Appearance),
                 appearance: self.appearance.clone(),
                 connection,
                 conversation_notifications,
-                first_category: cx.focus_handle(),
-                second_category: cx.focus_handle(),
+                appearance_category: cx.focus_handle(),
+                notifications_category: cx.focus_handle(),
                 back: cx.focus_handle(),
+                sidebar_workspace,
                 _account: account,
                 _notification_rules: notification_rules,
+                _resize: resize,
             }
         });
         if let Some(category) = category {
-            dialog.update(cx, |dialog, cx| dialog.select_category(category, cx));
+            dialog.update(cx, |settings, cx| settings.select_category(category, cx));
         }
         let settings = dialog.read(cx);
-        let focus =
-            if category.is_some() && window.viewport_size().width < px(breakpoint::NARROW) {
-                &settings.back
-            } else if category == Some(Category::Notifications) {
-                &settings.second_category
-            } else {
-                &settings.first_category
-            }
-            .clone();
+        let focus = if category.is_some() && is_compact(window) {
+            &settings.back
+        } else {
+            settings.category_focus(category.unwrap_or(Category::Appearance))
+        }
+        .clone();
         window.open_dialog(cx, move |surface, window, _| {
+            let closing = dialog.clone();
             surface
                 .title("Preferences")
                 .width(px(dimension::PREFERENCES_WIDTH))
@@ -149,13 +156,29 @@ impl WorkspaceScreen {
                 // This dialog has no confirmation action. Enter belongs to
                 // whichever settings control has focus.
                 .keyboard(false)
+                .on_close(move |_, window, cx| {
+                    closing.update(cx, |settings, cx| {
+                        settings.restore_compact_focus(window, cx)
+                    });
+                })
                 .child(dialog.clone())
         });
         focus.focus(window, cx);
     }
 }
 
+fn is_compact(window: &Window) -> bool {
+    window.viewport_size().width < px(breakpoint::NARROW)
+}
+
 impl PreferencesDialog {
+    fn category_focus(&self, category: Category) -> &FocusHandle {
+        match category {
+            Category::Appearance => &self.appearance_category,
+            Category::Notifications => &self.notifications_category,
+        }
+    }
+
     fn select_category(&mut self, category: Category, cx: &mut Context<Self>) {
         self.category = Some(category);
         if category == Category::Notifications
@@ -167,21 +190,54 @@ impl PreferencesDialog {
         }
         cx.notify();
     }
+
+    fn restore_compact_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if is_compact(window)
+            && let Some(workspace) = self
+                .sidebar_workspace
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+            && !workspace.read(cx).narrow_navigation.is_open
+        {
+            // Return to the visible entry point when the sidebar is hidden.
+            let trigger = workspace.read(cx).narrow_navigation.trigger_focus.clone();
+            trigger.focus(window, cx);
+        }
+    }
+
+    fn window_resized(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if is_compact(window) {
+            if self.category.is_some()
+                && (self.appearance_category.is_focused(window)
+                    || self.notifications_category.is_focused(window))
+            {
+                // The category list disappears when the compact page is open.
+                self.back.focus(window, cx);
+            }
+        } else {
+            let category = *self.category.get_or_insert(Category::Appearance);
+            if self.back.is_focused(window) {
+                self.category_focus(category).focus(window, cx);
+            }
+        }
+        cx.notify();
+    }
 }
 
 impl Render for PreferencesDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let compact = window.viewport_size().width < px(breakpoint::NARROW);
+        let compact = is_compact(window);
         let palette = color::for_dark_mode(cx.theme().is_dark());
-        let selected = self.category.or((!compact).then_some(Category::Appearance));
+        let selected = self.category;
         div()
             .id("preferences-content")
             .test_support()
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, cx| {
+            .on_key_down(cx.listener(|settings, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     window.prevent_default();
                     cx.stop_propagation();
                     window.close_dialog(cx);
+                    settings.restore_compact_focus(window, cx);
                 }
             }))
             .min_w_0()
@@ -209,10 +265,7 @@ impl Render for PreferencesDialog {
                                     .icon(category.icon())
                                     .label(category.label())
                                     .selected(selected == Some(category))
-                                    .track_focus(match category {
-                                        Category::Appearance => &self.first_category,
-                                        Category::Notifications => &self.second_category,
-                                    })
+                                    .track_focus(self.category_focus(category))
                                     .on_click(cx.listener(move |settings, _, window, cx| {
                                         settings.select_category(category, cx);
                                         if compact {
@@ -240,12 +293,10 @@ impl Render for PreferencesDialog {
                                 .label("All preferences")
                                 .track_focus(&self.back)
                                 .on_click(cx.listener(|settings, _, window, cx| {
-                                    let focus = match settings.category.take() {
-                                        Some(Category::Notifications) => &settings.second_category,
-                                        _ => &settings.first_category,
-                                    };
-                                    focus.focus(window, cx);
-                                    cx.notify();
+                                    if let Some(category) = settings.category.take() {
+                                        settings.category_focus(category).focus(window, cx);
+                                        cx.notify();
+                                    }
                                 })),
                         )
                     })
