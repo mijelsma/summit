@@ -86,14 +86,9 @@ impl SavedWorkspaceThumbnail {
             .read_account_artifact(&self.store_id, AccountArtifact::WorkspaceThumbnail)
             .await;
         let usable = match stored {
-            Ok(bytes) => bytes
-                .and_then(|bytes| {
-                    workspace_thumbnail_record::restore(
-                        bytes,
-                        workspace_thumbnail_record::unix_seconds(),
-                    )
-                })
-                .is_some(),
+            // The wall clock can move in either direction. A parseable record
+            // might become visible again even if its timestamp is outside today's window.
+            Ok(bytes) => bytes.and_then(workspace_thumbnail_record::read).is_some(),
             Err(SessionPersistenceError::Corrupt) => false,
             Err(_) => true,
         };

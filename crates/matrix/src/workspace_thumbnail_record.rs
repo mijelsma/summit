@@ -11,12 +11,15 @@ pub(crate) fn store(thumb: WorkspaceThumbnail, now: u64) -> Vec<u8> {
 }
 
 pub(crate) fn restore(record: Vec<u8>, now: u64) -> Option<WorkspaceThumbnail> {
+    let (timestamp, thumbnail) = read(record)?;
+    let age = now.checked_sub(timestamp)?;
+    (age < MAX_AGE_SECONDS).then_some(thumbnail)
+}
+
+pub(crate) fn read(record: Vec<u8>) -> Option<(u64, WorkspaceThumbnail)> {
     let (timestamp, bytes) = record.split_first_chunk::<TIMESTAMP_BYTES>()?;
-    let age = now.checked_sub(u64::from_be_bytes(*timestamp))?;
-    if age >= MAX_AGE_SECONDS {
-        return None;
-    }
-    WorkspaceThumbnail::from_png(bytes.to_vec())
+    let thumbnail = WorkspaceThumbnail::from_png(bytes.to_vec())?;
+    Some((u64::from_be_bytes(*timestamp), thumbnail))
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -40,9 +43,10 @@ mod tests {
     fn ignores_expired_future_and_malformed_records() {
         let thumbnail = WorkspaceThumbnail::from_png(b"\x89PNG\r\n\x1a\nfixture".to_vec()).unwrap();
         let stored = store(thumbnail.clone(), 100);
-        assert_eq!(restore(stored.clone(), 101), Some(thumbnail));
+        assert_eq!(restore(stored.clone(), 101), Some(thumbnail.clone()));
         assert_eq!(restore(stored.clone(), 99), None);
-        assert_eq!(restore(stored, 100 + MAX_AGE_SECONDS), None);
+        assert_eq!(restore(stored.clone(), 100 + MAX_AGE_SECONDS), None);
+        assert_eq!(read(stored), Some((100, thumbnail)));
         assert_eq!(restore(vec![1; 16], 101), None);
     }
 }
