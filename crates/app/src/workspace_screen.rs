@@ -1167,6 +1167,70 @@ fn timeline_row_height(
 mod tests {
     use super::*;
 
+    #[gpui_kit::test]
+    fn resolves_a_queued_message_reveal_after_rows_shift(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Bounds, WindowBounds, WindowOptions, test::TestWindowExt as _};
+        use matrix_workspace_core::{AppearancePreference, AppearanceStorageFuture};
+
+        struct PreviewAppearance;
+
+        impl AppearancePreferenceStore for PreviewAppearance {
+            fn load(&self) -> AppearanceStorageFuture<AppearancePreference> {
+                Box::pin(async { Ok(AppearancePreference::System) })
+            }
+
+            fn save(&self, _: AppearancePreference) -> AppearanceStorageFuture<()> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let (handle, screen) = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: point(px(0.), px(0.)),
+                        size: size(px(1180.), px(780.)),
+                    })),
+                    ..WindowOptions::default()
+                },
+                cx,
+                |window, cx| {
+                    cx.new(|cx| WorkspaceScreen::preview(Rc::new(PreviewAppearance), window, cx))
+                },
+            )
+            .unwrap()
+        });
+        let message = |index| {
+            Message::new(
+                format!("event-{index}"),
+                "Fixture",
+                "09:12",
+                "Synthetic history",
+            )
+        };
+        cx.update_window(handle, |_, window, cx| {
+            screen.update(cx, |screen, cx| {
+                let mut room = screen.workspace.selected_room().unwrap().clone();
+                room.messages = (40..80).map(message).collect();
+                screen.workspace.upsert_room(room.clone());
+                screen.reveal_message("event-40".into(), window, cx);
+                // Simulate older history arriving in the same frame as the reveal.
+                room.messages.splice(..0, (0..40).map(message));
+                screen.workspace.upsert_room(room);
+            });
+            window.render_frame(cx);
+            let target = window
+                .try_find(("message-content", 40usize))
+                .expect("the selected event is now row 40");
+            let timeline = window.find("timeline").bounds();
+            assert!(target.bounds().top() >= timeline.top());
+            assert!(target.bounds().bottom() <= timeline.bottom());
+            assert!(window.try_find(("message-content", 0usize)).is_none());
+        })
+        .unwrap();
+    }
+
     #[test]
     fn message_rows_grow_for_longer_content_and_narrow_widths() {
         let message = Message::new("id", "Maya Chen", "09:12", "a".repeat(150));
