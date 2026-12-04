@@ -26,6 +26,7 @@ use crate::{
 struct MessageSearch {
     results: Entity<ListState<MessageResults>>,
     room_observer: Option<Subscription>,
+    message_revision: Option<u64>,
     _events: Subscription,
 }
 
@@ -126,7 +127,11 @@ impl WorkspaceScreen {
             matches: Vec::new(),
             query: String::new(),
         };
-        let search = cx.new(|cx| MessageSearch::new(&screen, results, window, cx));
+        let message_revision = self
+            .current_live_rooms(cx)
+            .map(|live| live.history.message_revision());
+        let search =
+            cx.new(|cx| MessageSearch::new(&screen, results, message_revision, window, cx));
         let focus = search.read(cx).results.read(cx).focus_handle(cx);
         window.open_dialog(cx, move |dialog, window, _| {
             let closing = search.clone();
@@ -147,6 +152,7 @@ impl MessageSearch {
     fn new(
         screen: &Entity<WorkspaceScreen>,
         results: MessageResults,
+        message_revision: Option<u64>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -174,6 +180,14 @@ impl MessageSearch {
                 search.close(window, cx);
                 return;
             }
+            let revision = screen
+                .read(cx)
+                .current_live_rooms(cx)
+                .map(|live| live.history.message_revision());
+            if search.message_revision == revision {
+                return;
+            }
+            search.message_revision = revision;
             search.results.update(cx, |list, cx| {
                 let results = list.delegate();
                 if results.query.is_empty() {
@@ -201,6 +215,7 @@ impl MessageSearch {
         Self {
             results: list,
             room_observer: Some(room_observer),
+            message_revision,
             _events: events,
         }
     }

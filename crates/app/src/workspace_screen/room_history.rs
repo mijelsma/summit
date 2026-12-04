@@ -31,6 +31,7 @@ pub(super) struct MessageReveal {
 #[derive(Default)]
 pub(super) struct RoomHistory {
     request_id: u64,
+    message_revision: u64,
     phase: HistoryPhase,
     awaiting_history: HashMap<String, Vec<RoomTimeline>>,
 }
@@ -67,6 +68,15 @@ impl EarlierHistory {
 }
 
 impl RoomHistory {
+    pub(super) fn message_revision(&self) -> u64 {
+        self.message_revision
+    }
+
+    fn set_phase(&mut self, phase: HistoryPhase) {
+        self.phase = phase;
+        self.message_revision = self.message_revision.wrapping_add(1);
+    }
+
     pub(super) fn is_cached(&self) -> bool {
         matches!(&self.phase, HistoryPhase::Loaded(loaded) if matches!(loaded.earlier, EarlierHistory::Cached { .. }))
     }
@@ -90,7 +100,11 @@ impl RoomHistory {
         let HistoryPhase::Loaded(loaded) = &mut self.phase else {
             return false;
         };
-        loaded.timeline.apply_edit(edit)
+        let changed = loaded.timeline.apply_edit(edit);
+        if changed {
+            self.message_revision = self.message_revision.wrapping_add(1);
+        }
+        changed
     }
 
     pub(super) fn clear(&mut self) {
@@ -99,7 +113,7 @@ impl RoomHistory {
     }
 
     pub(super) fn clear_selection(&mut self) {
-        self.phase = HistoryPhase::Idle;
+        self.set_phase(HistoryPhase::Idle);
     }
 
     pub(super) fn clear_pending_encryption_warning(&mut self, room_id: &str) {
@@ -142,10 +156,13 @@ impl RoomHistory {
                     .or_default()
                     .push(incoming.clone());
             }
+            let affects_messages = affects_searchable_messages(&incoming);
             let timeline = &mut loaded.timeline;
-            return timeline
-                .append(incoming)
-                .then_some(timeline.messages().len());
+            let changed = timeline.append(incoming);
+            if changed && affects_messages {
+                self.message_revision = self.message_revision.wrapping_add(1);
+            }
+            return changed.then_some(timeline.messages().len());
         }
         self.awaiting_history
             .entry(room_id.to_owned())
@@ -153,6 +170,10 @@ impl RoomHistory {
             .push(incoming);
         None
     }
+}
+
+fn affects_searchable_messages(timeline: &RoomTimeline) -> bool {
+    !timeline.messages.is_empty() || !timeline.edits.is_empty() || !timeline.redactions.is_empty()
 }
 
 impl WorkspaceScreen {
@@ -231,7 +252,8 @@ impl WorkspaceScreen {
             *refresh = Some(task);
         } else {
             self.timeline_scroll = gpui_kit::base::VirtualListScrollHandle::new();
-            live.history.phase = HistoryPhase::Loading { _task: task };
+            live.history
+                .set_phase(HistoryPhase::Loading { _task: task });
         }
         cx.notify();
     }
@@ -293,7 +315,7 @@ impl WorkspaceScreen {
             }
             _ => None,
         };
-        live.history.phase = phase;
+        live.history.set_phase(phase);
         if let Some(anchor) = anchor {
             self.scroll_to_message(anchor);
         }
@@ -353,6 +375,9 @@ impl WorkspaceScreen {
         };
         let old_first_height = (!timeline.messages().is_empty())
             .then(|| height(timeline, 0, None, &timeline.public_readers_by_event()));
+        if affects_searchable_messages(&incoming) {
+            live.history.message_revision = live.history.message_revision.wrapping_add(1);
+        }
         let inserted = timeline.prepend(incoming);
         let Some(old_first_height) = old_first_height.filter(|_| inserted > 0) else {
             return;
@@ -608,5 +633,49 @@ impl WorkspaceScreen {
             .children(has_earlier.then(|| self.render_earlier_history(palette, cx)))
             .child(workspace_empty_state(state, palette))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_revision_ignores_metadata_and_tracks_message_updates() {
+        let mut history = RoomHistory::default();
+        history.set_phase(HistoryPhase::Loaded(Box::new(LoadedHistory {
+            timeline: ConversationTimeline::default(),
+            earlier: EarlierHistory::Exhausted,
+            fetched_positions: HashSet::new(),
+        })));
+        let opened = history.message_revision();
+        assert_eq!(
+            history.record_update(
+                "room",
+                true,
+                RoomTimeline {
+                    has_unavailable_encrypted_events: true,
+                    ..RoomTimeline::default()
+                }
+            ),
+            Some(0)
+        );
+        assert_eq!(history.message_revision(), opened);
+        history.record_sent(
+            "room",
+            true,
+            Message::new("one", "Fixture", "09:12", "Synthetic"),
+        );
+        let received = history.message_revision();
+        assert_ne!(received, opened);
+        history.record_update(
+            "room",
+            true,
+            RoomTimeline {
+                redactions: vec!["one".into()],
+                ..RoomTimeline::default()
+            },
+        );
+        assert_ne!(history.message_revision(), received);
     }
 }

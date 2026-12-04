@@ -831,6 +831,67 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
 }
 
 #[gpui_kit::test]
+fn revealing_an_older_search_result_keeps_new_messages_unread(cx: &mut TestAppContext) {
+    let adapter = room_requests([Box::pin(async {
+        let mut room = joined_channel();
+        room.read_state.unread_count = 1;
+        Ok(vec![room])
+    }) as FixtureRoomListFuture]);
+    adapter.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(async { Ok(history_fixture_page(0..45, None)) }),
+    ));
+    adapter
+        .read_receipts
+        .borrow_mut()
+        .push_back(Box::pin(async { Ok(()) }));
+    let window = open_restored_workspace(cx, adapter.clone());
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.activate_window();
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.is_window_active());
+        assert!(window.try_find(("message-content", 44usize)).is_some());
+        assert!(adapter.marked_read.borrow().is_empty());
+        window.click("conversation-details-tab", cx);
+        window.click("room-message-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.input("History entry 0", cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_keystroke(gpui_kit::Keystroke::parse("enter").unwrap(), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("message-content", 0usize)).is_some());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(adapter.marked_read.borrow().is_empty());
+    cx.update_window(window, |_, window, cx| {
+        window.press("end", cx);
+        window.simulate_next_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        adapter.marked_read.borrow().as_slice(),
+        [("!studio:example.org".into(), "$history-entry-44".into())],
+    );
+}
+
+#[gpui_kit::test]
 fn the_pencil_and_create_menu_share_the_new_message_chooser(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let window = open_test_workspace(
