@@ -1,12 +1,123 @@
-use std::{collections::HashMap, time::Duration};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
-use gpui_kit::{Pixels, SharedString, TextRun, Window, px};
-use matrix_workspace_core::Message;
+use gpui_kit::{Font, Pixels, SharedString, Size, TextRun, Window, px, size};
+use matrix_workspace_core::{ConversationTimeline, MemberAvatar, Message, RoomReadState};
 
-use crate::design::{
-    components::{MessageHeader, message_body_width},
-    tokens::{dimension, space, typography},
+use crate::{
+    MessageExtras,
+    design::{
+        components::{MessageHeader, message_body_width},
+        tokens::{dimension, space, typography},
+    },
 };
+
+#[derive(Default)]
+pub(super) struct TimelineLayoutCache {
+    current: RefCell<Option<(TimelineLayoutKey, Rc<TimelineLayout>)>>,
+}
+
+#[derive(PartialEq)]
+pub(super) struct TimelineLayoutKey {
+    pub(super) room_id: String,
+    pub(super) read_state: Option<RoomReadState>,
+    pub(super) width: Pixels,
+    pub(super) narrow: bool,
+    pub(super) font: Font,
+}
+
+/// Derived geometry for one history and viewport. The message content stays with
+/// its existing owner and is only cloned for the rows that GPUI mounts.
+pub(super) struct TimelineLayout {
+    pub(super) rows: Vec<TimelineRowLayout>,
+    pub(super) sizes: Rc<Vec<Size<Pixels>>>,
+    pub(super) height: Pixels,
+    pub(super) author_avatars: HashMap<String, Option<MemberAvatar>>,
+}
+
+impl TimelineLayoutCache {
+    pub(super) fn invalidate(&mut self) {
+        self.current.get_mut().take();
+    }
+
+    pub(super) fn prepare(
+        &self,
+        key: TimelineLayoutKey,
+        timeline: Option<&ConversationTimeline>,
+        messages: &[Message],
+        extras: &HashMap<String, MessageExtras>,
+        window: &Window,
+    ) -> Rc<TimelineLayout> {
+        let mut current = self.current.borrow_mut();
+        if let Some((cached_key, layout)) = current.as_ref()
+            && cached_key == &key
+        {
+            return layout.clone();
+        }
+        let layout = Rc::new(TimelineLayout::measure(
+            &key, timeline, messages, extras, window,
+        ));
+        *current = Some((key, layout.clone()));
+        layout
+    }
+}
+
+impl TimelineLayout {
+    fn measure(
+        key: &TimelineLayoutKey,
+        timeline: Option<&ConversationTimeline>,
+        messages: &[Message],
+        extras: &HashMap<String, MessageExtras>,
+        window: &Window,
+    ) -> Self {
+        let unread_index = key
+            .read_state
+            .as_ref()
+            .and_then(|state| state.first_unread_index(messages));
+        let readers_by_event = timeline
+            .map(ConversationTimeline::public_readers_by_event)
+            .unwrap_or_default();
+        let mut author_avatars = HashMap::new();
+        if timeline.is_some() {
+            // The newest observed membership is authoritative, including a removed avatar.
+            for message in messages.iter().rev() {
+                if !author_avatars.contains_key(&message.sender) {
+                    author_avatars.insert(message.sender.clone(), message.author_avatar().cloned());
+                }
+            }
+        }
+        let mut rows = Vec::with_capacity(messages.len());
+        let mut sizes = Vec::with_capacity(messages.len() + usize::from(timeline.is_some()));
+        if timeline.is_some() {
+            sizes.push(size(key.width, px(dimension::HISTORY_CONTROL_ROW)));
+        }
+        for (index, message) in messages.iter().enumerate() {
+            let row = TimelineRowLayout::for_message(
+                message,
+                index.checked_sub(1).map(|previous| &messages[previous]),
+                unread_index == Some(index),
+                &readers_by_event,
+            );
+            let height = super::timeline_message_height(
+                message,
+                extras,
+                key.narrow,
+                key.width,
+                timeline.is_some_and(|timeline| timeline.has_reactions(&message.id)),
+                &row,
+                window,
+            );
+            sizes.push(size(key.width, height));
+            rows.push(row);
+        }
+        let height = sizes.iter().fold(px(0.), |total, row| total + row.height);
+        Self {
+            rows,
+            sizes: Rc::new(sizes),
+            height,
+            author_avatars,
+        }
+    }
+}
 
 pub(super) struct TimelineRowLayout {
     pub(super) header: MessageHeader,
@@ -126,6 +237,58 @@ mod tests {
         let time = MessageTimestamp::new("12:00 UTC".into(), "12:00".into())
             .with_calendar_time(seconds * 1000, date.into());
         Message::new(id, sender, time, "Synthetic message")
+    }
+
+    #[gpui_kit::test]
+    fn reuses_timeline_geometry_until_layout_inputs_or_history_change(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (_, cx) = cx.add_window_view(|_, _| gpui_kit::EmptyView);
+        cx.update(|window, _| {
+            let mut cache = TimelineLayoutCache::default();
+            let mut timeline = ConversationTimeline::default();
+            timeline.append(matrix_workspace_core::RoomTimeline {
+                messages: vec![
+                    message("$1", "@alex:example.org", 0, "Today"),
+                    message("$2", "@alex:example.org", 60, "Today"),
+                ],
+                ..Default::default()
+            });
+            let key = |width, read_state, font| TimelineLayoutKey {
+                room_id: "!work:example.org".into(),
+                width: px(width),
+                narrow: width < 720.,
+                read_state,
+                font,
+            };
+            let extras = HashMap::new();
+            let prepare = |cache: &TimelineLayoutCache, key| {
+                cache.prepare(key, Some(&timeline), timeline.messages(), &extras, window)
+            };
+            let font = window.text_style().font();
+            let wide = prepare(&cache, key(800., None, font.clone()));
+            let same = prepare(&cache, key(800., None, font.clone()));
+            assert!(Rc::ptr_eq(&wide, &same));
+            assert_eq!(wide.rows[1].header, MessageHeader::Continuation);
+            let narrow = prepare(&cache, key(360., None, font.clone()));
+            assert_eq!(narrow.sizes[0].width, px(360.));
+            let unread_state = RoomReadState {
+                unread_count: 1,
+                marker: Some("$1".into()),
+            };
+            let unread = prepare(&cache, key(360., Some(unread_state.clone()), font));
+            assert!(unread.rows[1].unread);
+            assert_eq!(unread.rows[1].header, MessageHeader::Full);
+            let monospace = gpui_kit::font("monospace");
+            let different_font = prepare(
+                &cache,
+                key(360., Some(unread_state.clone()), monospace.clone()),
+            );
+            assert!(!Rc::ptr_eq(&unread, &different_font));
+            cache.invalidate();
+            let refreshed = prepare(&cache, key(360., Some(unread_state), monospace));
+            assert!(!Rc::ptr_eq(&different_font, &refreshed));
+        });
     }
 
     #[test]
