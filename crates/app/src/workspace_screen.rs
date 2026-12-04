@@ -8,6 +8,7 @@ mod conversation_dialog;
 mod conversation_finder;
 mod conversation_message_search;
 mod conversation_notifications;
+mod direct_message_filter;
 mod draft_persistence;
 mod history_recovery_dialog;
 mod live_rooms;
@@ -37,7 +38,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     Anchor, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Pixels, Render,
     Role, ScrollEvent, ScrollHandle, Subscription, TestSupportExt as _, Window, assets::IconName,
-    div, point, prelude::*, px, rgb, size,
+    div, point, prelude::*, px, rgb,
 };
 use matrix_workspace_core::{
     AppearancePreferenceStore, ConversationDrafts, ConversationTimeline, HomeserverDiscovery,
@@ -69,11 +70,12 @@ use conversation_finder::{ConversationFinder, ConversationFinderTrigger};
 use conversation_notifications::{
     ConversationNotifications, notification_rule_control, notification_rule_notice,
 };
+use direct_message_filter::DirectMessageFilter;
 use live_rooms::LiveRooms;
 pub(crate) use preferences::OpenNotificationPreferences;
 pub use preferences::OpenPreferences;
 use space_navigation::SpaceNavigation;
-use timeline_layout::TimelineRowLayout;
+use timeline_layout::{TimelineLayoutCache, TimelineLayoutKey, TimelineRowLayout};
 use workspace_reload::WorkspaceReload;
 
 pub struct WorkspaceScreen {
@@ -91,6 +93,7 @@ pub struct WorkspaceScreen {
     status: Option<WorkspaceStatus>,
     sidebar_scroll: ScrollHandle,
     sidebar_destination: SidebarDestination,
+    direct_message_filter: DirectMessageFilter,
     conversation_view: ConversationView,
     new_message: Option<Entity<ConversationFinder>>,
     new_message_focus: FocusHandle,
@@ -100,6 +103,7 @@ pub struct WorkspaceScreen {
     room_search_focus: FocusHandle,
     preferences_focus: FocusHandle,
     timeline_scroll: gpui_kit::base::VirtualListScrollHandle,
+    preview_timeline_layouts: HashMap<String, TimelineLayoutCache>,
     pending_message_reveal: Option<room_history::MessageReveal>,
     timeline_focus: FocusHandle,
     composer: Entity<TextareaState>,
@@ -203,6 +207,17 @@ impl WorkspaceScreen {
             room_member_counts,
             status,
         } = presentation;
+        // Preview rooms are fixed for the lifetime of the screen. Each can reuse
+        // its layout after switching rooms, just like an unchanged render.
+        let preview_timeline_layouts = if live_rooms.is_none() {
+            workspace
+                .rooms()
+                .iter()
+                .map(|room| (room.id.clone(), TimelineLayoutCache::default()))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let placeholder = selected_room_placeholder(&workspace);
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -249,10 +264,12 @@ impl WorkspaceScreen {
             room_member_counts,
             status,
             timeline_scroll: gpui_kit::base::VirtualListScrollHandle::new(),
+            preview_timeline_layouts,
             pending_message_reveal: None,
             timeline_focus: cx.focus_handle().tab_stop(true),
             sidebar_scroll: ScrollHandle::new(),
             sidebar_destination: SidebarDestination::Home,
+            direct_message_filter: DirectMessageFilter::new(cx),
             conversation_view: ConversationView::Messages,
             new_message: None,
             new_message_focus: cx.focus_handle(),
@@ -384,7 +401,7 @@ impl WorkspaceScreen {
         } else if room.messages.is_empty() {
             workspace_empty_state(WorkspaceEmptyState::Channel, palette).into_any_element()
         } else {
-            self.render_timeline(&room.messages, narrow, timeline_width, palette, window, cx)
+            self.render_timeline(narrow, timeline_width, palette, window, cx)
         };
 
         div()
@@ -405,89 +422,63 @@ impl WorkspaceScreen {
             ))
     }
 
+    fn timeline_source(&self, cx: &gpui_kit::App) -> (Option<&ConversationTimeline>, &[Message]) {
+        if self.live_rooms.is_some() {
+            let timeline = self
+                .current_live_rooms(cx)
+                .and_then(|live| live.history.timeline());
+            (
+                timeline,
+                timeline.map_or(&[], ConversationTimeline::messages),
+            )
+        } else {
+            (
+                None,
+                self.workspace
+                    .selected_room()
+                    .map_or(&[], |room| room.messages.as_slice()),
+            )
+        }
+    }
+
     fn render_timeline(
         &self,
-        messages: &[Message],
         narrow: bool,
         timeline_width: Pixels,
         palette: color::Palette,
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let messages: Rc<[Message]> = Rc::from(messages);
+        let (live_timeline, messages) = self.timeline_source(cx);
         let avatar_source = self.conversation_avatars(cx);
-        let room_id = self.workspace.selected_room().map(|room| room.id.clone());
+        let room = self
+            .workspace
+            .selected_room()
+            .expect("only a selected room renders a timeline");
+        let room_id = room.id.clone();
         let is_live = self.live_rooms.is_some();
         let message_extras = self.message_extras.clone();
-        let live_timeline = self
-            .current_live_rooms(cx)
-            .and_then(|live| live.history.timeline());
-        let first_unread = live_timeline.and_then(|_| {
-            self.workspace
-                .selected_room()?
-                .read_state
-                .first_unread_index(&messages)
-        });
-        // Use the newest observed membership for a sender across the visible
-        // history. A changed or removed MXC reference retires the old key.
-        let author_avatars = avatar_source.as_ref().map(|_| {
-            let mut authors = HashMap::new();
-            for message in messages.iter().rev() {
-                if !authors.contains_key(&message.sender) {
-                    authors.insert(message.sender.clone(), message.author_avatar().cloned());
-                }
-            }
-            authors
-        });
-        let readers_by_event = live_timeline
-            .map(ConversationTimeline::public_readers_by_event)
-            .unwrap_or_default();
-        let layouts: Rc<[TimelineRowLayout]> = messages
-            .iter()
-            .enumerate()
-            .map(|(index, message)| {
-                TimelineRowLayout::for_message(
-                    message,
-                    index.checked_sub(1).map(|previous| &messages[previous]),
-                    first_unread == Some(index),
-                    &readers_by_event,
-                )
-            })
-            .collect::<Vec<_>>()
-            .into();
-        let history_rows = is_live
-            .then(|| size(timeline_width, px(dimension::HISTORY_CONTROL_ROW)))
-            .into_iter();
-        let row_sizes = Rc::new(
-            history_rows
-                .chain(
-                    messages
-                        .iter()
-                        .zip(layouts.iter())
-                        .map(|(message, layout)| {
-                            size(
-                                timeline_width,
-                                timeline_message_height(
-                                    message,
-                                    &message_extras,
-                                    narrow,
-                                    timeline_width,
-                                    live_timeline.is_some_and(|timeline| {
-                                        timeline.has_reactions(&message.id)
-                                    }),
-                                    layout,
-                                    window,
-                                ),
-                            )
-                        }),
-                )
-                .collect::<Vec<_>>(),
+        let read_state = is_live.then(|| room.read_state.clone());
+        let cache = if is_live {
+            self.current_live_rooms(cx)
+                .and_then(|live| live.history.layout_cache())
+                .expect("only a loaded history renders a live timeline")
+        } else {
+            &self.preview_timeline_layouts[&room_id]
+        };
+        let layout = cache.prepare(
+            TimelineLayoutKey {
+                read_state,
+                width: timeline_width,
+                narrow,
+                font: window.text_style().font(),
+            },
+            live_timeline,
+            messages,
+            &message_extras,
+            window,
         );
-        // Use the same heights as the virtual rows. The list takes its natural
-        // height when history is short, and shrinks to the viewport when it scrolls.
-        let content_height = row_sizes
-            .iter()
-            .fold(px(0.), |total, row| total + row.height);
+        let content_height = layout.height;
         div()
             .id("timeline")
             .test_support()
@@ -521,8 +512,12 @@ impl WorkspaceScreen {
                 gpui_kit::base::v_virtual_list(
                     cx.entity(),
                     "timeline-list",
-                    row_sizes,
+                    layout.sizes.clone(),
                     move |screen, range, window, cx| {
+                        // GPUI measures and paints this list during the same synchronous
+                        // frame. Borrow the authoritative history for its visible rows.
+                        let (_, messages) = screen.timeline_source(cx);
+                        debug_assert_eq!(messages.len(), layout.rows.len());
                         range
                             .map(|row| {
                                 if is_live && row == 0 {
@@ -530,18 +525,14 @@ impl WorkspaceScreen {
                                 }
                                 let index = row - usize::from(is_live);
                                 let message = &messages[index];
-                                let layout = &layouts[index];
-                                let author_photo = author_avatars.as_ref().and_then(|authors| {
-                                    if layout.header != MessageHeader::Full {
+                                let authored_layout = &layout.rows[index];
+                                let author_photo = avatar_source.as_ref().and_then(|source| {
+                                    if authored_layout.header != MessageHeader::Full {
                                         return None;
                                     }
-                                    let avatar = authors.get(&message.sender)?.as_ref()?;
-                                    avatar_source.as_ref()?.photo(
-                                        room_id.as_deref()?,
-                                        avatar,
-                                        window,
-                                        cx,
-                                    )
+                                    let avatar =
+                                        layout.author_avatars.get(&message.sender)?.as_ref()?;
+                                    source.photo(&room_id, avatar, window, cx)
                                 });
                                 let row = message_row(
                                     index,
@@ -551,7 +542,7 @@ impl WorkspaceScreen {
                                         narrow,
                                         width: timeline_width,
                                         palette,
-                                        header: layout.header,
+                                        header: authored_layout.header,
                                         format: if is_live {
                                             MessageBodyFormat::Matrix
                                         } else {
@@ -567,11 +558,13 @@ impl WorkspaceScreen {
                                             .message_reaction_chips(message, palette, cx),
                                         attachment: screen
                                             .message_attachment_control(message, palette, cx),
-                                        public_read_receipt: layout.public_read_receipt.clone(),
+                                        public_read_receipt: authored_layout
+                                            .public_read_receipt
+                                            .clone(),
                                     },
                                 )
                                 .into_any_element();
-                                if layout.unread || layout.date.is_some() {
+                                if authored_layout.unread || authored_layout.date.is_some() {
                                     div()
                                         .id(gpui_kit::SharedString::from(format!(
                                             "timeline-decorations-{}",
@@ -580,11 +573,13 @@ impl WorkspaceScreen {
                                         .h_full()
                                         .flex()
                                         .flex_col()
-                                        .children(layout.date.as_ref().map(|date| {
+                                        .children(authored_layout.date.as_ref().map(|date| {
                                             timeline_date(date.clone(), narrow, palette)
                                         }))
                                         .children(
-                                            layout.unread.then(|| unread_divider(narrow, palette)),
+                                            authored_layout
+                                                .unread
+                                                .then(|| unread_divider(narrow, palette)),
                                         )
                                         .child(div().min_h(px(0.)).flex_1().child(row))
                                         .into_any_element()
@@ -840,7 +835,7 @@ impl Render for WorkspaceScreen {
                 subtitle: self.workspace_subtitle.clone(),
             },
         };
-        let rooms = if show_conversations {
+        let mut rooms = if show_conversations {
             self.workspace.rooms().to_vec()
         } else {
             Vec::new()
@@ -857,8 +852,16 @@ impl Render for WorkspaceScreen {
             self.conversation_finder_trigger(ConversationFinderTrigger::TopBar, palette, cx)
         });
 
-        let composing = self.new_message.is_some();
+        let new_message = self
+            .new_message
+            .as_ref()
+            .filter(|finder| finder.read(cx).matches_workspace(self, cx))
+            .cloned();
+        let composing = new_message.is_some();
         let reveal = self.pending_message_reveal.take();
+        let dm_filter = (!is_narrow || (navigation_open && !composing))
+            .then(|| self.direct_message_filter(&mut rooms, palette, window, cx))
+            .flatten();
         let content = div()
             .flex()
             .flex_1()
@@ -891,6 +894,7 @@ impl Render for WorkspaceScreen {
                         preferences: Some(self.preferences_trigger(nav_button, cx)),
                         compose: self.new_message_trigger(nav_button, cx),
                         search: sidebar_search,
+                        dm_filter,
                         invitations,
                         start_direct_message,
                         channel_actions,
@@ -902,7 +906,7 @@ impl Render for WorkspaceScreen {
                     },
                 ))
             })
-            .children(self.new_message.iter().cloned().map(|finder| {
+            .children(new_message.map(|finder| {
                 div()
                     .id("new-message-pane")
                     .flex_1()
@@ -1167,12 +1171,12 @@ fn timeline_row_height(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{Bounds, WindowBounds, WindowOptions, size, test::TestWindowExt as _};
+    use matrix_workspace_core::{AppearancePreference, AppearanceStorageFuture};
 
-    #[gpui_kit::test]
-    fn resolves_a_queued_message_reveal_after_rows_shift(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::{Bounds, WindowBounds, WindowOptions, test::TestWindowExt as _};
-        use matrix_workspace_core::{AppearancePreference, AppearanceStorageFuture};
-
+    pub(super) fn open_preview(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (gpui_kit::AnyWindowHandle, Entity<WorkspaceScreen>) {
         struct PreviewAppearance;
 
         impl AppearancePreferenceStore for PreviewAppearance {
@@ -1186,7 +1190,7 @@ mod tests {
         }
 
         cx.update(gpui_kit::init);
-        let (handle, screen) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -1201,7 +1205,12 @@ mod tests {
                 },
             )
             .unwrap()
-        });
+        })
+    }
+
+    #[gpui_kit::test]
+    fn resolves_a_queued_message_reveal_after_rows_shift(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, screen) = open_preview(cx);
         let message = |index| {
             Message::new(
                 format!("event-{index}"),

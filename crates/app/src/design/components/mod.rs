@@ -14,6 +14,7 @@ mod message_row;
 mod reply_context;
 mod sidebar;
 mod sidebar_destination;
+mod sidebar_dm_filter;
 mod sidebar_navigation;
 mod sidebar_room_list;
 mod sidebar_room_row;
@@ -46,6 +47,7 @@ pub(crate) use message_row::{
 pub(crate) use reply_context::ReplyContext;
 pub(crate) use sidebar::{SelectRoom, SidebarLayout, conversation_sidebar};
 pub(crate) use sidebar_destination::SidebarDestination;
+pub(crate) use sidebar_dm_filter::{DmRowFocus, SidebarDmFilter, UnreadDmSidebar};
 pub(crate) use sidebar_navigation::SidebarNavigation;
 pub(crate) use sidebar_spaces::{SidebarChannelRow, SidebarSpaces};
 pub use status_banner::status_banner;

@@ -14,6 +14,7 @@ use gpui_kit::{
 use matrix_workspace_core::{Room, RoomKind};
 
 use super::{
+    DmRowFocus,
     avatar::{initials, sidebar_avatar},
     sidebar::SelectRoom,
     sidebar_row_focus::sidebar_row_focus,
@@ -29,6 +30,7 @@ pub(super) struct SidebarRoomRow {
     pub(super) index: usize,
     pub(super) scroll_index: usize,
     pub(super) focus_scope: String,
+    pub(super) dm_row_focus: Option<DmRowFocus>,
     pub(super) depth: usize,
     pub(super) room: Room,
     pub(super) avatars: Option<Rc<ConversationAvatars>>,
@@ -45,6 +47,7 @@ impl RenderOnce for SidebarRoomRow {
             index,
             scroll_index,
             focus_scope,
+            dm_row_focus,
             depth,
             room,
             avatars,
@@ -56,6 +59,9 @@ impl RenderOnce for SidebarRoomRow {
         } = self;
         let key = SharedString::from(format!("sidebar-room-focus:{} {}", room.id, focus_scope));
         let focus = sidebar_row_focus(key, scroll, scroll_index, window, cx);
+        if let Some(rows) = dm_row_focus {
+            rows.register(&room.id, &focus);
+        }
         let unread = room.read_state.unread_count > 0;
         let symbol_color = if is_selected {
             palette.nav_active_text

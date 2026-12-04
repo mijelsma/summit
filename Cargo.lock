@@ -5731,6 +5731,8 @@ dependencies = [
  "matrix-workspace-client",
  "matrix-workspace-core",
  "matrix-workspace-matrix",
+ "objc2-foundation 0.3.2",
+ "objc2-user-notifications",
  "tempfile",
  "tokio",
  "wasm-bindgen",
