@@ -4,47 +4,10 @@ use matrix_sdk::{
     Client, ClientBuildError, ruma::api::client::session::get_login_types::v3::LoginType,
 };
 use matrix_workspace_core::{SignInCapabilities, SignInProvider};
-use thiserror::Error;
 
-use crate::homeserver_input::validate_homeserver_input;
-
-/// Credential-free information proven while resolving a Matrix homeserver.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct HomeserverProbeResult {
-    resolved_homeserver: String,
-    supported_versions: Vec<String>,
-    sign_in_capabilities: Option<SignInCapabilities>,
-}
-
-impl HomeserverProbeResult {
-    pub fn resolved_homeserver(&self) -> &str {
-        &self.resolved_homeserver
-    }
-
-    pub fn supported_versions(&self) -> &[String] {
-        &self.supported_versions
-    }
-
-    pub fn sign_in_capabilities(&self) -> Option<&SignInCapabilities> {
-        self.sign_in_capabilities.as_ref()
-    }
-}
-
-/// A safe, user-facing category for homeserver discovery failures.
-///
-/// The SDK error is deliberately not retained because request errors may contain
-/// the supplied URL. This boundary must never echo accidental URL credentials.
-#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
-pub enum HomeserverProbeError {
-    #[error("enter a valid Matrix server name or HTTPS homeserver URL")]
-    InvalidInput,
-    #[error("the Matrix homeserver could not be discovered")]
-    DiscoveryFailed,
-    #[error("the Matrix homeserver could not be reached")]
-    ConnectionFailed,
-    #[error("the server did not return valid Matrix protocol versions")]
-    UnsupportedServer,
-}
+use crate::{
+    HomeserverProbeError, HomeserverProbeResult, homeserver_input::validate_homeserver_input,
+};
 
 /// Resolves and validates a Matrix homeserver without authenticating a user.
 pub async fn probe_homeserver(input: &str) -> Result<HomeserverProbeResult, HomeserverProbeError> {
@@ -66,14 +29,17 @@ pub async fn probe_homeserver(input: &str) -> Result<HomeserverProbeResult, Home
         .ok()
         .map(|response| sign_in_capabilities(response.flows));
 
-    Ok(HomeserverProbeResult {
-        resolved_homeserver: client.homeserver().to_string(),
-        supported_versions: supported
+    let result = HomeserverProbeResult::new(
+        client.homeserver().to_string(),
+        supported
             .versions
             .iter()
             .map(|version| version.as_str().unwrap_or("v1.0").to_owned())
             .collect(),
-        sign_in_capabilities,
+    );
+    Ok(match sign_in_capabilities {
+        Some(capabilities) => result.with_sign_in_capabilities(capabilities),
+        None => result,
     })
 }
 

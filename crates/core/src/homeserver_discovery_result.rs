@@ -1,5 +1,6 @@
 use crate::SignInCapabilities;
 
+/// Credential-free information proven while resolving a Matrix homeserver.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HomeserverDiscoveryResult {
     resolved_homeserver: String,

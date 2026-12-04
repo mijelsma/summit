@@ -54,9 +54,13 @@ mod verification_inbox;
 
 #[cfg(target_family = "wasm")]
 pub(crate) use browser_session_persistence::BrowserSessionPersistence;
-pub use homeserver_probe::{HomeserverProbeError, HomeserverProbeResult, probe_homeserver};
+pub use homeserver_probe::probe_homeserver;
 pub use matrix_account_session::MatrixAccountSession;
 pub use matrix_homeserver_discovery::MatrixHomeserverDiscovery;
+pub use matrix_workspace_core::{
+    HomeserverDiscoveryError as HomeserverProbeError,
+    HomeserverDiscoveryResult as HomeserverProbeResult,
+};
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use native_session_persistence::NativeSessionPersistence;
 pub use persistent_client::{PersistentMatrixClient, open_persistent_client};
