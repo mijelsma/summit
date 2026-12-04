@@ -1,37 +1,43 @@
 use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlertBackend, MessageAlertFuture, MessageAlertPermission,
-    PRIVATE_MESSAGE_ALERT_TITLE,
+    AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
+    MessageAlertPermission, MessageAlertPreferences, PRIVATE_MESSAGE_ALERT_TITLE,
 };
 use matrix_workspace_matrix::account_storage_key;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Notification, NotificationPermission};
 
-use crate::browser_storage::local_storage;
+use crate::{browser_storage::local_storage, message_alert_preferences};
 
 pub(crate) struct BrowserMessageAlerts;
 
 impl MessageAlertBackend for BrowserMessageAlerts {
-    fn load_enabled(&self, account: AuthenticatedAccount) -> MessageAlertFuture<Option<bool>> {
-        Box::pin(async move {
-            let value = local_storage()?.get_item(&preference_key(&account)).ok()?;
-            Some(value.as_deref() == Some("enabled"))
-        })
-    }
-
-    fn save_enabled(
+    fn load_preferences(
         &self,
         account: AuthenticatedAccount,
-        enabled: bool,
+    ) -> MessageAlertFuture<Option<MessageAlertPreferences>> {
+        Box::pin(async move { read_preferences(&account) })
+    }
+
+    fn current_preferences(
+        &self,
+        account: &AuthenticatedAccount,
+        _: MessageAlertPreferences,
+    ) -> Option<MessageAlertPreferences> {
+        read_preferences(account)
+    }
+
+    fn save_preference(
+        &self,
+        account: AuthenticatedAccount,
+        change: MessageAlertChange,
     ) -> MessageAlertFuture<bool> {
         Box::pin(async move {
             local_storage().is_some_and(|storage| {
-                let key = preference_key(&account);
-                if enabled {
-                    storage.set_item(&key, "enabled").is_ok()
-                } else {
-                    storage.remove_item(&key).is_ok()
-                }
+                let (suffix, value) = message_alert_preferences::record(change);
+                storage
+                    .set_item(&preference_key(&account, suffix), &value)
+                    .is_ok()
             })
         })
     }
@@ -75,9 +81,16 @@ impl MessageAlertBackend for BrowserMessageAlerts {
     }
 }
 
-fn preference_key(account: &AuthenticatedAccount) -> String {
+fn read_preferences(account: &AuthenticatedAccount) -> Option<MessageAlertPreferences> {
+    let storage = local_storage()?;
+    message_alert_preferences::load(|suffix| {
+        storage.get_item(&preference_key(account, suffix)).ok()
+    })
+}
+
+fn preference_key(account: &AuthenticatedAccount, suffix: &str) -> String {
     format!(
-        "matrix-workspace-client.message-alerts.v1.{}",
+        "matrix-workspace-client.message-alerts.v1.{}{suffix}",
         account_storage_key(account.homeserver(), account.user_id()),
     )
 }

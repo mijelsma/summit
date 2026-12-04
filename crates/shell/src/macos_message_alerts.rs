@@ -3,12 +3,15 @@ use std::{cell::Cell, path::PathBuf, rc::Rc};
 use gpui_kit::{App, AsyncApp, BackgroundExecutor, SystemNotification};
 use mac_usernotifications::{AuthorizationStatus, blocking};
 use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlertBackend, MessageAlertFuture, MessageAlertPermission,
-    PRIVATE_MESSAGE_ALERT_TITLE,
+    AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
+    MessageAlertPermission, MessageAlertPreferences, PRIVATE_MESSAGE_ALERT_TITLE,
 };
 use matrix_workspace_matrix::account_storage_key;
 
-use crate::native_preference_file::{preferences_directory, read_value, write_value};
+use crate::{
+    message_alert_preferences,
+    native_preference_file::{preferences_directory, read_value, write_value},
+};
 
 pub(crate) struct MacMessageAlerts {
     app: AsyncApp,
@@ -25,14 +28,6 @@ impl MacMessageAlerts {
             directory: preferences_directory().map(|directory| directory.join("message-alerts")),
             permission: Rc::new(Cell::new((0, MessageAlertPermission::Requestable))),
         }
-    }
-
-    fn preference(&self, account: &AuthenticatedAccount) -> Option<PathBuf> {
-        Some(
-            self.directory
-                .as_ref()?
-                .join(account_storage_key(account.homeserver(), account.user_id())),
-        )
     }
 
     fn query(&self, request: bool) -> MessageAlertFuture<MessageAlertPermission> {
@@ -64,23 +59,32 @@ impl MacMessageAlerts {
 }
 
 impl MessageAlertBackend for MacMessageAlerts {
-    fn load_enabled(&self, account: AuthenticatedAccount) -> MessageAlertFuture<Option<bool>> {
-        let path = self.preference(&account);
+    fn load_preferences(
+        &self,
+        account: AuthenticatedAccount,
+    ) -> MessageAlertFuture<Option<MessageAlertPreferences>> {
+        let directory = self.directory.clone();
         Box::pin(self.executor.spawn(async move {
-            let value = read_value(&path?).ok()?;
-            Some(value.as_deref() == Some("enabled"))
+            let directory = directory?;
+            let key = account_storage_key(account.homeserver(), account.user_id());
+            message_alert_preferences::load(|suffix| {
+                read_value(&directory.join(format!("{key}{suffix}"))).ok()
+            })
         }))
     }
 
-    fn save_enabled(
+    fn save_preference(
         &self,
         account: AuthenticatedAccount,
-        enabled: bool,
+        change: MessageAlertChange,
     ) -> MessageAlertFuture<bool> {
-        let path = self.preference(&account);
+        let directory = self.directory.clone();
         Box::pin(self.executor.spawn(async move {
-            let value = if enabled { "enabled" } else { "disabled" };
-            path.is_some_and(|path| write_value(&path, value).is_ok())
+            directory.is_some_and(|directory| {
+                let key = account_storage_key(account.homeserver(), account.user_id());
+                let (suffix, value) = message_alert_preferences::record(change);
+                write_value(&directory.join(format!("{key}{suffix}")), &value).is_ok()
+            })
         }))
     }
 
@@ -88,8 +92,8 @@ impl MessageAlertBackend for MacMessageAlerts {
         self.permission.get().1
     }
 
-    fn refresh_permission(&self) -> MessageAlertFuture<MessageAlertPermission> {
-        self.query(false)
+    fn refresh_permission(&self) -> Option<MessageAlertFuture<MessageAlertPermission>> {
+        Some(self.query(false))
     }
 
     fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission> {

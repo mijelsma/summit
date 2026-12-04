@@ -1,22 +1,35 @@
 use std::{future::Future, pin::Pin};
 
-use crate::{AuthenticatedAccount, MessageAlertPermission};
+use crate::{
+    AuthenticatedAccount, MessageAlertChange, MessageAlertPermission, MessageAlertPreferences,
+};
 
 pub type MessageAlertFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 pub const PRIVATE_MESSAGE_ALERT_TITLE: &str = "New Matrix message";
 
 /// Device-local preference and platform access for private message alerts.
 pub trait MessageAlertBackend {
-    fn load_enabled(&self, account: AuthenticatedAccount) -> MessageAlertFuture<Option<bool>>;
-    fn save_enabled(
+    fn load_preferences(
         &self,
         account: AuthenticatedAccount,
-        enabled: bool,
+    ) -> MessageAlertFuture<Option<MessageAlertPreferences>>;
+    /// Browsers read the shared origin store again before showing or changing alerts.
+    fn current_preferences(
+        &self,
+        _account: &AuthenticatedAccount,
+        loaded: MessageAlertPreferences,
+    ) -> Option<MessageAlertPreferences> {
+        Some(loaded)
+    }
+    fn save_preference(
+        &self,
+        account: AuthenticatedAccount,
+        change: MessageAlertChange,
     ) -> MessageAlertFuture<bool>;
     fn permission(&self) -> MessageAlertPermission;
-    fn refresh_permission(&self) -> MessageAlertFuture<MessageAlertPermission> {
-        let current = self.permission();
-        Box::pin(async move { current })
+    /// Backends with a cached permission can query it again without prompting.
+    fn refresh_permission(&self) -> Option<MessageAlertFuture<MessageAlertPermission>> {
+        None
     }
     /// Browsers must start the permission request synchronously from a user action.
     fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission>;

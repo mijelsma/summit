@@ -71,7 +71,11 @@ Accounts without a loaded photo use initials. **Add workspace** opens the same
 sign-in dialog for another account.
 
 Select your avatar to open **Profile and account**, edit your display name or
-profile picture, and manage your Matrix account.
+profile picture, and manage your Matrix account. In **Notifications** you can
+pause alerts, resume them, and edit your daily working hours. Settings apply
+locally per account. Previous versions still use the same alert opt-in but
+cannot apply pause or working-hours settings. Those settings remain available
+when you return to a version that supports them.
 
 Use the development views to inspect the synthetic workspace and shared components.
 

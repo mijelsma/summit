@@ -57,7 +57,9 @@ mod member_avatars;
 mod mention_target;
 mod message;
 mod message_alert_backend;
+mod message_alert_change;
 mod message_alert_permission;
+mod message_alert_preferences;
 mod message_edit;
 mod message_excerpt;
 mod message_mention;
@@ -118,6 +120,7 @@ mod sso_sign_in_error;
 mod sso_sign_in_outcome;
 mod typing_notice_error;
 mod verification_emoji;
+mod working_hours;
 mod workspace_snapshot;
 
 pub use account_device::AccountDevice;
@@ -189,7 +192,9 @@ pub use message::Message;
 pub use message_alert_backend::{
     MessageAlertBackend, MessageAlertFuture, PRIVATE_MESSAGE_ALERT_TITLE,
 };
+pub use message_alert_change::MessageAlertChange;
 pub use message_alert_permission::MessageAlertPermission;
+pub use message_alert_preferences::MessageAlertPreferences;
 pub use message_edit::MessageEdit;
 pub use message_mention::MessageMention;
 pub use message_reaction::MessageReaction;
@@ -255,4 +260,5 @@ pub use sso_sign_in_error::SsoSignInError;
 pub use sso_sign_in_outcome::{CancelSsoRedirect, SsoSignInOutcome};
 pub use typing_notice_error::TypingNoticeError;
 pub use verification_emoji::VerificationEmoji;
+pub use working_hours::WorkingHours;
 pub use workspace_snapshot::WorkspaceSnapshot;

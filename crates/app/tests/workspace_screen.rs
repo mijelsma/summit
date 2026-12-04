@@ -6706,45 +6706,86 @@ fn conversation_notification_rules_share_header_and_preferences_and_follow_sync(
 
 #[gpui_kit::test]
 fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestAppContext) {
+    use chrono::TimeZone as _;
     use matrix_workspace_core::{
-        IncomingMessageAlert, MessageAlertBackend, MessageAlertFuture, MessageAlertPermission,
+        IncomingMessageAlert, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
+        MessageAlertPermission, MessageAlertPreferences, WorkingHours,
     };
 
     struct Alerts {
-        permission: Cell<MessageAlertPermission>,
-        enabled: RefCell<HashMap<AuthenticatedAccount, bool>>,
+        permission: Rc<Cell<MessageAlertPermission>>,
+        refreshed_permission: Cell<Option<MessageAlertPermission>>,
+        preferences: RefCell<HashMap<AuthenticatedAccount, MessageAlertPreferences>>,
+        fail_next_save: Cell<bool>,
+        fail_next_read: Cell<bool>,
         requests: Cell<usize>,
         delivered: Cell<usize>,
     }
 
     impl MessageAlertBackend for Alerts {
-        fn load_enabled(&self, account: AuthenticatedAccount) -> MessageAlertFuture<Option<bool>> {
-            let enabled = self
-                .enabled
+        fn load_preferences(
+            &self,
+            account: AuthenticatedAccount,
+        ) -> MessageAlertFuture<Option<MessageAlertPreferences>> {
+            let preferences = self
+                .preferences
                 .borrow()
                 .get(&account)
                 .copied()
-                .unwrap_or(false);
-            Box::pin(async move { Some(enabled) })
+                .unwrap_or_default();
+            Box::pin(async move { Some(preferences) })
         }
 
-        fn save_enabled(
+        fn current_preferences(
+            &self,
+            account: &AuthenticatedAccount,
+            _: MessageAlertPreferences,
+        ) -> Option<MessageAlertPreferences> {
+            if self.fail_next_read.replace(false) {
+                return None;
+            }
+            Some(
+                self.preferences
+                    .borrow()
+                    .get(account)
+                    .copied()
+                    .unwrap_or_default(),
+            )
+        }
+
+        fn save_preference(
             &self,
             account: AuthenticatedAccount,
-            enabled: bool,
+            change: MessageAlertChange,
         ) -> MessageAlertFuture<bool> {
-            self.enabled.borrow_mut().insert(account, enabled);
-            Box::pin(async { true })
+            let saved = !self.fail_next_save.replace(false);
+            if saved {
+                change.apply(self.preferences.borrow_mut().entry(account).or_default());
+            }
+            Box::pin(async move { saved })
         }
 
         fn permission(&self) -> MessageAlertPermission {
             self.permission.get()
         }
 
+        fn refresh_permission(&self) -> Option<MessageAlertFuture<MessageAlertPermission>> {
+            let refreshed = self.refreshed_permission.take()?;
+            let permission = self.permission.clone();
+            Some(Box::pin(async move {
+                permission.set(refreshed);
+                refreshed
+            }))
+        }
+
         fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission> {
             self.requests.set(self.requests.get() + 1);
-            self.permission.set(MessageAlertPermission::Granted);
-            Box::pin(async { MessageAlertPermission::Granted })
+            let permission = match self.permission.get() {
+                MessageAlertPermission::Requestable => MessageAlertPermission::Granted,
+                permission => permission,
+            };
+            self.permission.set(permission);
+            Box::pin(async move { permission })
         }
 
         fn show(&self) {
@@ -6752,81 +6793,143 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         }
     }
 
+    let first = authenticated_account();
+    let second =
+        AuthenticatedAccount::new("@alice:second.test".into(), "https://second.test/".into());
     let backend = Rc::new(Alerts {
-        permission: Cell::new(MessageAlertPermission::Blocked),
-        enabled: RefCell::default(),
+        permission: Rc::new(Cell::new(MessageAlertPermission::Blocked)),
+        refreshed_permission: Cell::new(None),
+        preferences: RefCell::new(HashMap::from([(
+            second.clone(),
+            MessageAlertPreferences {
+                enabled: true,
+                ..Default::default()
+            },
+        )])),
+        fail_next_save: Cell::new(false),
+        fail_next_read: Cell::new(false),
         requests: Cell::new(0),
         delivered: Cell::new(0),
     });
-    let rooms =
-        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
-    let release = Rc::new(Cell::new(false));
+    let rooms = room_requests([
+        Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture,
+        Box::pin(async { Ok(Vec::new()) }),
+    ]);
+    rooms.expected_accounts.borrow_mut().push(second.clone());
+    let released = Rc::new(Cell::new(0));
     let waiting = Rc::new(Cell::new(None::<Waker>));
-    rooms.updates.borrow_mut().push_back(Box::pin(poll_fn({
-        let release = release.clone();
-        let waiting = waiting.clone();
-        move |cx| {
-            if !release.get() {
-                waiting.set(Some(cx.waker().clone()));
-                return Poll::Pending;
+    for (index, event) in [
+        "$first-alert",
+        "$save-failed",
+        "$during-pause",
+        "$after-resume",
+        "$paused-elsewhere",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        rooms.updates.borrow_mut().push_back(Box::pin(poll_fn({
+            let released = released.clone();
+            let waiting = waiting.clone();
+            move |cx| {
+                if released.get() <= index {
+                    waiting.set(Some(cx.waker().clone()));
+                    return Poll::Pending;
+                }
+                Poll::Ready(Ok(RoomSyncBatch {
+                    message_alerts: vec![IncomingMessageAlert {
+                        room_id: "!studio:example.org".into(),
+                        event_id: event.into(),
+                    }],
+                    ..RoomSyncBatch::default()
+                }))
             }
-            Poll::Ready(Ok(RoomSyncBatch {
-                message_alerts: vec![IncomingMessageAlert {
-                    room_id: "!studio:example.org".into(),
-                    event_id: "$new-notification".into(),
-                }],
-                ..RoomSyncBatch::default()
-            }))
-        }
-    })));
+        })));
+    }
     let window = open_restored_workspace_with_services(cx, rooms, |services| {
-        services.with_message_alerts(backend.clone())
+        services
+            .with_message_alerts(backend.clone())
+            .with_account_directory(Rc::new(FixtureAccountDirectory {
+                accounts: vec![first.clone(), second.clone()],
+                fail_next: Cell::new(false),
+            }))
     });
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        open_notification_preferences(window, cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("Blocked", "Notification settings", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
+            window.find("preferences-category-notifications").focused(),
+            Some(true),
+        );
+        assert_eq!(
             window.find("message-alert-setting-status").label(),
             Some("Notifications are blocked in your device or browser settings.")
         );
         window.click("toggle-message-alerts", cx);
         window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
     })
     .unwrap();
     assert_eq!(backend.requests.get(), 0);
-    assert!(
-        !backend
-            .enabled
-            .borrow()
-            .contains_key(&authenticated_account())
-    );
+    assert!(!backend.preferences.borrow().contains_key(&first));
 
     backend.permission.set(MessageAlertPermission::Requestable);
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        open_notification_preferences(window, cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("Off", "Notification settings", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
+    backend.fail_next_save.set(true);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("toggle-message-alerts", cx);
     })
     .unwrap();
     cx.run_until_parked();
-    assert_eq!(backend.requests.get(), 1);
+    backend.permission.set(MessageAlertPermission::Blocked);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("toggle-message-alerts").label(),
+            Some("Try again")
+        );
+        window.click("toggle-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!backend.preferences.borrow().contains_key(&first));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("message-alert-setting-status").label(),
+            Some("Notifications are blocked in your device or browser settings.")
+        );
+    })
+    .unwrap();
+    backend.permission.set(MessageAlertPermission::Requestable);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("toggle-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(backend.requests.get(), 3);
     assert_eq!(
-        backend.enabled.borrow().get(&authenticated_account()),
-        Some(&true)
+        backend.preferences.borrow().get(&first).map(|p| p.enabled),
+        Some(true)
     );
-    release.set(true);
+    released.set(1);
     waiting.take().unwrap().wake();
     cx.run_until_parked();
     assert_eq!(backend.delivered.get(), 1);
@@ -6836,15 +6939,440 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
             window.find("message-alert-setting-status").label(),
             Some("Message alerts are on for this account.")
         );
-        window.click("toggle-message-alerts", cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
+        open_account_menu(window, cx);
+        backend.fail_next_save.set(true);
+        choose_alert_menu("On", "30 minutes", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(backend.preferences.borrow()[&first].paused_until.is_none());
+    released.set(2);
+    waiting.take().unwrap().wake();
+    cx.run_until_parked();
+    assert_eq!(backend.delivered.get(), 1);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("Save failed", "Retry notification change", window, cx);
+        backend.fail_next_read.set(true);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!backend.fail_next_read.get());
+    assert!(backend.preferences.borrow()[&first].paused_until.is_none());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("Save failed", "Retry notification change", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(backend.preferences.borrow()[&first].paused_until.is_some());
+    released.set(3);
+    waiting.take().unwrap().wake();
+    cx.run_until_parked();
+    assert_eq!(backend.delivered.get(), 1);
+    let external_deadline = chrono::Local
+        .with_ymd_and_hms(2099, 12, 7, 19, 57, 0)
+        .unwrap()
+        .timestamp();
+    backend
+        .preferences
+        .borrow_mut()
+        .get_mut(&first)
+        .unwrap()
+        .paused_until = Some(external_deadline);
+    cx.simulate_window_resize(window, size(px(620.), px(760.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        window.find_by_label("Notifications · Paused");
+        window.press("down", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        let submenu = window.within("submenu");
+        let resume =
+            submenu.find_by_label("Resume notifications. Paused until Mon, 7 Dec at 19:57");
+        assert!(resume.bounds().left() >= px(0.), "{:?}", resume.bounds());
+        assert!(resume.bounds().right() <= px(620.));
+        for hidden in [
+            "30 minutes",
+            "Custom…",
+            "Edit working hours…",
+            "Notification settings",
+        ] {
+            assert!(submenu.try_find_by_label(hidden).is_none());
+        }
+        // A second tab replaced the pause while this menu still shows the old deadline.
+        backend
+            .preferences
+            .borrow_mut()
+            .get_mut(&first)
+            .unwrap()
+            .paused_until = Some(external_deadline + 3600);
+        window.press("down", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
     assert_eq!(
-        backend.enabled.borrow().get(&authenticated_account()),
-        Some(&false)
+        backend.preferences.borrow()[&first].paused_until,
+        Some(external_deadline + 3600)
     );
-    assert_eq!(backend.requests.get(), 1);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu(
+            "Paused",
+            "Resume notifications. Paused until Mon, 7 Dec at 20:57",
+            window,
+            cx,
+        );
+    })
+    .unwrap();
+    cx.simulate_window_resize(window, size(px(1180.), px(780.)));
+    cx.run_until_parked();
+    assert!(backend.preferences.borrow()[&first].paused_until.is_none());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        window.find_by_label("Notifications · On");
+        window.press("down", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.within("submenu").find_by_label("30 minutes");
+        // Another window paused after this window rendered the available durations.
+        backend
+            .preferences
+            .borrow_mut()
+            .get_mut(&first)
+            .unwrap()
+            .paused_until = Some(external_deadline);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.preferences.borrow()[&first].paused_until,
+        Some(external_deadline)
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu(
+            "Paused",
+            "Resume notifications. Paused until Mon, 7 Dec at 19:57",
+            window,
+            cx,
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(backend.preferences.borrow()[&first].paused_until.is_none());
+    released.set(4);
+    waiting.take().unwrap().wake();
+    cx.run_until_parked();
+    assert_eq!(backend.delivered.get(), 2);
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("On", "Edit working hours…", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    // Another window can pause while the working-hours dialog is open.
+    backend
+        .preferences
+        .borrow_mut()
+        .get_mut(&first)
+        .unwrap()
+        .paused_until = Some(external_deadline);
+    released.set(5);
+    waiting.take().unwrap().wake();
+    cx.run_until_parked();
+    assert_eq!(backend.delivered.get(), 2);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("09:00", cx);
+        window.press("tab", cx);
+        window.input("17:30", cx);
+        window.click("save-notification-schedule", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.preferences.borrow()[&first].paused_until,
+        Some(external_deadline)
+    );
+    assert_eq!(
+        backend.preferences.borrow()[&first].working_hours,
+        WorkingHours::new(540, 1050)
+    );
+    {
+        let mut stored = backend.preferences.borrow_mut();
+        let preferences = stored.get_mut(&first).unwrap();
+        preferences.working_hours = None;
+        preferences.paused_until = None;
+    }
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("On", "Custom…", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    backend
+        .preferences
+        .borrow_mut()
+        .get_mut(&first)
+        .unwrap()
+        .paused_until = Some(external_deadline);
+    let before_custom = chrono::Utc::now().timestamp();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("0", cx);
+        window.click("save-notification-schedule", cx);
+        window.render_frame(cx);
+        window.find("notification-schedule-error");
+        window.press("backspace", cx);
+        window.input("90", cx);
+        window.click("save-notification-schedule", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("notification-schedule-error").label(),
+            Some("Notifications are already paused. Resume them from your profile menu to set a new duration.")
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.preferences.borrow()[&first].paused_until,
+        Some(external_deadline)
+    );
+    backend
+        .preferences
+        .borrow_mut()
+        .get_mut(&first)
+        .unwrap()
+        .paused_until = None;
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("save-notification-schedule", cx);
+        // A different window saves after the form submits but before the task rechecks.
+        backend
+            .preferences
+            .borrow_mut()
+            .get_mut(&first)
+            .unwrap()
+            .paused_until = Some(external_deadline);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.preferences.borrow()[&first].paused_until,
+        Some(external_deadline)
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("notification-schedule-error").label(),
+            Some("Notifications are already paused. Resume them from your profile menu to set a new duration.")
+        );
+        backend
+            .preferences
+            .borrow_mut()
+            .get_mut(&first)
+            .unwrap()
+            .paused_until = None;
+        backend.fail_next_save.set(true);
+        window.click("save-notification-schedule", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("notification-schedule-error").label(),
+            Some("Could not save your notification choice. Try again.")
+        );
+        window.click("save-notification-schedule", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let after_custom = chrono::Utc::now().timestamp();
+    let deadline = backend.preferences.borrow()[&first].paused_until.unwrap();
+    assert!((before_custom + 90 * 60..=after_custom + 90 * 60).contains(&deadline));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("notification-schedule").is_none());
+        open_notification_preferences(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("toggle-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("message-alert-setting-status").label(),
+            Some("Message alerts are off for this account."),
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        open_account_picker(window, cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.simulate_window_resize(window, size(px(360.), px(760.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        let notifications = window.find_by_label("Notifications · On");
+        assert!(notifications.bounds().left() >= px(0.));
+        assert!(notifications.bounds().right() <= px(360.));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        choose_alert_menu("On", "Notification settings", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("preferences-back").focused(), Some(true));
+        assert_eq!(
+            window.find("message-alert-setting-status").label(),
+            Some("Message alerts are on for this account."),
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
+    })
+    .unwrap();
+    assert!(!backend.preferences.borrow()[&first].enabled);
+    assert!(backend.preferences.borrow()[&second].enabled);
+    assert!(backend.preferences.borrow()[&second].paused_until.is_none());
+    assert_eq!(backend.requests.get(), 3);
+
+    backend
+        .refreshed_permission
+        .set(Some(MessageAlertPermission::Unavailable));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Notifications · Unavailable");
+        window.within("popup-menu").find_by_label("Preferences");
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("preferences-category-appearance").focused(),
+            Some(true)
+        );
+        assert!(window.try_find("message-alert-settings").is_none());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        choose_alert_menu("Unavailable", "Edit working hours…", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("09:00", cx);
+        window.press("tab", cx);
+        window.input("17:30", cx);
+        window.click("save-notification-schedule", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.preferences.borrow()[&second].working_hours,
+        WorkingHours::new(540, 1050)
+    );
+    assert!(backend.preferences.borrow()[&first].working_hours.is_none());
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("Unavailable", "Edit working hours…", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    backend.fail_next_save.set(true);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("save-notification-schedule", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("notification-schedule-error");
+        window.click("cancel-notification-schedule", cx);
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("Save failed", "Notification settings", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("disable-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!backend.preferences.borrow()[&second].enabled);
+    assert_eq!(
+        backend.preferences.borrow()[&second].working_hours,
+        WorkingHours::new(540, 1050)
+    );
+}
+
+fn choose_alert_menu(
+    summary: &str,
+    action: &str,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) {
+    window.find_by_label(&format!("Notifications · {summary}"));
+    window.press("down", cx);
+    window.press("enter", cx);
+    window.render_frame(cx);
+    let mut submenu = window.within("submenu");
+    let item = submenu.find_by_label(action).path().last().unwrap().clone();
+    submenu.click(item, cx);
 }
 
 #[gpui_kit::test]
@@ -7712,6 +8240,7 @@ fn profile_keeps_edits_on_failure_and_loads_each_accounts_display_name(cx: &mut 
         window.find_by_label("Account");
         window.find_by_label("Edit profile picture");
         window.press("down", cx);
+        window.press("down", cx);
         window.press("enter", cx);
     })
     .unwrap();
@@ -7779,6 +8308,7 @@ fn profile_keeps_edits_on_failure_and_loads_each_accounts_display_name(cx: &mut 
                 .find_all_by_label(&format!("{} · {}", first.user_id(), first.homeserver()))
                 .is_empty()
         );
+        window.press("down", cx);
         window.press("down", cx);
         window.press("enter", cx);
     })
