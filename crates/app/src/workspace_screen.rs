@@ -800,13 +800,7 @@ impl Render for WorkspaceScreen {
                 palette,
                 move |view, _, window, cx| {
                     let _ = screen.update(cx, |screen, cx| {
-                        if screen.can_show_conversations(cx)
-                            && screen.active_account(cx) == account.as_ref()
-                            && screen
-                                .workspace
-                                .selected_room()
-                                .is_some_and(|room| room.id == room_id)
-                        {
+                        if screen.is_selected_conversation(account.as_ref(), &room_id, cx) {
                             screen.set_conversation_view(view, window, cx);
                         }
                     });
@@ -913,7 +907,7 @@ impl Render for WorkspaceScreen {
                             selected_room.as_ref().map(|_| self.room_search_trigger(cx)),
                             selected_room
                                 .as_ref()
-                                .map(|_| self.room_overflow_trigger(cx)),
+                                .map(|room| self.room_overflow_trigger(room, cx)),
                         ]
                         .into_iter()
                         .flatten(),
