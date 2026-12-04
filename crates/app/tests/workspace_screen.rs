@@ -7083,6 +7083,32 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         .get_mut(&first)
         .unwrap()
         .paused_until = Some(external_deadline);
+    cx.simulate_window_resize(window, size(px(360.), px(760.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        let resume = window
+            .within("submenu")
+            .find_by_label("Resume notifications. Paused until Mon, 7 Dec at 19:57");
+        assert!(
+            resume.bounds().left() >= px(0.) && resume.bounds().right() <= px(360.),
+            "resume action must fit at 360 px: {:?}",
+            resume.bounds()
+        );
+        let item = resume.path().last().unwrap().clone();
+        window.within("submenu").hover(item, cx);
+        window
+            .within("submenu")
+            .find_by_label("Resume notifications. Paused until Mon, 7 Dec at 19:57");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("submenu").is_none());
+        assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
+    })
+    .unwrap();
     cx.simulate_window_resize(window, size(px(620.), px(760.)));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);

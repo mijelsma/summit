@@ -153,6 +153,8 @@ fn resume_item(end: Option<String>) -> PopupMenuItem {
     PopupMenuItem::element(move |_, cx| {
         let palette = color::for_dark_mode(cx.theme().is_dark());
         div()
+            .min_w_0()
+            .whitespace_normal()
             .flex()
             .flex_col()
             .py(px(space::XS))

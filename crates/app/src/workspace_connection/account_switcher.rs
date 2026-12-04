@@ -22,7 +22,7 @@ use super::{AccountSessionState, WorkspaceConnection};
 use crate::{
     design::{
         components::{AvatarStyle, avatar},
-        tokens::{color, dimension, radius, space, typography},
+        tokens::{breakpoint, color, dimension, radius, space, typography},
     },
     homeserver_connection_state::HomeserverConnectionState,
     workspace_screen::OpenPreferences,
@@ -300,11 +300,17 @@ impl WorkspaceConnection {
         let notification_summary = state.message_alert_summary();
         let has_profile = state.profile.is_some();
         let has_devices = state.devices.is_some();
+        let width = window.viewport_size().width;
+        let edge_clearance = px(space::XL + space::LG);
+        // Keep both levels inside the viewport when the profile trigger
+        // is on the narrow sidebar's trailing edge.
+        let nested_width = (managed.is_some() && width < px(breakpoint::NARROW))
+            .then(|| (width / 2. - edge_clearance).max(px(0.)));
         let mut menu = menu
             .accessibility_label(title)
             .scrollable(true)
             .action_context(menu_focus.clone())
-            .max_w(window.viewport_size().width - px(space::XL + space::LG));
+            .max_w(nested_width.unwrap_or(width - edge_clearance));
         if let Some(account) = &active {
             menu = menu
                 .item(
@@ -327,6 +333,7 @@ impl WorkspaceConnection {
                     window,
                     cx,
                     move |menu, _, cx| {
+                        let menu = menu.when_some(nested_width, |menu, width| menu.max_w(width));
                         WorkspaceConnection::notification_menu(menu, &alerts, &alert_account, cx)
                     },
                 )
