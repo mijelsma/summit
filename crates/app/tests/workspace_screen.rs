@@ -5871,11 +5871,13 @@ fn conversation_finder_uses_local_results_and_preserves_a_draft(cx: &mut TestApp
                 .with_kind(matrix_workspace_core::RoomKind::Direct),
             Room::new("!group:example.org", "Shared Project", "", 0, Vec::new())
                 .with_kind(matrix_workspace_core::RoomKind::Group),
+            Room::new("!namesake:example.org", "Shared Person", "", 0, Vec::new()),
         ])
     }) as FixtureRoomListFuture]);
     for room in [
         "!studio:example.org",
         "!group:example.org",
+        "!person:example.org",
         "!studio:example.org",
     ] {
         adapter
@@ -5953,6 +5955,7 @@ fn conversation_finder_uses_local_results_and_preserves_a_draft(cx: &mut TestApp
             window.find_all_by_label("Open Shared Project, Group").len(),
             1
         );
+        window.find_by_label("Open #Shared Person, Channel");
         assert!(window.try_find("conversation-finder-empty").is_none());
         window.press("down", cx);
         window.press("enter", cx);
@@ -5966,8 +5969,31 @@ fn conversation_finder_uses_local_results_and_preserves_a_draft(cx: &mut TestApp
             window.find_by_label("Message Shared Project").focused(),
             Some(true)
         );
-        window.click("workspace-conversation-search", cx);
+        window.click("rail-dms", cx);
         window.render_frame(cx);
+        assert_eq!(
+            window.find("workspace-conversation-search").label(),
+            Some("Find a DM")
+        );
+        window.click("workspace-conversation-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .find_by_label("Search direct messages and groups")
+                .focused(),
+            Some(true),
+        );
+        window.find_by_label("Open Shared Person, DM");
+        window.find_by_label("Open Shared Project, Group");
+        assert!(
+            window
+                .find_all_by_label("Open #Shared Person, Channel")
+                .is_empty()
+        );
         window.press("escape", cx);
         window.render_frame(cx);
         assert!(window.try_find("workspace-conversation-finder").is_none());
@@ -5977,9 +6003,73 @@ fn conversation_finder_uses_local_results_and_preserves_a_draft(cx: &mut TestApp
         );
     })
     .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("top-bar-conversation-search", cx);
+        window.render_frame(cx);
+        window.find_by_label("Search channels, DMs and groups");
+        window.find_by_label("Open #Shared Person, Channel");
+        window.press("escape", cx);
+    })
+    .unwrap();
     cx.simulate_window_resize(window, size(px(360.), px(760.)));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        window.click("workspace-conversation-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .find_by_label("Search direct messages and groups")
+                .value(),
+            Some(""),
+        );
+        window.input("studio", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("conversation-finder-empty").label(),
+            Some("No matching DMs or groups"),
+        );
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+            cx,
+        );
+        window.input("shared person", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Open Shared Person, DM");
+        assert!(
+            window
+                .find_all_by_label("Open #Shared Person, Channel")
+                .is_empty()
+        );
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("workspace-conversation-finder").is_none());
+        assert_eq!(
+            window.find_by_label("Message Shared Person").focused(),
+            Some(true)
+        );
         assert!(window.try_find("workspace-top-bar").is_some());
         assert!(window.try_find("top-bar-conversation-search").is_none());
         window.click("header-conversation-search", cx);
@@ -6019,7 +6109,13 @@ fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut Tes
         fail_next: Cell::new(true),
     });
     let rooms = room_requests([
-        Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture,
+        Box::pin(async {
+            Ok(vec![
+                joined_channel(),
+                Room::new("!person:example.org", "other", "", 0, Vec::new())
+                    .with_kind(matrix_workspace_core::RoomKind::Direct),
+            ])
+        }) as FixtureRoomListFuture,
         Box::pin(async {
             Ok(vec![Room::new(
                 "!other:second.test",
@@ -6076,6 +6172,15 @@ fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut Tes
             .clone();
         window.within("message-composer").click(composer, cx);
         window.input("First account draft", cx);
+        window.click("rail-dms", cx);
+        window.render_frame(cx);
+        window.click("workspace-conversation-search", cx);
+        window.render_frame(cx);
+        window.find_by_label("Open other, DM");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        window.click("rail-home", cx);
+        window.render_frame(cx);
         open_account_picker(window, cx);
         window.press("down", cx);
         window.press("down", cx);
@@ -6121,6 +6226,22 @@ fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut Tes
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find_by_label("Message #other").value(), Some(""));
+        window.click("rail-dms", cx);
+        window.render_frame(cx);
+        window.click("workspace-conversation-search", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("conversation-finder-empty").label(),
+            Some("No direct messages or groups yet"),
+        );
+        assert!(window.find_all_by_label("Open other, DM").is_empty());
+        assert!(window.find_all_by_label("Open #other, Channel").is_empty());
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.find("workspace-conversation-finder");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        window.find_by_label("Message #other");
         *rooms.spaces.borrow_mut() = vec![first_space];
         open_account_picker(window, cx);
         window.press("down", cx);
