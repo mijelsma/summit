@@ -10,6 +10,9 @@ use gpui_kit::{
 use crate::design::tokens::{color::Palette, radius, space, typography};
 
 pub(crate) enum WorkspaceEmptyState {
+    SignIn {
+        action: AnyElement,
+    },
     Workspace,
     CachedRoomsEmpty,
     Unselected,
@@ -36,6 +39,13 @@ pub(crate) fn workspace_empty_state(
     palette: Palette,
 ) -> impl IntoElement {
     let (id, icon, title, detail, action) = match state {
+        WorkspaceEmptyState::SignIn { action } => (
+            "workspace-signed-out",
+            IconName::LogIn,
+            "Welcome to Summit",
+            Some("Sign in with your Matrix account."),
+            Some(action),
+        ),
         WorkspaceEmptyState::Workspace => (
             "workspace-without-channels",
             IconName::House,

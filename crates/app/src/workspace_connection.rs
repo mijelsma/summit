@@ -77,6 +77,7 @@ pub(crate) struct WorkspaceConnection {
     sign_in_request_id: u64,
     account_switcher: Option<AccountSwitcher>,
     account_menu_focus: FocusHandle,
+    sign_in_focus: FocusHandle,
     profile: Option<Rc<dyn AccountProfile>>,
     account_picture: Option<account_picture::ActiveAccountPicture>,
     _account_picture_scope: Option<Subscription>,
@@ -167,6 +168,7 @@ impl WorkspaceConnection {
             account_switcher: account_directory
                 .map(|directory| AccountSwitcher::new(directory, cx.focus_handle())),
             account_menu_focus: cx.focus_handle(),
+            sign_in_focus: cx.focus_handle(),
             profile,
             account_picture: None,
             _account_picture_scope: account_picture_scope,
@@ -181,15 +183,17 @@ impl WorkspaceConnection {
     }
 
     pub(crate) fn authenticated_account(&self) -> Option<&AuthenticatedAccount> {
-        let session = self
-            .session_before_add
-            .as_ref()
-            .unwrap_or(&self.account_session_state);
-        match session {
+        match self.workspace_session() {
             AccountSessionState::Authenticated(account)
             | AccountSessionState::SignOutFailed(account, _) => Some(account),
             _ => None,
         }
+    }
+
+    fn workspace_session(&self) -> &AccountSessionState {
+        self.session_before_add
+            .as_ref()
+            .unwrap_or(&self.account_session_state)
     }
 
     pub(crate) fn adding_account(&self) -> bool {
@@ -210,7 +214,7 @@ impl WorkspaceConnection {
     }
 
     fn connect_homeserver(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.cancel_sign_in(cx) {
+        if !self.adding_account() || !self.cancel_sign_in(cx) {
             return;
         }
         self.username_input
@@ -402,17 +406,12 @@ impl WorkspaceConnection {
     }
 
     fn can_start_sign_in(&self) -> bool {
-        !self
-            .account_switcher
-            .as_ref()
-            .is_some_and(AccountSwitcher::busy)
+        self.adding_account()
             && matches!(
                 self.account_session_state,
                 AccountSessionState::Idle
-                    | AccountSessionState::SignedOut(_)
                     | AccountSessionState::PasswordFailed(_)
                     | AccountSessionState::SsoFailed(_)
-                    | AccountSessionState::RestoreFailed(_)
             )
     }
 
@@ -450,9 +449,14 @@ impl WorkspaceConnection {
     }
 
     fn password_homeserver(&self) -> Option<&str> {
-        // Adding a workspace uses the browser when the homeserver offers SSO.
-        // Password-only homeservers still provide their supported sign-in path.
-        if self.adding_account() && self.sso_methods().is_some() {
+        let prefer_sso = self.sso_methods().is_some()
+            && !matches!(
+                self.account_session_state,
+                AccountSessionState::SsoFailed(_)
+                    | AccountSessionState::PasswordFailed(_)
+                    | AccountSessionState::SigningIn
+            );
+        if prefer_sso {
             return None;
         }
         match &self.homeserver_state {
@@ -487,15 +491,14 @@ impl Render for WorkspaceConnection {
         let adding_account = self.adding_account();
         let is_narrow = adding_account || window.viewport_size().width < px(breakpoint::NARROW);
         let palette = color::for_dark_mode(cx.theme().is_dark());
-        let password_sign_in_available = self.password_homeserver().is_some();
-        let sso_methods = self.sso_methods().map(|(_, providers)| providers.to_vec());
-        let session_restoring = self.account_session_state == AccountSessionState::Restoring;
-        let session_account_active = matches!(
-            self.account_session_state,
-            AccountSessionState::Authenticated(_)
-                | AccountSessionState::SigningOut
-                | AccountSessionState::SignOutFailed(_, _)
-        );
+        let (password_sign_in_available, sso_methods) = if adding_account {
+            (
+                self.password_homeserver().is_some(),
+                self.sso_methods().map(|(_, providers)| providers.to_vec()),
+            )
+        } else {
+            (false, None)
+        };
         let signed_in = matches!(
             self.account_session_state,
             AccountSessionState::Authenticated(_)
@@ -571,7 +574,7 @@ impl Render for WorkspaceConnection {
                     )
                 },
             )
-            .when(!session_restoring && !session_account_active, |pane| {
+            .when(adding_account, |pane| {
                 pane.child(homeserver_connection(
                     self.homeserver_input.clone(),
                     self.homeserver_state.clone(),
@@ -580,16 +583,21 @@ impl Render for WorkspaceConnection {
                     palette,
                 ))
             })
-            .when(adding_account && password_sign_in_available, |pane| {
-                pane.child(
-                    div()
-                        .px(px(space::LG))
-                        .pt(px(space::SM))
-                        .text_size(px(typography::SECTION))
-                        .text_color(rgb(palette.text_muted))
-                        .child("Browser sign-in isn’t available here. Use your Matrix password."),
-                )
-            })
+            .when(
+                password_sign_in_available && sso_methods.is_none(),
+                |pane| {
+                    pane.child(
+                        div()
+                            .px(px(space::LG))
+                            .pt(px(space::SM))
+                            .text_size(px(typography::SECTION))
+                            .text_color(rgb(palette.text_muted))
+                            .child(
+                                "Browser sign-in isn’t available here. Use your Matrix password.",
+                            ),
+                    )
+                },
+            )
             .children(show_account_session.then(|| {
                 account_session_panel(
                     self.username_input.clone(),

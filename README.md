@@ -57,11 +57,15 @@ first use. The bare Cargo executable is ad-hoc signed, so approval need not
 survive a rebuild. No Matrix storage or access controls are changed by either
 build command.
 
-The default workspace opens the Matrix connection and sign-in controls. Enter
-your homeserver, check it, then choose password sign-in or a browser provider
-advertised by that server. A GitLab option appears when the homeserver offers it.
+Select **Sign in** on the welcome screen to open the Matrix sign-in dialog.
+Enter your homeserver and select **Check server**. Summit offers the browser
+providers advertised by the homeserver. A Matrix password is available on
+password-only servers and as a fallback after browser sign-in fails on servers
+that also support passwords.
+
 After signing in, use the sidebar for joined channels, direct messages, and
-groups. The account menu connects another homeserver or switches saved accounts.
+groups. The workspace switcher lists your saved accounts. Its **Add workspace**
+action opens the same sign-in dialog for another account.
 
 Use the development views to inspect the synthetic workspace and shared components.
 

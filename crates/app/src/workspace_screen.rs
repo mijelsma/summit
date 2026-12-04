@@ -57,7 +57,7 @@ use crate::{
             status_banner, timeline_date, unread_divider, workspace_empty_state, workspace_header,
             workspace_mark, workspace_rail, workspace_top_bar,
         },
-        tokens::{breakpoint, color, dimension, typography},
+        tokens::{breakpoint, color, dimension, space, typography},
     },
     narrow_navigation::NarrowNavigation,
     presentation::{conversation_label, message_prompt},
@@ -742,6 +742,15 @@ impl Render for WorkspaceScreen {
             .filter(|_| show_conversations)
             .cloned();
         let selected_room_id = selected_room.as_ref().map(|room| room.id.clone());
+        let sign_in = self
+            .connection
+            .as_ref()
+            .and_then(|connection| connection.read(cx).sign_in_trigger(connection.clone()));
+        let (inline_sign_in, welcome_sign_in) = if has_conversations {
+            (sign_in, None)
+        } else {
+            (None, sign_in)
+        };
         let heading = match selected_room.as_ref() {
             Some(room) => WorkspaceHeading::Conversation {
                 name: conversation_label(room),
@@ -854,6 +863,10 @@ impl Render for WorkspaceScreen {
                             .filter(|connection| !connection.read(cx).adding_account())
                             .cloned(),
                     )
+                    .children(
+                        inline_sign_in
+                            .map(|action| div().px(px(space::LG)).py(px(space::SM)).child(action)),
+                    )
                     .child(match selected_room {
                         Some(room) if self.live_rooms.is_some() => {
                             let submission = self.composer_submission(&room.id, palette, cx);
@@ -885,7 +898,10 @@ impl Render for WorkspaceScreen {
                             .render_channel(room, is_narrow, timeline_width, palette, window, cx)
                             .into_any_element(),
                         None => workspace_empty_state(
-                            self.channel_empty_state(has_conversations, cx),
+                            match welcome_sign_in {
+                                Some(action) => WorkspaceEmptyState::SignIn { action },
+                                None => self.channel_empty_state(has_conversations, cx),
+                            },
                             palette,
                         )
                         .into_any_element(),
