@@ -18,7 +18,6 @@ pub(super) struct TimelineLayoutCache {
 
 #[derive(PartialEq)]
 pub(super) struct TimelineLayoutKey {
-    pub(super) room_id: String,
     pub(super) read_state: Option<RoomReadState>,
     pub(super) width: Pixels,
     pub(super) narrow: bool,
@@ -255,7 +254,6 @@ mod tests {
                 ..Default::default()
             });
             let key = |width, read_state, font| TimelineLayoutKey {
-                room_id: "!work:example.org".into(),
                 width: px(width),
                 narrow: width < 720.,
                 read_state,

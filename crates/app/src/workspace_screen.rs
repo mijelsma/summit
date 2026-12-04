@@ -96,7 +96,7 @@ pub struct WorkspaceScreen {
     top_bar_search_focus: FocusHandle,
     preferences_focus: FocusHandle,
     timeline_scroll: gpui_kit::base::VirtualListScrollHandle,
-    preview_timeline_layout: TimelineLayoutCache,
+    preview_timeline_layouts: HashMap<String, TimelineLayoutCache>,
     timeline_focus: FocusHandle,
     composer: Entity<TextareaState>,
     composer_reply_to: Option<String>,
@@ -199,6 +199,17 @@ impl WorkspaceScreen {
             room_member_counts,
             status,
         } = presentation;
+        // Preview rooms are fixed for the lifetime of the screen. Each can reuse
+        // its layout after switching rooms, just like an unchanged render.
+        let preview_timeline_layouts = if live_rooms.is_none() {
+            workspace
+                .rooms()
+                .iter()
+                .map(|room| (room.id.clone(), TimelineLayoutCache::default()))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let placeholder = selected_room_placeholder(&workspace);
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -245,7 +256,7 @@ impl WorkspaceScreen {
             room_member_counts,
             status,
             timeline_scroll: gpui_kit::base::VirtualListScrollHandle::new(),
-            preview_timeline_layout: TimelineLayoutCache::default(),
+            preview_timeline_layouts,
             timeline_focus: cx.focus_handle().tab_stop(true),
             sidebar_scroll: ScrollHandle::new(),
             sidebar_destination: SidebarDestination::Home,
@@ -423,21 +434,23 @@ impl WorkspaceScreen {
     ) -> gpui_kit::AnyElement {
         let (live_timeline, messages) = self.timeline_source(cx);
         let avatar_source = self.conversation_avatars(cx);
-        let room_id = self.workspace.selected_room().map(|room| room.id.clone());
-        let is_live = self.live_rooms.is_some();
-        let message_extras = self.message_extras.clone();
-        let read_state = self
+        let room = self
             .workspace
             .selected_room()
-            .filter(|_| is_live)
-            .map(|room| room.read_state.clone());
-        let cache = self
-            .current_live_rooms(cx)
-            .and_then(|live| live.history.layout_cache())
-            .unwrap_or(&self.preview_timeline_layout);
+            .expect("only a selected room renders a timeline");
+        let room_id = room.id.clone();
+        let is_live = self.live_rooms.is_some();
+        let message_extras = self.message_extras.clone();
+        let read_state = is_live.then(|| room.read_state.clone());
+        let cache = if is_live {
+            self.current_live_rooms(cx)
+                .and_then(|live| live.history.layout_cache())
+                .expect("only a loaded history renders a live timeline")
+        } else {
+            &self.preview_timeline_layouts[&room_id]
+        };
         let layout = cache.prepare(
             TimelineLayoutKey {
-                room_id: room_id.clone().unwrap_or_default(),
                 read_state,
                 width: timeline_width,
                 narrow,
@@ -502,7 +515,7 @@ impl WorkspaceScreen {
                                     }
                                     let avatar =
                                         layout.author_avatars.get(&message.sender)?.as_ref()?;
-                                    source.photo(room_id.as_deref()?, avatar, window, cx)
+                                    source.photo(&room_id, avatar, window, cx)
                                 });
                                 let row = message_row(
                                     index,
