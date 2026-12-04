@@ -1621,11 +1621,13 @@ mod tests {
         drop(TcpStream::connect(address).await.unwrap());
 
         drop(operation);
-        // The SDK shutdown signal is asynchronous; wait for refused connections.
+        // A connection can reset while the SDK is shutting down. Wait until
+        // a new connection is refused to confirm the listener has stopped.
         timeout(Duration::from_secs(5), async {
             loop {
                 match TcpStream::connect(address).await {
                     Err(error) if error.kind() == ErrorKind::ConnectionRefused => break,
+                    Err(error) if error.kind() == ErrorKind::ConnectionReset => {}
                     Err(error) => panic!("checking the callback listener failed: {error}"),
                     Ok(stream) => drop(stream),
                 }
