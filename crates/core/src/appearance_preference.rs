@@ -17,10 +17,13 @@ impl AppearancePreference {
         }
     }
 
-    pub fn from_storage(value: &str) -> Self {
-        Self::OPTIONS
-            .into_iter()
-            .find(|option| option.storage_value() == value)
+    pub fn from_storage(value: Option<&str>) -> Self {
+        value
+            .and_then(|value| {
+                Self::OPTIONS
+                    .into_iter()
+                    .find(|option| option.storage_value() == value)
+            })
             .unwrap_or_default()
     }
 }
@@ -30,15 +33,19 @@ mod tests {
     use super::AppearancePreference;
 
     #[test]
-    fn preserves_every_stored_option_and_falls_back_to_system_for_unknown_values() {
+    fn preserves_stored_options_and_uses_system_for_unknown_or_missing_values() {
         for preference in AppearancePreference::OPTIONS {
             assert_eq!(
-                AppearancePreference::from_storage(preference.storage_value()),
+                AppearancePreference::from_storage(Some(preference.storage_value())),
                 preference
             );
         }
         assert_eq!(
-            AppearancePreference::from_storage("unknown"),
+            AppearancePreference::from_storage(Some("unknown")),
+            AppearancePreference::System
+        );
+        assert_eq!(
+            AppearancePreference::from_storage(None),
             AppearancePreference::System
         );
     }

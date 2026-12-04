@@ -20,10 +20,7 @@ impl AppearancePreferenceStore for AppearanceStore {
                 .ok_or(AppearanceStorageUnavailable)?
                 .get_item(STORAGE_KEY)
                 .map_err(|_| AppearanceStorageUnavailable)?;
-            Ok(value.as_deref().map_or(
-                AppearancePreference::System,
-                AppearancePreference::from_storage,
-            ))
+            Ok(AppearancePreference::from_storage(value.as_deref()))
         })
     }
 

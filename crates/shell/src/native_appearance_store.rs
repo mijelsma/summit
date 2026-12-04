@@ -46,10 +46,7 @@ const FILE_NAME: &str = "appearance";
 
 fn load_preference(directory: &Path) -> std::io::Result<AppearancePreference> {
     let value = read_value(&directory.join(FILE_NAME))?;
-    Ok(value.as_deref().map_or(
-        AppearancePreference::System,
-        AppearancePreference::from_storage,
-    ))
+    Ok(AppearancePreference::from_storage(value.as_deref()))
 }
 
 fn save_preference(directory: &Path, preference: AppearancePreference) -> std::io::Result<()> {
