@@ -29,6 +29,11 @@ enum MessageAlertChangeFailure {
     ConflictingPause,
 }
 
+enum MessageAlertWriteOutcome {
+    Saved(MessageAlertPreferencesRead),
+    NotSaved(MessageAlertPreferencesRead),
+}
+
 pub(super) struct MessageAlerts {
     backend: Rc<dyn MessageAlertBackend>,
     account: Option<AuthenticatedAccount>,
@@ -335,25 +340,32 @@ impl WorkspaceConnection {
                         return None;
                     }
                     // Browser storage can change while this task waits to run.
-                    let Some(mut preferences) = alerts.current_preferences() else {
-                        return Some(Err(MessageAlertChangeFailure::Storage(change)));
+                    let current = alerts.current_read();
+                    let Ok(mut preferences) = current else {
+                        return Some(Err(MessageAlertWriteOutcome::NotSaved(current)));
                     };
                     if !change.apply(&mut preferences) {
-                        return Some(Err(MessageAlertChangeFailure::ConflictingPause));
+                        return Some(Err(MessageAlertWriteOutcome::NotSaved(current)));
                     }
-                    let write = alerts.backend.save_preference(account.clone(), change);
-                    Some(Ok((write, preferences)))
+                    let backend = alerts.backend.clone();
+                    let write = backend.save_preference(account.clone(), change);
+                    Some(Ok((write, backend)))
                 })
                 .ok()
                 .flatten();
             let saved = match save {
-                Some(Ok((write, preferences))) => Some(
-                    write
-                        .await
-                        .then_some(preferences)
-                        .ok_or(MessageAlertChangeFailure::Storage(change)),
-                ),
-                Some(Err(failure)) => Some(Err(failure)),
+                Some(Ok((write, backend))) => {
+                    let written = write.await;
+                    // The lock protects the persisted change against the latest records.
+                    // Refresh the cache from those records, even if the change was refused.
+                    let current = backend.load_preferences(account.clone()).await;
+                    Some(if written {
+                        MessageAlertWriteOutcome::Saved(current)
+                    } else {
+                        MessageAlertWriteOutcome::NotSaved(current)
+                    })
+                }
+                Some(Err(outcome)) => Some(outcome),
                 None => None,
             };
             let _ = connection.update(cx, |connection, cx| {
@@ -364,11 +376,21 @@ impl WorkspaceConnection {
                 {
                     alerts.operation = None;
                     match saved {
-                        Some(Ok(preferences)) => {
-                            alerts.preferences = Ok(preferences);
+                        Some(MessageAlertWriteOutcome::Saved(preferences)) => {
+                            alerts.preferences = preferences;
                             alerts.failure = None;
                         }
-                        Some(Err(failure)) => alerts.failure = Some(failure),
+                        Some(MessageAlertWriteOutcome::NotSaved(current)) => {
+                            let conflicts = current
+                                .ok()
+                                .is_some_and(|mut prefs| !change.apply(&mut prefs));
+                            alerts.preferences = current;
+                            alerts.failure = Some(if conflicts {
+                                MessageAlertChangeFailure::ConflictingPause
+                            } else {
+                                MessageAlertChangeFailure::Storage(change)
+                            });
+                        }
                         // A refused opt-in leaves the saved policy authoritative.
                         None if !permitted => alerts.failure = None,
                         None => {}

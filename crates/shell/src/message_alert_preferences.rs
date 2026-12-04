@@ -72,11 +72,15 @@ pub(crate) fn save(
     read: impl FnMut(&str) -> Result<Option<String>, ErrorKind>,
     mut write: impl FnMut(&str, &str) -> bool,
 ) -> bool {
-    let Ok(mut current) = load(read) else {
-        return false;
-    };
-    if !change.apply(&mut current) {
-        return false;
+    // Disabling alerts owns only the opt-in record and stays available even
+    // if the quiet schedule cannot be read.
+    if change != MessageAlertChange::Enabled(false) {
+        let Ok(mut current) = load(read) else {
+            return false;
+        };
+        if !change.apply(&mut current) {
+            return false;
+        }
     }
     let (suffix, value) = record(change);
     write(suffix, &value)
@@ -104,6 +108,21 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+
+    #[test]
+    fn opting_out_writes_only_the_opt_in_when_the_schedule_cannot_be_read() {
+        assert!(save(
+            MessageAlertChange::Enabled(false),
+            |_| {
+                panic!("opting out does not need to read a potentially damaged schedule");
+            },
+            |key, value| {
+                assert_eq!(key, OPT_IN);
+                assert_eq!(value, "disabled");
+                true
+            }
+        ));
+    }
 
     #[test]
     fn writes_only_the_field_changed_and_preserves_legacy_opt_in() {

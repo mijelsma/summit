@@ -7375,6 +7375,7 @@ struct FixtureMessageAlerts {
     damaged: RefCell<HashMap<AuthenticatedAccount, InvalidMessageAlertSchedule>>,
     fail_next_save: Cell<bool>,
     fail_next_read: Cell<bool>,
+    cached_policy: Cell<bool>,
     requests: Cell<usize>,
     delivered: Cell<usize>,
 }
@@ -7391,12 +7392,16 @@ impl MessageAlertBackend for FixtureMessageAlerts {
     fn current_preferences(
         &self,
         account: &AuthenticatedAccount,
-        _: MessageAlertPreferencesRead,
+        cached: MessageAlertPreferencesRead,
     ) -> MessageAlertPreferencesRead {
         if self.fail_next_read.replace(false) {
             return Err(MessageAlertReadError::Unavailable);
         }
-        self.read_preferences(account)
+        if self.cached_policy.get() {
+            cached
+        } else {
+            self.read_preferences(account)
+        }
     }
 
     fn repair_schedule(
@@ -7437,10 +7442,10 @@ impl MessageAlertBackend for FixtureMessageAlerts {
         account: AuthenticatedAccount,
         change: MessageAlertChange,
     ) -> MessageAlertFuture<bool> {
-        let saved = !self.fail_next_save.replace(false);
-        if saved {
-            change.apply(self.preferences.borrow_mut().entry(account).or_default());
-        }
+        let saved = !self.fail_next_save.replace(false)
+            && (change == MessageAlertChange::Enabled(false)
+                || self.read_preferences(&account).is_ok())
+            && change.apply(self.preferences.borrow_mut().entry(account).or_default());
         Box::pin(async move { saved })
     }
 
@@ -7481,6 +7486,7 @@ impl FixtureMessageAlerts {
             damaged: RefCell::default(),
             fail_next_save: Cell::new(false),
             fail_next_read: Cell::new(false),
+            cached_policy: Cell::new(false),
             requests: Cell::new(0),
             delivered: Cell::new(0),
         }
@@ -7573,6 +7579,86 @@ fn repairs_only_the_unreadable_notification_field_and_reports_the_saved_result(
     assert_eq!(
         backend.preferences.borrow()[&account].paused_until,
         Some(pause_deadline)
+    );
+}
+
+#[gpui_kit::test]
+fn reloads_the_native_policy_after_a_write_is_refused(cx: &mut TestAppContext) {
+    use chrono::TimeZone as _;
+
+    let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    backend.cached_policy.set(true);
+    let account = authenticated_account();
+    let old = chrono::Local
+        .with_ymd_and_hms(2099, 12, 7, 19, 57, 0)
+        .unwrap()
+        .timestamp();
+    let newer = old + 3600;
+    backend.preferences.borrow_mut().insert(
+        account.clone(),
+        MessageAlertPreferences {
+            enabled: true,
+            paused_until: Some(old),
+            ..Default::default()
+        },
+    );
+    let rooms =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services.with_message_alerts(backend.clone())
+    });
+    cx.run_until_parked();
+    backend
+        .preferences
+        .borrow_mut()
+        .get_mut(&account)
+        .unwrap()
+        .paused_until = Some(newer);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu(
+            "Paused",
+            "Resume notifications. Paused until Mon, 7 Dec at 19:57",
+            window,
+            cx,
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.preferences.borrow()[&account].paused_until,
+        Some(newer)
+    );
+    backend.damaged.borrow_mut().insert(
+        account.clone(),
+        InvalidMessageAlertSchedule {
+            pause: false,
+            working_hours: true,
+        },
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu(
+            "Paused",
+            "Resume notifications. Paused until Mon, 7 Dec at 20:57",
+            window,
+            cx,
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_notification_preferences(window, cx);
+        window.render_frame(cx);
+        window.find("repair-notification-hours");
+    })
+    .unwrap();
+    assert_eq!(
+        backend.preferences.borrow()[&account].paused_until,
+        Some(newer)
     );
 }
 

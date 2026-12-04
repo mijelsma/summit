@@ -51,6 +51,9 @@ impl MessageAlertBackend for BrowserMessageAlerts {
                     )
                 })
             };
+            if change == MessageAlertChange::Enabled(false) {
+                return save();
+            }
             match StorageLocks::available() {
                 Some(locks) => locks.write(&key, save).await.unwrap_or(false),
                 None => save(),
