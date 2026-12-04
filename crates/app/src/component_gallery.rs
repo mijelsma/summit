@@ -221,7 +221,9 @@ impl Render for ComponentGallery {
                             workspace_control: None,
                             account_control: None,
                             preferences: None,
+                            compose: None,
                             search: None,
+                            dm_filter: None,
                             invitations: Vec::new(),
                             start_direct_message: None,
                             channel_actions: None,
@@ -249,8 +251,7 @@ impl Render for ComponentGallery {
                         },
                         is_narrow,
                         None,
-                        None,
-                        None,
+                        [],
                         palette,
                     ))
                     .child(

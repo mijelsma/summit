@@ -23,7 +23,9 @@ pub(super) enum ReadProgress {
 
 impl WorkspaceScreen {
     pub(super) fn schedule_read_to_bottom(&self, window: &Window, cx: &Context<Self>) {
-        if self.current_live_rooms(cx).is_none() {
+        // A reveal changes the list position during layout. The current
+        // offset still describes the viewport before that jump.
+        if self.pending_message_reveal.is_some() || self.current_live_rooms(cx).is_none() {
             return;
         }
         let Some(account) = self.active_account(cx).cloned() else {
@@ -36,7 +38,8 @@ impl WorkspaceScreen {
         let screen = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             let _ = screen.update(cx, |screen, cx| {
-                if screen.is_selected_conversation(&account, &room_id, cx)
+                if screen.pending_message_reveal.is_none()
+                    && screen.is_selected_conversation(&account, &room_id, cx)
                     && screen.timeline_is_at_latest()
                 {
                     screen.mark_conversation_read(true, window, cx);

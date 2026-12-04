@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, IntoElement, Pixels, Role, ScrollStrategy, Task,
+    AnyElement, App, ClickEvent, Context, IntoElement, Pixels, Role, ScrollStrategy, Task,
     TestSupportExt as _, Window,
     component::button::{Button, ButtonVariants as _},
     div,
@@ -9,8 +9,8 @@ use gpui_kit::{
     px, rgb,
 };
 use matrix_workspace_core::{
-    ConversationTimeline, MatrixDataSource, Message, MessageEdit, RoomHistoryError,
-    RoomHistoryPage, RoomHistoryRequest, RoomTimeline,
+    AuthenticatedAccount, ConversationTimeline, MatrixDataSource, Message, MessageEdit,
+    RoomHistoryError, RoomHistoryPage, RoomHistoryRequest, RoomTimeline,
 };
 
 use super::{
@@ -19,14 +19,21 @@ use super::{
 use crate::{
     WorkspaceStatus,
     design::{
-        components::{WorkspaceEmptyState, status_banner, workspace_empty_state},
+        components::{ConversationView, WorkspaceEmptyState, status_banner, workspace_empty_state},
         tokens::{breakpoint, color::Palette, dimension, typography},
     },
 };
 
+pub(super) struct MessageReveal {
+    account: Option<AuthenticatedAccount>,
+    room_id: String,
+    event_id: String,
+}
+
 #[derive(Default)]
 pub(super) struct RoomHistory {
     request_id: u64,
+    message_revision: u64,
     phase: HistoryPhase,
     awaiting_history: HashMap<String, Vec<RoomTimeline>>,
 }
@@ -64,6 +71,15 @@ impl EarlierHistory {
 }
 
 impl RoomHistory {
+    pub(super) fn message_revision(&self) -> u64 {
+        self.message_revision
+    }
+
+    fn set_phase(&mut self, phase: HistoryPhase) {
+        self.phase = phase;
+        self.message_revision = self.message_revision.wrapping_add(1);
+    }
+
     pub(super) fn is_cached(&self) -> bool {
         matches!(&self.phase, HistoryPhase::Loaded(loaded) if matches!(loaded.earlier, EarlierHistory::Cached { .. }))
     }
@@ -94,11 +110,12 @@ impl RoomHistory {
         let HistoryPhase::Loaded(loaded) = &mut self.phase else {
             return false;
         };
-        let edited = loaded.timeline.apply_edit(edit);
-        if edited {
+        let changed = loaded.timeline.apply_edit(edit);
+        if changed {
             loaded.layout.invalidate();
+            self.message_revision = self.message_revision.wrapping_add(1);
         }
-        edited
+        changed
     }
 
     pub(super) fn clear(&mut self) {
@@ -107,7 +124,7 @@ impl RoomHistory {
     }
 
     pub(super) fn clear_selection(&mut self) {
-        self.phase = HistoryPhase::Idle;
+        self.set_phase(HistoryPhase::Idle);
     }
 
     pub(super) fn clear_pending_encryption_warning(&mut self, room_id: &str) {
@@ -150,13 +167,16 @@ impl RoomHistory {
                     .or_default()
                     .push(incoming.clone());
             }
+            let affects_messages = affects_searchable_messages(&incoming);
             let timeline = &mut loaded.timeline;
-            return if timeline.append(incoming) {
+            let changed = timeline.append(incoming);
+            if changed {
                 loaded.layout.invalidate();
-                Some(timeline.messages().len())
-            } else {
-                None
-            };
+                if affects_messages {
+                    self.message_revision = self.message_revision.wrapping_add(1);
+                }
+            }
+            return changed.then_some(timeline.messages().len());
         }
         self.awaiting_history
             .entry(room_id.to_owned())
@@ -164,6 +184,10 @@ impl RoomHistory {
             .push(incoming);
         None
     }
+}
+
+fn affects_searchable_messages(timeline: &RoomTimeline) -> bool {
+    !timeline.messages.is_empty() || !timeline.edits.is_empty() || !timeline.redactions.is_empty()
 }
 
 impl WorkspaceScreen {
@@ -242,7 +266,8 @@ impl WorkspaceScreen {
             *refresh = Some(task);
         } else {
             self.timeline_scroll = gpui_kit::base::VirtualListScrollHandle::new();
-            live.history.phase = HistoryPhase::Loading { _task: task };
+            live.history
+                .set_phase(HistoryPhase::Loading { _task: task });
         }
         cx.notify();
     }
@@ -305,7 +330,7 @@ impl WorkspaceScreen {
             }
             _ => None,
         };
-        live.history.phase = phase;
+        live.history.set_phase(phase);
         if let Some(anchor) = anchor {
             self.scroll_to_message(anchor);
         }
@@ -365,6 +390,9 @@ impl WorkspaceScreen {
         };
         let old_first_height = (!timeline.messages().is_empty())
             .then(|| height(timeline, 0, None, &timeline.public_readers_by_event()));
+        if affects_searchable_messages(&incoming) {
+            live.history.message_revision = live.history.message_revision.wrapping_add(1);
+        }
         let inserted = timeline.prepend(incoming);
         // Overlapping pages can still update receipts, edits or reactions.
         loaded.layout.invalidate();
@@ -386,6 +414,51 @@ impl WorkspaceScreen {
         let mut offset = self.timeline_scroll.offset();
         offset.y = offset.y.min(px(0.)) - inserted_height - boundary_change;
         self.timeline_scroll.set_offset(offset);
+    }
+
+    pub(super) fn conversation_messages<'a>(&'a self, cx: &App) -> &'a [Message] {
+        if self.live_rooms.is_some() {
+            self.current_live_rooms(cx)
+                .map_or(&[], |live| live.history.messages())
+        } else {
+            self.workspace
+                .selected_room()
+                .map_or(&[], |room| room.messages.as_slice())
+        }
+    }
+
+    pub(super) fn reveal_message(
+        &mut self,
+        event_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(room) = self.workspace.selected_room() else {
+            return;
+        };
+        self.pending_message_reveal = Some(MessageReveal {
+            account: self.active_account(cx).cloned(),
+            room_id: room.id.clone(),
+            event_id,
+        });
+        self.set_conversation_view(ConversationView::Messages, window, cx);
+        if self.live_rooms.is_some() {
+            self.timeline_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn apply_message_reveal(&self, reveal: MessageReveal, cx: &App) {
+        // Resolve the event when building the virtual list. History loaded
+        // since the click may have shifted every row index in the timeline.
+        if self.is_selected_conversation(reveal.account.as_ref(), &reveal.room_id, cx)
+            && let Some(index) = self
+                .conversation_messages(cx)
+                .iter()
+                .position(|message| message.id == reveal.event_id && !message.is_redacted())
+        {
+            self.scroll_to_message(index);
+        }
     }
 
     pub(super) fn scroll_to_message(&self, index: usize) {
@@ -570,5 +643,49 @@ impl WorkspaceScreen {
             .children(has_earlier.then(|| self.render_earlier_history(palette, cx)))
             .child(workspace_empty_state(state, palette))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_revision_ignores_metadata_and_tracks_message_updates() {
+        let mut history = RoomHistory::default();
+        history.set_phase(HistoryPhase::Loaded(Box::new(LoadedHistory {
+            timeline: ConversationTimeline::default(),
+            earlier: EarlierHistory::Exhausted,
+            fetched_positions: HashSet::new(),
+        })));
+        let opened = history.message_revision();
+        assert_eq!(
+            history.record_update(
+                "room",
+                true,
+                RoomTimeline {
+                    has_unavailable_encrypted_events: true,
+                    ..RoomTimeline::default()
+                }
+            ),
+            Some(0)
+        );
+        assert_eq!(history.message_revision(), opened);
+        history.record_sent(
+            "room",
+            true,
+            Message::new("one", "Fixture", "09:12", "Synthetic"),
+        );
+        let received = history.message_revision();
+        assert_ne!(received, opened);
+        history.record_update(
+            "room",
+            true,
+            RoomTimeline {
+                redactions: vec!["one".into()],
+                ..RoomTimeline::default()
+            },
+        );
+        assert_ne!(history.message_revision(), received);
     }
 }

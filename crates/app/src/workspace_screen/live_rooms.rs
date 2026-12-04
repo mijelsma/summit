@@ -120,13 +120,14 @@ impl WorkspaceScreen {
         self.connection.as_ref()?.read(cx).authenticated_account()
     }
 
-    pub(super) fn is_selected_conversation(
+    pub(super) fn is_selected_conversation<'a>(
         &self,
-        account: &AuthenticatedAccount,
+        account: impl Into<Option<&'a AuthenticatedAccount>>,
         room_id: &str,
         cx: &App,
     ) -> bool {
-        self.active_account(cx) == Some(account)
+        self.can_show_conversations(cx)
+            && self.active_account(cx) == account.into()
             && self
                 .workspace
                 .selected_room()
@@ -206,6 +207,7 @@ impl WorkspaceScreen {
         self.space_navigation = Default::default();
         live.resume_room = None;
         self.workspace.replace_rooms(Vec::new());
+        self.new_message = None;
         self.conversation_view = Default::default();
         self.composer_reply_to = None;
         self.drafts = ConversationDrafts::default();
@@ -219,6 +221,7 @@ impl WorkspaceScreen {
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.sidebar_scroll = ScrollHandle::new();
         self.sidebar_destination = SidebarDestination::Home;
+        self.direct_message_filter.reset();
         self.narrow_navigation.set_open(false, window, cx);
         self.update_notification_scope(false, cx);
         self.load_live_rooms(window, cx);

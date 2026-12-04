@@ -1,13 +1,17 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, FontWeight, IntoElement, Pixels, ScrollHandle, TestSupportExt as _, div,
-    prelude::*, px, rgb,
+    AnyElement, FontWeight, IntoElement, Pixels, ScrollHandle, TestSupportExt as _,
+    assets::IconName,
+    component::{Icon, Sizable as _},
+    div,
+    prelude::*,
+    px, rgb,
 };
 use matrix_workspace_core::{Room, RoomKind};
 
 use super::{
-    SidebarChannelRow, SidebarDestination, SidebarSpaces, avatar::sidebar_avatar,
+    SidebarChannelRow, SidebarDestination, SidebarSpaces, UnreadDmSidebar, avatar::sidebar_avatar,
     sidebar::SelectRoom, sidebar_room_row::SidebarRoomRow, sidebar_space_row::SidebarSpaceRow,
 };
 use crate::{
@@ -23,6 +27,7 @@ pub(super) struct SidebarRoomList {
     pub(super) palette: Palette,
     pub(super) scroll: ScrollHandle,
     pub(super) row_height: Pixels,
+    pub(super) unread_only: Option<UnreadDmSidebar>,
 }
 
 impl SidebarRoomList {
@@ -57,6 +62,7 @@ impl SidebarRoomList {
                     conversation_section_heading(
                         "unread-conversations-section",
                         "Unread conversations",
+                        IconName::Bell,
                         palette,
                         None,
                     )
@@ -80,6 +86,11 @@ impl SidebarRoomList {
                 )
             }
             SidebarDestination::Home | SidebarDestination::DirectMessages => {
+                let direct_messages = if self.unread_only.is_some() {
+                    Vec::new()
+                } else {
+                    direct_messages
+                };
                 let show_channels = destination == SidebarDestination::Home;
                 let (channels, conversations): (Vec<_>, Vec<_>) = rooms
                     .into_iter()
@@ -104,7 +115,7 @@ impl SidebarRoomList {
                     .iter()
                     .filter(|row| matches!(row, SidebarChannelRow::Channel { .. }))
                     .count();
-                let show_direct_section = !show_channels
+                let show_direct_section = (!show_channels && self.unread_only.is_none())
                     || !direct_rooms.is_empty()
                     || !direct_messages.is_empty()
                     || start_direct_message.is_some();
@@ -123,6 +134,7 @@ impl SidebarRoomList {
                         conversation_section_heading(
                             "channels-section",
                             "Channels",
+                            IconName::Hash,
                             palette,
                             channel_actions,
                         )
@@ -200,6 +212,7 @@ impl SidebarRoomList {
                             conversation_section_heading(
                                 "direct-messages-section",
                                 "Direct messages",
+                                IconName::MessagesSquare,
                                 palette,
                                 start_direct_message,
                             )
@@ -231,6 +244,7 @@ impl SidebarRoomList {
                             conversation_section_heading(
                                 "group-conversations-section",
                                 "Group conversations",
+                                IconName::Users,
                                 palette,
                                 None,
                             )
@@ -254,7 +268,16 @@ impl SidebarRoomList {
                             .px(px(space::LG))
                             .text_size(px(typography::META))
                             .text_color(rgb(palette.nav_muted))
-                            .child("No direct messages or groups yet"),
+                            .flex()
+                            .flex_col()
+                            .items_start()
+                            .gap(px(space::XS))
+                            .child(if self.unread_only.is_some() {
+                                "No unread conversations"
+                            } else {
+                                "No direct messages or groups yet"
+                            })
+                            .children(self.unread_only.map(|filter| filter.clear)),
                     )
                 })
             }
@@ -274,6 +297,10 @@ impl SidebarRoomList {
             scroll_index,
             depth,
             focus_scope,
+            dm_row_focus: self
+                .unread_only
+                .as_ref()
+                .map(|filter| filter.focus_rows.clone()),
             is_selected: self.selected_room_id.as_deref() == Some(room.id.as_str()),
             avatars: room
                 .direct_peer_avatar()
@@ -291,6 +318,7 @@ impl SidebarRoomList {
 fn conversation_section_heading(
     id: &'static str,
     label: &'static str,
+    icon: IconName,
     palette: Palette,
     action: Option<AnyElement>,
 ) -> impl IntoElement + Styled {
@@ -303,10 +331,17 @@ fn conversation_section_heading(
         .flex()
         .items_center()
         .justify_between()
-        .text_size(px(typography::SECTION))
-        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(typography::META))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(palette.nav_muted))
-        .child(label)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::SM))
+                .child(Icon::new(icon).small())
+                .child(label),
+        )
         .children(action)
 }
 

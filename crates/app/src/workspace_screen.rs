@@ -6,7 +6,9 @@ mod composer_emoji;
 mod composer_mentions;
 mod conversation_dialog;
 mod conversation_finder;
+mod conversation_message_search;
 mod conversation_notifications;
+mod direct_message_filter;
 mod draft_persistence;
 mod history_recovery_dialog;
 mod live_rooms;
@@ -64,10 +66,11 @@ use crate::{
     presentation::{conversation_label, message_prompt},
     workspace_connection::WorkspaceConnection,
 };
-use conversation_finder::ConversationFinderTrigger;
+use conversation_finder::{ConversationFinder, ConversationFinderTrigger};
 use conversation_notifications::{
     ConversationNotifications, notification_rule_control, notification_rule_notice,
 };
+use direct_message_filter::DirectMessageFilter;
 use live_rooms::LiveRooms;
 pub(crate) use preferences::OpenNotificationPreferences;
 pub use preferences::OpenPreferences;
@@ -90,13 +93,18 @@ pub struct WorkspaceScreen {
     status: Option<WorkspaceStatus>,
     sidebar_scroll: ScrollHandle,
     sidebar_destination: SidebarDestination,
+    direct_message_filter: DirectMessageFilter,
     conversation_view: ConversationView,
+    new_message: Option<Entity<ConversationFinder>>,
+    new_message_focus: FocusHandle,
     space_navigation: SpaceNavigation,
     conversation_finder_focus: FocusHandle,
     top_bar_search_focus: FocusHandle,
+    room_search_focus: FocusHandle,
     preferences_focus: FocusHandle,
     timeline_scroll: gpui_kit::base::VirtualListScrollHandle,
     preview_timeline_layouts: HashMap<String, TimelineLayoutCache>,
+    pending_message_reveal: Option<room_history::MessageReveal>,
     timeline_focus: FocusHandle,
     composer: Entity<TextareaState>,
     composer_reply_to: Option<String>,
@@ -257,13 +265,18 @@ impl WorkspaceScreen {
             status,
             timeline_scroll: gpui_kit::base::VirtualListScrollHandle::new(),
             preview_timeline_layouts,
+            pending_message_reveal: None,
             timeline_focus: cx.focus_handle().tab_stop(true),
             sidebar_scroll: ScrollHandle::new(),
             sidebar_destination: SidebarDestination::Home,
+            direct_message_filter: DirectMessageFilter::new(cx),
             conversation_view: ConversationView::Messages,
+            new_message: None,
+            new_message_focus: cx.focus_handle(),
             space_navigation: SpaceNavigation::default(),
             conversation_finder_focus: cx.focus_handle(),
             top_bar_search_focus: cx.focus_handle(),
+            room_search_focus: cx.focus_handle(),
             preferences_focus: cx.focus_handle(),
             composer,
             composer_reply_to: None,
@@ -283,6 +296,7 @@ impl WorkspaceScreen {
         if self.workspace.select_room(&room_id).is_err() {
             return;
         }
+        self.new_message = None;
         self.set_conversation_view(ConversationView::Messages, window, cx);
         self.update_notification_scope(false, cx);
         if let Some(room) = self.workspace.selected_room() {
@@ -298,6 +312,7 @@ impl WorkspaceScreen {
             cx.notify();
             return;
         }
+        self.pending_message_reveal = None;
         if let Some(live) = &mut self.live_rooms {
             live.history.clear_selection();
             live.mention_picker = None;
@@ -355,7 +370,9 @@ impl WorkspaceScreen {
     }
 
     fn conversation_timeline_visible(&self) -> bool {
-        !self.narrow_navigation.is_open && self.conversation_view == ConversationView::Messages
+        !self.narrow_navigation.is_open
+            && self.new_message.is_none()
+            && self.conversation_view == ConversationView::Messages
     }
 
     fn select_sidebar_destination(
@@ -664,7 +681,8 @@ impl Render for WorkspaceScreen {
             let anchor = if is_wide {
                 Anchor::BottomLeft
             } else {
-                Anchor::TopRight
+                // Leave room on the inside for the account's notification submenu.
+                Anchor::TopLeft
             };
             connection
                 .read(cx)
@@ -785,19 +803,17 @@ impl Render for WorkspaceScreen {
             let room_id = room.id.clone();
             let account = self.active_account(cx).cloned();
             let screen = cx.weak_entity();
-            conversation_view.tabs(palette, move |view, _, window, cx| {
-                let _ = screen.update(cx, |screen, cx| {
-                    if screen.can_show_conversations(cx)
-                        && screen.active_account(cx) == account.as_ref()
-                        && screen
-                            .workspace
-                            .selected_room()
-                            .is_some_and(|room| room.id == room_id)
-                    {
-                        screen.set_conversation_view(view, window, cx);
-                    }
-                });
-            })
+            conversation_view.tabs(
+                timeline_width < px(dimension::CONVERSATION_TAB_LABELS_WIDTH),
+                palette,
+                move |view, _, window, cx| {
+                    let _ = screen.update(cx, |screen, cx| {
+                        if screen.is_selected_conversation(account.as_ref(), &room_id, cx) {
+                            screen.set_conversation_view(view, window, cx);
+                        }
+                    });
+                },
+            )
         });
         let sign_in = self
             .connection
@@ -819,7 +835,7 @@ impl Render for WorkspaceScreen {
                 subtitle: self.workspace_subtitle.clone(),
             },
         };
-        let rooms = if show_conversations {
+        let mut rooms = if show_conversations {
             self.workspace.rooms().to_vec()
         } else {
             Vec::new()
@@ -832,17 +848,15 @@ impl Render for WorkspaceScreen {
             .then(|| {
                 self.conversation_finder_trigger(ConversationFinderTrigger::Sidebar, palette, cx)
             });
-        let compact_search = (is_narrow && has_conversations).then(|| {
-            self.conversation_finder_trigger(
-                ConversationFinderTrigger::ConversationHeader,
-                palette,
-                cx,
-            )
-        });
-        let global_search = (!is_narrow && has_conversations).then(|| {
+        let global_search = has_conversations.then(|| {
             self.conversation_finder_trigger(ConversationFinderTrigger::TopBar, palette, cx)
         });
 
+        let composing = self.new_message.is_some();
+        let reveal = self.pending_message_reveal.take();
+        let dm_filter = (!is_narrow || (navigation_open && !composing))
+            .then(|| self.direct_message_filter(&mut rooms, palette, window, cx))
+            .flatten();
         let content = div()
             .flex()
             .flex_1()
@@ -855,10 +869,11 @@ impl Render for WorkspaceScreen {
                     palette,
                     workspace,
                     rail_account,
+                    self.rail_create_menu(nav_button.color(rgb(palette.nav_search).into()), cx),
                     rail_navigation,
                 ))
             })
-            .when(!is_narrow || navigation_open, |shell| {
+            .when(!is_narrow || (navigation_open && !composing), |shell| {
                 shell.child(conversation_sidebar(
                     workspace_name,
                     self.workspace_subtitle.clone(),
@@ -872,7 +887,9 @@ impl Render for WorkspaceScreen {
                         workspace_control: sidebar_workspace,
                         account_control: sidebar_account,
                         preferences: Some(self.preferences_trigger(nav_button, cx)),
+                        compose: self.new_message_trigger(nav_button, cx),
                         search: sidebar_search,
+                        dm_filter,
                         invitations,
                         start_direct_message,
                         channel_actions,
@@ -884,7 +901,17 @@ impl Render for WorkspaceScreen {
                     },
                 ))
             })
-            .children((!navigation_open).then(|| {
+            .children(self.new_message.iter().cloned().map(|finder| {
+                div()
+                    .id("new-message-pane")
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .bg(rgb(palette.surface))
+                    .child(finder)
+            }))
+            .children((!navigation_open && !composing).then(|| {
                 div()
                     .id("conversation-pane")
                     .bg(rgb(palette.surface))
@@ -897,12 +924,19 @@ impl Render for WorkspaceScreen {
                         heading,
                         is_narrow,
                         navigation_control,
-                        compact_search,
-                        self.conversation_notifications
-                            .as_ref()
-                            .and_then(|settings| {
-                                notification_rule_control(settings, is_narrow, cx)
-                            }),
+                        [
+                            self.conversation_notifications
+                                .as_ref()
+                                .and_then(|settings| {
+                                    notification_rule_control(settings, is_narrow, cx)
+                                }),
+                            selected_room.as_ref().map(|_| self.room_search_trigger(cx)),
+                            selected_room
+                                .as_ref()
+                                .map(|room| self.room_overflow_trigger(room, cx)),
+                        ]
+                        .into_iter()
+                        .flatten(),
                         palette,
                     ))
                     .children(conversation_tabs)
@@ -949,8 +983,11 @@ impl Render for WorkspaceScreen {
                                     )
                                     .into_any_element()
                                 }
-                                Some(room) => self
-                                    .render_conversation_messages(
+                                Some(room) => {
+                                    if let Some(reveal) = reveal {
+                                        self.apply_message_reveal(reveal, cx);
+                                    }
+                                    self.render_conversation_messages(
                                         &room,
                                         is_narrow,
                                         timeline_width,
@@ -958,7 +995,8 @@ impl Render for WorkspaceScreen {
                                         window,
                                         cx,
                                     )
-                                    .into_any_element(),
+                                    .into_any_element()
+                                }
                                 None => workspace_empty_state(
                                     match welcome_sign_in {
                                         Some(action) => WorkspaceEmptyState::SignIn { action },
@@ -984,7 +1022,10 @@ impl Render for WorkspaceScreen {
                 }),
             )
             .on_key_down(cx.listener(|screen, event: &KeyDownEvent, window, cx| {
-                if screen.narrow_navigation.is_open && event.keystroke.key == "escape" {
+                if screen.narrow_navigation.is_open
+                    && screen.new_message.is_none()
+                    && event.keystroke.key == "escape"
+                {
                     cx.stop_propagation();
                     window.prevent_default();
                     screen.set_narrow_navigation(false, window, cx);
@@ -1125,6 +1166,70 @@ fn timeline_row_height(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui_kit::test]
+    fn resolves_a_queued_message_reveal_after_rows_shift(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Bounds, WindowBounds, WindowOptions, test::TestWindowExt as _};
+        use matrix_workspace_core::{AppearancePreference, AppearanceStorageFuture};
+
+        struct PreviewAppearance;
+
+        impl AppearancePreferenceStore for PreviewAppearance {
+            fn load(&self) -> AppearanceStorageFuture<AppearancePreference> {
+                Box::pin(async { Ok(AppearancePreference::System) })
+            }
+
+            fn save(&self, _: AppearancePreference) -> AppearanceStorageFuture<()> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        cx.update(gpui_kit::init);
+        let (handle, screen) = cx.update(|cx| {
+            gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(Bounds {
+                        origin: point(px(0.), px(0.)),
+                        size: size(px(1180.), px(780.)),
+                    })),
+                    ..WindowOptions::default()
+                },
+                cx,
+                |window, cx| {
+                    cx.new(|cx| WorkspaceScreen::preview(Rc::new(PreviewAppearance), window, cx))
+                },
+            )
+            .unwrap()
+        });
+        let message = |index| {
+            Message::new(
+                format!("event-{index}"),
+                "Fixture",
+                "09:12",
+                "Synthetic history",
+            )
+        };
+        cx.update_window(handle, |_, window, cx| {
+            screen.update(cx, |screen, cx| {
+                let mut room = screen.workspace.selected_room().unwrap().clone();
+                room.messages = (40..80).map(message).collect();
+                screen.workspace.upsert_room(room.clone());
+                screen.reveal_message("event-40".into(), window, cx);
+                // Simulate older history arriving in the same frame as the reveal.
+                room.messages.splice(..0, (0..40).map(message));
+                screen.workspace.upsert_room(room);
+            });
+            window.render_frame(cx);
+            let target = window
+                .try_find(("message-content", 40usize))
+                .expect("the selected event is now row 40");
+            let timeline = window.find("timeline").bounds();
+            assert!(target.bounds().top() >= timeline.top());
+            assert!(target.bounds().bottom() <= timeline.bottom());
+            assert!(window.try_find(("message-content", 0usize)).is_none());
+        })
+        .unwrap();
+    }
 
     #[test]
     fn message_rows_grow_for_longer_content_and_narrow_widths() {
