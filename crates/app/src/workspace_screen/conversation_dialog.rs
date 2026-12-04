@@ -207,6 +207,7 @@ impl WorkspaceScreen {
                 .icon(IconName::Plus)
                 .disabled(!live.is_loaded())
                 .accessibility_label(label)
+                .tooltip(label)
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                     for operation in operations {
                         let screen = screen.clone();

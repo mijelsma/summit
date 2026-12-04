@@ -5,3 +5,13 @@ pub(crate) enum SidebarDestination {
     DirectMessages,
     Activity,
 }
+
+impl SidebarDestination {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Home => "Home",
+            Self::DirectMessages => "DMs",
+            Self::Activity => "Activity",
+        }
+    }
+}

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, FontWeight, IntoElement, ScrollHandle, TestSupportExt as _, Window, div,
+    AnyElement, App, FontWeight, IntoElement, Role, ScrollHandle, TestSupportExt as _, Window, div,
     prelude::*, px, rgb,
 };
 use matrix_workspace_core::Room;
@@ -65,6 +65,11 @@ pub(crate) fn conversation_sidebar(
     } else {
         dimension::CONVERSATION_ROW
     });
+    let (header_action, list_action) = if destination == SidebarDestination::DirectMessages {
+        (start_direct_message, None)
+    } else {
+        (None, start_direct_message)
+    };
     let list = SidebarRoomList {
         avatars,
         selected_room_id,
@@ -79,7 +84,7 @@ pub(crate) fn conversation_sidebar(
         direct_messages,
         spaces,
         channel_actions,
-        start_direct_message,
+        list_action,
     );
 
     div()
@@ -111,12 +116,14 @@ pub(crate) fn conversation_sidebar(
                         .gap(px(2.))
                         .child(
                             div()
+                                .truncate()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_size(px(16.))
                                 .child(workspace_name),
                         )
                         .children(workspace_subtitle.map(|subtitle| {
                             div()
+                                .truncate()
                                 .text_size(px(typography::SECTION))
                                 .text_color(rgb(palette.nav_muted))
                                 .child(subtitle)
@@ -140,26 +147,48 @@ pub(crate) fn conversation_sidebar(
                 .flex_shrink_0()
                 .child(navigation.render(false, palette))
         }))
-        .children(search.map(|search| {
-            div()
-                .mx(px(space::MD))
-                .mt(px(space::MD))
-                .flex_shrink_0()
-                .child(search)
-        }))
-        .when(destination == SidebarDestination::Activity, |sidebar| {
-            sidebar.child(
+        .children(
+            (destination != SidebarDestination::Home || search.is_some()).then(|| {
+                let title = destination.label();
                 div()
-                    .id("activity-heading")
+                    .id("sidebar-destination-header")
                     .test_support()
-                    .px(px(space::LG))
-                    .pt(px(space::LG))
+                    .flex()
+                    .flex_col()
                     .flex_shrink_0()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(typography::TITLE))
-                    .child("Activity"),
-            )
-        })
+                    .mt(px(space::MD))
+                    .when(destination != SidebarDestination::Home, |header| {
+                        header.child(
+                            div()
+                                .px(px(space::LG))
+                                .min_h(px(dimension::HEADER_ACTION))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .id("sidebar-destination-heading")
+                                        .test_support()
+                                        .role(Role::Heading)
+                                        .aria_level(2)
+                                        .aria_label(title)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(px(typography::TITLE))
+                                        .child(title),
+                                )
+                                .children(header_action),
+                        )
+                    })
+                    .children(search.map(|search| {
+                        div()
+                            .mx(px(space::MD))
+                            .when(destination != SidebarDestination::Home, |search| {
+                                search.mt(px(space::SM))
+                            })
+                            .child(search)
+                    }))
+            }),
+        )
         .when(!invitations.is_empty(), |sidebar| {
             sidebar.child(
                 div()

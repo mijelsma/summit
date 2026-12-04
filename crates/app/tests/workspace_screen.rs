@@ -8625,6 +8625,23 @@ fn opens_direct_and_group_conversations_from_the_dms_view(cx: &mut TestAppContex
         window.click("rail-dms", cx);
         window.render_frame(cx);
         window.find_by_label("DMs, current view");
+        assert_eq!(
+            window.find("sidebar-destination-heading").label(),
+            Some("DMs")
+        );
+        let header = window.find("sidebar-destination-header").bounds();
+        let new_message = window
+            .within("sidebar-destination-header")
+            .find("new-direct-message")
+            .bounds();
+        assert!(new_message.bottom() <= header.bottom());
+        assert!(header.bottom() <= window.find("conversation-sidebar-list").bounds().top());
+        assert!(
+            window
+                .within("conversation-sidebar-list")
+                .try_find("new-direct-message")
+                .is_none()
+        );
         window.find("direct-messages-section");
         window.find("group-conversations-section");
         assert!(window.find_all_by_label("Open #studio").is_empty());
@@ -8642,6 +8659,20 @@ fn opens_direct_and_group_conversations_from_the_dms_view(cx: &mut TestAppContex
     })
     .unwrap();
     cx.run_until_parked();
+    cx.simulate_window_resize(window, size(px(900.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("rail-dms").is_none());
+        assert_eq!(
+            window.find("sidebar-nav-dms").label(),
+            Some("DMs, current view")
+        );
+        window
+            .within("sidebar-destination-header")
+            .find("new-direct-message");
+        window.find_by_label("Message Synthetic Person");
+    })
+    .unwrap();
     cx.simulate_window_resize(window, size(px(620.), px(780.)));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -8650,6 +8681,9 @@ fn opens_direct_and_group_conversations_from_the_dms_view(cx: &mut TestAppContex
         window.click("open-channel-navigation", cx);
         window.render_frame(cx);
         window.find("sidebar-nav-dms");
+        window
+            .within("sidebar-destination-header")
+            .find("new-direct-message");
         let group = window
             .find_by_label("Open Synthetic Group")
             .path()
@@ -8668,6 +8702,10 @@ fn opens_direct_and_group_conversations_from_the_dms_view(cx: &mut TestAppContex
         window.click("sidebar-nav-home", cx);
         window.render_frame(cx);
         window.find_by_label("Home, current view");
+        assert!(window.try_find("sidebar-destination-heading").is_none());
+        window
+            .within("conversation-sidebar-list")
+            .find("new-direct-message");
         window.click(("room", 0usize), cx);
     })
     .unwrap();
@@ -8736,6 +8774,11 @@ fn activity_tracks_unread_rooms_and_invitations_across_desktop_and_narrow(cx: &m
         window.click("rail-activity", cx);
         window.render_frame(cx);
         window.find_by_label("Activity, current view");
+        assert_eq!(
+            window.find("sidebar-destination-heading").label(),
+            Some("Activity")
+        );
+        assert!(window.try_find("new-direct-message").is_none());
         window.find("unread-conversations-section");
         window.find_by_label("Open #review");
         assert!(window.find_all_by_label("Open #studio").is_empty());
@@ -8753,6 +8796,10 @@ fn activity_tracks_unread_rooms_and_invitations_across_desktop_and_narrow(cx: &m
         window.find_by_label("Browse activity");
         window.click("open-channel-navigation", cx);
         window.render_frame(cx);
+        assert_eq!(
+            window.find("sidebar-destination-heading").label(),
+            Some("Activity")
+        );
         for id in [
             "sidebar-nav-home",
             "sidebar-nav-dms",
@@ -8981,7 +9028,12 @@ fn starts_a_group_from_direct_messages_and_preserves_input_on_a_validation_error
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.click("new-direct-message", cx);
+        window.click("rail-dms", cx);
+        window.render_frame(cx);
+        assert!(window.find("direct-messages-empty").visible());
+        window
+            .within("sidebar-destination-header")
+            .click("new-direct-message", cx);
         window.render_frame(cx);
         window.press("down", cx);
         window.press("down", cx);
