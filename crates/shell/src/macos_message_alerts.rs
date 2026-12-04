@@ -4,7 +4,8 @@ use gpui_kit::{App, AsyncApp, BackgroundExecutor, SystemNotification};
 use mac_usernotifications::{AuthorizationStatus, blocking};
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
-    MessageAlertPermission, MessageAlertPreferences, PRIVATE_MESSAGE_ALERT_TITLE,
+    MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
+    MessageAlertScheduleField, PRIVATE_MESSAGE_ALERT_TITLE,
 };
 use matrix_workspace_matrix::account_storage_key;
 
@@ -62,13 +63,13 @@ impl MessageAlertBackend for MacMessageAlerts {
     fn load_preferences(
         &self,
         account: AuthenticatedAccount,
-    ) -> MessageAlertFuture<Option<MessageAlertPreferences>> {
+    ) -> MessageAlertFuture<MessageAlertPreferencesRead> {
         let directory = self.directory.clone();
         Box::pin(self.executor.spawn(async move {
-            let directory = directory?;
+            let directory = directory.ok_or(MessageAlertReadError::Unavailable)?;
             let key = account_storage_key(account.homeserver(), account.user_id());
             message_alert_preferences::load(|suffix| {
-                read_value(&directory.join(format!("{key}{suffix}"))).ok()
+                read_value(&directory.join(format!("{key}{suffix}"))).map_err(|error| error.kind())
             })
         }))
     }
@@ -84,6 +85,25 @@ impl MessageAlertBackend for MacMessageAlerts {
                 let key = account_storage_key(account.homeserver(), account.user_id());
                 let (suffix, value) = message_alert_preferences::record(change);
                 write_value(&directory.join(format!("{key}{suffix}")), &value).is_ok()
+            })
+        }))
+    }
+
+    fn repair_schedule(
+        &self,
+        account: AuthenticatedAccount,
+        field: MessageAlertScheduleField,
+    ) -> MessageAlertFuture<bool> {
+        let directory = self.directory.clone();
+        Box::pin(self.executor.spawn(async move {
+            directory.is_some_and(|directory| {
+                let key = account_storage_key(account.homeserver(), account.user_id());
+                let record = |suffix: &str| directory.join(format!("{key}{suffix}"));
+                message_alert_preferences::repair(
+                    field,
+                    |suffix| read_value(&record(suffix)).map_err(|error| error.kind()),
+                    |suffix, value| write_value(&record(suffix), value).is_ok(),
+                )
             })
         }))
     }

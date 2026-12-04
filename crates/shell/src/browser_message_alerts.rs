@@ -1,6 +1,7 @@
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
-    MessageAlertPermission, MessageAlertPreferences, PRIVATE_MESSAGE_ALERT_TITLE,
+    MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
+    MessageAlertScheduleField, PRIVATE_MESSAGE_ALERT_TITLE,
 };
 use matrix_workspace_matrix::account_storage_key;
 use wasm_bindgen::JsValue;
@@ -15,15 +16,15 @@ impl MessageAlertBackend for BrowserMessageAlerts {
     fn load_preferences(
         &self,
         account: AuthenticatedAccount,
-    ) -> MessageAlertFuture<Option<MessageAlertPreferences>> {
+    ) -> MessageAlertFuture<MessageAlertPreferencesRead> {
         Box::pin(async move { read_preferences(&account) })
     }
 
     fn current_preferences(
         &self,
         account: &AuthenticatedAccount,
-        _: MessageAlertPreferences,
-    ) -> Option<MessageAlertPreferences> {
+        _: MessageAlertPreferencesRead,
+    ) -> MessageAlertPreferencesRead {
         read_preferences(account)
     }
 
@@ -38,6 +39,30 @@ impl MessageAlertBackend for BrowserMessageAlerts {
                 storage
                     .set_item(&preference_key(&account, suffix), &value)
                     .is_ok()
+            })
+        })
+    }
+
+    fn repair_schedule(
+        &self,
+        account: AuthenticatedAccount,
+        field: MessageAlertScheduleField,
+    ) -> MessageAlertFuture<bool> {
+        Box::pin(async move {
+            local_storage().is_some_and(|storage| {
+                message_alert_preferences::repair(
+                    field,
+                    |suffix| {
+                        storage
+                            .get_item(&preference_key(&account, suffix))
+                            .map_err(|_| std::io::ErrorKind::Other)
+                    },
+                    |suffix, value| {
+                        storage
+                            .set_item(&preference_key(&account, suffix), value)
+                            .is_ok()
+                    },
+                )
             })
         })
     }
@@ -81,10 +106,12 @@ impl MessageAlertBackend for BrowserMessageAlerts {
     }
 }
 
-fn read_preferences(account: &AuthenticatedAccount) -> Option<MessageAlertPreferences> {
-    let storage = local_storage()?;
+fn read_preferences(account: &AuthenticatedAccount) -> MessageAlertPreferencesRead {
+    let storage = local_storage().ok_or(MessageAlertReadError::Unavailable)?;
     message_alert_preferences::load(|suffix| {
-        storage.get_item(&preference_key(account, suffix)).ok()
+        storage
+            .get_item(&preference_key(account, suffix))
+            .map_err(|_| std::io::ErrorKind::Other)
     })
 }
 

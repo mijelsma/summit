@@ -45,6 +45,7 @@ mod homeserver_discovery_error;
 mod homeserver_discovery_result;
 mod incoming_device_verification;
 mod incoming_message_alert;
+mod invalid_message_alert_schedule;
 mod invitation_error;
 mod invitation_response;
 mod local_matrix_data;
@@ -60,6 +61,8 @@ mod message_alert_backend;
 mod message_alert_change;
 mod message_alert_permission;
 mod message_alert_preferences;
+mod message_alert_read_error;
+mod message_alert_schedule_field;
 mod message_edit;
 mod message_excerpt;
 mod message_mention;
@@ -178,6 +181,7 @@ pub use homeserver_discovery_error::HomeserverDiscoveryError;
 pub use homeserver_discovery_result::HomeserverDiscoveryResult;
 pub use incoming_device_verification::IncomingDeviceVerification;
 pub use incoming_message_alert::IncomingMessageAlert;
+pub use invalid_message_alert_schedule::InvalidMessageAlertSchedule;
 pub use invitation_error::InvitationError;
 pub use invitation_response::InvitationResponse;
 pub use local_matrix_data::{LocalMatrixData, LocalMatrixDataFuture, RetainedMatrixAccountsFuture};
@@ -190,11 +194,14 @@ pub use member_avatars::MemberAvatars;
 pub use mention_target::MentionTarget;
 pub use message::Message;
 pub use message_alert_backend::{
-    MessageAlertBackend, MessageAlertFuture, PRIVATE_MESSAGE_ALERT_TITLE,
+    MessageAlertBackend, MessageAlertFuture, MessageAlertPreferencesRead,
+    PRIVATE_MESSAGE_ALERT_TITLE,
 };
 pub use message_alert_change::MessageAlertChange;
 pub use message_alert_permission::MessageAlertPermission;
 pub use message_alert_preferences::MessageAlertPreferences;
+pub use message_alert_read_error::MessageAlertReadError;
+pub use message_alert_schedule_field::MessageAlertScheduleField;
 pub use message_edit::MessageEdit;
 pub use message_mention::MessageMention;
 pub use message_reaction::MessageReaction;

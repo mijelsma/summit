@@ -1,33 +1,70 @@
-use matrix_workspace_core::{MessageAlertChange, MessageAlertPreferences, WorkingHours};
+use std::io::ErrorKind;
+
+use matrix_workspace_core::{
+    InvalidMessageAlertSchedule, MessageAlertChange, MessageAlertPreferences,
+    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField, WorkingHours,
+};
 
 const OPT_IN: &str = "";
 const PAUSE: &str = ".pause";
 const HOURS: &str = ".hours";
 
 pub(crate) fn load(
-    mut read: impl FnMut(&str) -> Option<Option<String>>,
-) -> Option<MessageAlertPreferences> {
-    let enabled = match read(OPT_IN)?.as_deref() {
+    mut read: impl FnMut(&str) -> Result<Option<String>, ErrorKind>,
+) -> MessageAlertPreferencesRead {
+    let mut read_value = |key| match read(key) {
+        Ok(value) => Ok(Ok(value)),
+        Err(ErrorKind::InvalidData) => Ok(Err(())),
+        Err(_) => Err(MessageAlertReadError::Unavailable),
+    };
+    let opt_in = read_value(OPT_IN)?.map_err(|()| MessageAlertReadError::InvalidOptIn)?;
+    let enabled = match opt_in.as_deref() {
         Some("enabled") => true,
         None | Some("disabled") => false,
-        _ => return None,
+        _ => return Err(MessageAlertReadError::InvalidOptIn),
     };
-    let paused_until = match read(PAUSE)?.as_deref() {
-        None | Some("") => None,
-        Some(timestamp) => Some(timestamp.parse().ok()?),
-    };
-    let working_hours = match read(HOURS)?.as_deref() {
-        None | Some("") => None,
+    let paused_until = read_value(PAUSE)?.and_then(|value| match value.as_deref() {
+        None | Some("") => Ok(None),
+        Some(timestamp) => timestamp.parse().map(Some).map_err(|_| ()),
+    });
+    let working_hours = read_value(HOURS)?.and_then(|value| match value.as_deref() {
+        None | Some("") => Ok(None),
         Some(hours) => {
-            let (start, end) = hours.split_once('-')?;
-            Some(WorkingHours::new(start.parse().ok()?, end.parse().ok()?)?)
+            let (start, end) = hours.split_once('-').ok_or(())?;
+            WorkingHours::new(start.parse().map_err(|_| ())?, end.parse().map_err(|_| ())?)
+                .map(Some)
+                .ok_or(())
         }
-    };
-    Some(MessageAlertPreferences {
-        enabled,
-        paused_until,
-        working_hours,
-    })
+    });
+    match (paused_until, working_hours) {
+        (Ok(paused_until), Ok(working_hours)) => Ok(MessageAlertPreferences {
+            enabled,
+            paused_until,
+            working_hours,
+        }),
+        (pause, hours) => Err(MessageAlertReadError::InvalidSchedule(
+            InvalidMessageAlertSchedule {
+                pause: pause.is_err(),
+                working_hours: hours.is_err(),
+            },
+        )),
+    }
+}
+
+pub(crate) fn repair(
+    field: MessageAlertScheduleField,
+    read: impl FnMut(&str) -> Result<Option<String>, ErrorKind>,
+    mut write: impl FnMut(&str, &str) -> bool,
+) -> bool {
+    if matches!(load(read), Err(MessageAlertReadError::InvalidSchedule(problem)) if problem.contains(field))
+    {
+        let suffix = match field {
+            MessageAlertScheduleField::Pause => PAUSE,
+            MessageAlertScheduleField::WorkingHours => HOURS,
+        };
+        return write(suffix, "");
+    }
+    false
 }
 
 /// Separate records keep concurrent writers from overwriting unrelated preferences.
@@ -56,11 +93,8 @@ mod tests {
     #[test]
     fn writes_only_the_field_changed_and_preserves_legacy_opt_in() {
         let mut records = HashMap::from([(OPT_IN, "enabled".to_owned())]);
-        assert!(load(|key| Some(records.get(key).cloned())).unwrap().enabled);
-        assert_eq!(
-            load(|_| Some(None)),
-            Some(MessageAlertPreferences::default())
-        );
+        assert!(load(|key| Ok(records.get(key).cloned())).unwrap().enabled);
+        assert_eq!(load(|_| Ok(None)), Ok(MessageAlertPreferences::default()));
         let deadline = 1_796_414_400;
         let hours = WorkingHours::new(8 * 60, 17 * 60);
         for change in [
@@ -75,8 +109,8 @@ mod tests {
         }
         assert_eq!(records[OPT_IN], "enabled");
         assert_eq!(
-            load(|key| Some(records.get(key).cloned())),
-            Some(MessageAlertPreferences {
+            load(|key| Ok(records.get(key).cloned())),
+            Ok(MessageAlertPreferences {
                 enabled: true,
                 paused_until: Some(deadline),
                 working_hours: hours
@@ -85,18 +119,66 @@ mod tests {
         let (key, value) = record(MessageAlertChange::ResumePause(deadline));
         records.insert(key, value);
         assert_eq!(
-            load(|key| Some(records.get(key).cloned()))
+            load(|key| Ok(records.get(key).cloned()))
                 .unwrap()
                 .working_hours,
             hours
         );
         assert!(
             load(|key| if key == HOURS {
-                None
+                Err(ErrorKind::PermissionDenied)
             } else {
-                Some(records.get(key).cloned())
+                Ok(records.get(key).cloned())
             })
-            .is_none()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn repairs_one_invalid_schedule_record_without_affecting_valid_settings() {
+        use std::cell::RefCell;
+
+        let records = RefCell::new(HashMap::from([
+            (OPT_IN, "enabled".to_owned()),
+            (PAUSE, "invalid".to_owned()),
+            (HOURS, "480-1080".to_owned()),
+        ]));
+        let read = |key: &str| Ok(records.borrow().get(key).cloned());
+        let replace = |key: &str, value: &str| {
+            let key = [OPT_IN, PAUSE, HOURS]
+                .into_iter()
+                .find(|field| field == &key)
+                .unwrap();
+            records.borrow_mut().insert(key, value.to_owned());
+            true
+        };
+        let pause = MessageAlertScheduleField::Pause;
+        let hours = MessageAlertScheduleField::WorkingHours;
+        assert_eq!(
+            load(read),
+            Err(MessageAlertReadError::InvalidSchedule(
+                InvalidMessageAlertSchedule {
+                    pause: true,
+                    working_hours: false
+                }
+            ))
+        );
+        assert!(!repair(hours, read, replace));
+        assert!(!repair(pause, read, |_, _| false));
+        assert_eq!(records.borrow()[PAUSE], "invalid");
+        assert!(repair(pause, read, replace));
+        assert_eq!(records.borrow()[OPT_IN], "enabled");
+        assert_eq!(records.borrow()[HOURS], "480-1080");
+        assert_eq!(load(read).unwrap().paused_until, None);
+
+        records.borrow_mut().insert(PAUSE, "1800000000".into());
+        records.borrow_mut().insert(HOURS, "3600-41".into());
+        assert!(repair(hours, read, replace));
+        assert_eq!(load(read).unwrap().paused_until, Some(1_800_000_000));
+        assert_eq!(load(read).unwrap().working_hours, None);
+        assert_eq!(
+            load(|_| Err(ErrorKind::PermissionDenied)),
+            Err(MessageAlertReadError::Unavailable)
         );
     }
 }

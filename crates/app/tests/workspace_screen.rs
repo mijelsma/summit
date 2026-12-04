@@ -37,25 +37,27 @@ use matrix_workspace_core::{
     GroupCreationError, GroupCreationFuture, HistoryRecoveryError, HistoryRecoveryFuture,
     HistoryRecoveryOutcome, HistoryRecoveryRequest, HomeserverDiscovery, HomeserverDiscoveryError,
     HomeserverDiscoveryFuture, HomeserverDiscoveryResult, IncomingDeviceVerification,
-    InvitationError, InvitationFuture, InvitationResponse, LoadDisplayNameFuture, LoadDraftFuture,
-    LoadProfilePictureFuture, LocalMatrixData, LocalMatrixDataError, LocalMatrixDataFuture,
-    MarkRoomReadError, MarkRoomReadFuture, MatrixDataSource, MatrixSpace, MemberAvatar,
-    MemberAvatars, Message, MessageEdit, MessageMention, MessageReaction, OutgoingAttachment,
-    OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction, OutgoingText,
-    PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture, ProfileError, ProfilePicture,
-    ProfilePictureEdit, ReactionError, ReactionFuture, RedactMessageError, RedactMessageFuture,
-    RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess,
-    RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomHistoryError, RoomHistoryFuture,
-    RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
-    RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
-    RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
-    RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate,
-    SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture, SavedAccountsFuture,
-    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, SessionRestoreError,
-    SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt, SignInCapabilities,
-    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInError,
-    SsoSignInFuture, SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture,
-    VerificationEmoji, WorkspaceSnapshot,
+    InvalidMessageAlertSchedule, InvitationError, InvitationFuture, InvitationResponse,
+    LoadDisplayNameFuture, LoadDraftFuture, LoadProfilePictureFuture, LocalMatrixData,
+    LocalMatrixDataError, LocalMatrixDataFuture, MarkRoomReadError, MarkRoomReadFuture,
+    MatrixDataSource, MatrixSpace, MemberAvatar, MemberAvatars, Message, MessageAlertBackend,
+    MessageAlertChange, MessageAlertFuture, MessageAlertPermission, MessageAlertPreferences,
+    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField, MessageEdit,
+    MessageMention, MessageReaction, OutgoingAttachment, OutgoingMessageEdit,
+    OutgoingMessageRedaction, OutgoingReaction, OutgoingText, PasswordAuthenticator,
+    PasswordSignInError, PasswordSignInFuture, ProfileError, ProfilePicture, ProfilePictureEdit,
+    ReactionError, ReactionFuture, RedactMessageError, RedactMessageFuture, RemoteSignOutStatus,
+    RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess, RoomDirectory,
+    RoomDirectoryError, RoomDirectoryFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryPage,
+    RoomHistoryRequest, RoomInvitation, RoomMentionTargets, RoomMentionTargetsFuture,
+    RoomNotificationError, RoomNotificationFuture, RoomNotificationMode, RoomNotificationRules,
+    RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch, RoomSyncError, RoomSyncFuture,
+    RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate, SaveDisplayNameFuture, SaveDraftFuture,
+    SaveProfilePictureFuture, SavedAccountsFuture, SendAttachmentError, SendAttachmentFuture,
+    SendTextError, SendTextFuture, SessionRestoreError, SessionRestoreFuture, SessionRestorer,
+    SessionSignOut, SignInAttempt, SignInCapabilities, SignInProvider, SignOutError, SignOutFuture,
+    SignOutOutcome, SsoAuthenticator, SsoSignInError, SsoSignInFuture, SsoSignInOutcome,
+    StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji, WorkspaceSnapshot,
 };
 
 #[gpui_kit::test]
@@ -6802,113 +6804,230 @@ fn conversation_notification_rules_share_header_and_preferences_and_follow_sync(
     .unwrap();
 }
 
+struct FixtureMessageAlerts {
+    permission: Rc<Cell<MessageAlertPermission>>,
+    refreshed_permission: Cell<Option<MessageAlertPermission>>,
+    preferences: RefCell<HashMap<AuthenticatedAccount, MessageAlertPreferences>>,
+    damaged: RefCell<HashMap<AuthenticatedAccount, InvalidMessageAlertSchedule>>,
+    fail_next_save: Cell<bool>,
+    fail_next_read: Cell<bool>,
+    requests: Cell<usize>,
+    delivered: Cell<usize>,
+}
+
+impl MessageAlertBackend for FixtureMessageAlerts {
+    fn load_preferences(
+        &self,
+        account: AuthenticatedAccount,
+    ) -> MessageAlertFuture<MessageAlertPreferencesRead> {
+        let read = self.read_preferences(&account);
+        Box::pin(async move { read })
+    }
+
+    fn current_preferences(
+        &self,
+        account: &AuthenticatedAccount,
+        _: MessageAlertPreferencesRead,
+    ) -> MessageAlertPreferencesRead {
+        if self.fail_next_read.replace(false) {
+            return Err(MessageAlertReadError::Unavailable);
+        }
+        self.read_preferences(account)
+    }
+
+    fn repair_schedule(
+        &self,
+        account: AuthenticatedAccount,
+        field: MessageAlertScheduleField,
+    ) -> MessageAlertFuture<bool> {
+        let mut damaged = self.damaged.borrow_mut();
+        let Some(problem) = damaged
+            .get_mut(&account)
+            .filter(|problem| problem.contains(field))
+        else {
+            return Box::pin(async { false });
+        };
+        let saved = !self.fail_next_save.replace(false);
+        if saved {
+            let mut preferences = self.preferences.borrow_mut();
+            let record = preferences.entry(account.clone()).or_default();
+            match field {
+                MessageAlertScheduleField::Pause => {
+                    problem.pause = false;
+                    record.paused_until = None;
+                }
+                MessageAlertScheduleField::WorkingHours => {
+                    problem.working_hours = false;
+                    record.working_hours = None;
+                }
+            }
+            if !problem.pause && !problem.working_hours {
+                damaged.remove(&account);
+            }
+        }
+        Box::pin(async move { saved })
+    }
+
+    fn save_preference(
+        &self,
+        account: AuthenticatedAccount,
+        change: MessageAlertChange,
+    ) -> MessageAlertFuture<bool> {
+        let saved = !self.fail_next_save.replace(false);
+        if saved {
+            change.apply(self.preferences.borrow_mut().entry(account).or_default());
+        }
+        Box::pin(async move { saved })
+    }
+
+    fn permission(&self) -> MessageAlertPermission {
+        self.permission.get()
+    }
+
+    fn refresh_permission(&self) -> Option<MessageAlertFuture<MessageAlertPermission>> {
+        let refreshed = self.refreshed_permission.take()?;
+        let permission = self.permission.clone();
+        Some(Box::pin(async move {
+            permission.set(refreshed);
+            refreshed
+        }))
+    }
+
+    fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission> {
+        self.requests.set(self.requests.get() + 1);
+        let permission = match self.permission.get() {
+            MessageAlertPermission::Requestable => MessageAlertPermission::Granted,
+            permission => permission,
+        };
+        self.permission.set(permission);
+        Box::pin(async move { permission })
+    }
+
+    fn show(&self) {
+        self.delivered.set(self.delivered.get() + 1);
+    }
+}
+
+impl FixtureMessageAlerts {
+    fn new(permission: MessageAlertPermission) -> Self {
+        Self {
+            permission: Rc::new(Cell::new(permission)),
+            refreshed_permission: Cell::new(None),
+            preferences: RefCell::default(),
+            damaged: RefCell::default(),
+            fail_next_save: Cell::new(false),
+            fail_next_read: Cell::new(false),
+            requests: Cell::new(0),
+            delivered: Cell::new(0),
+        }
+    }
+
+    fn read_preferences(&self, account: &AuthenticatedAccount) -> MessageAlertPreferencesRead {
+        if let Some(damage) = self.damaged.borrow().get(account) {
+            return Err(MessageAlertReadError::InvalidSchedule(*damage));
+        }
+        Ok(self
+            .preferences
+            .borrow()
+            .get(account)
+            .copied()
+            .unwrap_or_default())
+    }
+}
+
+#[gpui_kit::test]
+fn repairs_only_the_unreadable_notification_field_and_reports_the_saved_result(
+    cx: &mut TestAppContext,
+) {
+    let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    let account = authenticated_account();
+    let pause_deadline = i64::MAX;
+    backend.preferences.borrow_mut().insert(
+        account.clone(),
+        MessageAlertPreferences {
+            enabled: true,
+            paused_until: Some(pause_deadline),
+            working_hours: None,
+        },
+    );
+    backend.damaged.borrow_mut().insert(
+        account.clone(),
+        InvalidMessageAlertSchedule {
+            pause: false,
+            working_hours: true,
+        },
+    );
+    backend.fail_next_save.set(true);
+    let rooms =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services.with_message_alerts(backend.clone())
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_notification_preferences(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("message-alert-setting-status").label(),
+            Some("Alerts are quiet until you repair the saved schedule.")
+        );
+        assert!(window.try_find("repair-notification-pause").is_none());
+        assert!(window.try_find("toggle-message-alerts").is_none());
+        window.click("repair-notification-hours", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("notification-repair-status").label(),
+            Some("Could not confirm the schedule repair.")
+        );
+        window.click("repair-notification-hours", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("notification-repair-status").label(),
+            Some("Schedule repair saved.")
+        );
+        assert_eq!(
+            window.find("message-alert-setting-status").label(),
+            Some("Message alerts are paused for this account.")
+        );
+        assert!(window.try_find("repair-notification-hours").is_none());
+    })
+    .unwrap();
+    assert!(backend.preferences.borrow()[&account].enabled);
+    assert_eq!(
+        backend.preferences.borrow()[&account].paused_until,
+        Some(pause_deadline)
+    );
+}
+
 #[gpui_kit::test]
 fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestAppContext) {
     use chrono::TimeZone as _;
-    use matrix_workspace_core::{
-        IncomingMessageAlert, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
-        MessageAlertPermission, MessageAlertPreferences, WorkingHours,
-    };
-
-    struct Alerts {
-        permission: Rc<Cell<MessageAlertPermission>>,
-        refreshed_permission: Cell<Option<MessageAlertPermission>>,
-        preferences: RefCell<HashMap<AuthenticatedAccount, MessageAlertPreferences>>,
-        fail_next_save: Cell<bool>,
-        fail_next_read: Cell<bool>,
-        requests: Cell<usize>,
-        delivered: Cell<usize>,
-    }
-
-    impl MessageAlertBackend for Alerts {
-        fn load_preferences(
-            &self,
-            account: AuthenticatedAccount,
-        ) -> MessageAlertFuture<Option<MessageAlertPreferences>> {
-            let preferences = self
-                .preferences
-                .borrow()
-                .get(&account)
-                .copied()
-                .unwrap_or_default();
-            Box::pin(async move { Some(preferences) })
-        }
-
-        fn current_preferences(
-            &self,
-            account: &AuthenticatedAccount,
-            _: MessageAlertPreferences,
-        ) -> Option<MessageAlertPreferences> {
-            if self.fail_next_read.replace(false) {
-                return None;
-            }
-            Some(
-                self.preferences
-                    .borrow()
-                    .get(account)
-                    .copied()
-                    .unwrap_or_default(),
-            )
-        }
-
-        fn save_preference(
-            &self,
-            account: AuthenticatedAccount,
-            change: MessageAlertChange,
-        ) -> MessageAlertFuture<bool> {
-            let saved = !self.fail_next_save.replace(false);
-            if saved {
-                change.apply(self.preferences.borrow_mut().entry(account).or_default());
-            }
-            Box::pin(async move { saved })
-        }
-
-        fn permission(&self) -> MessageAlertPermission {
-            self.permission.get()
-        }
-
-        fn refresh_permission(&self) -> Option<MessageAlertFuture<MessageAlertPermission>> {
-            let refreshed = self.refreshed_permission.take()?;
-            let permission = self.permission.clone();
-            Some(Box::pin(async move {
-                permission.set(refreshed);
-                refreshed
-            }))
-        }
-
-        fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission> {
-            self.requests.set(self.requests.get() + 1);
-            let permission = match self.permission.get() {
-                MessageAlertPermission::Requestable => MessageAlertPermission::Granted,
-                permission => permission,
-            };
-            self.permission.set(permission);
-            Box::pin(async move { permission })
-        }
-
-        fn show(&self) {
-            self.delivered.set(self.delivered.get() + 1);
-        }
-    }
+    use matrix_workspace_core::{IncomingMessageAlert, WorkingHours};
 
     let first = authenticated_account();
     let second =
         AuthenticatedAccount::new("@alice:second.test".into(), "https://second.test/".into());
-    let backend = Rc::new(Alerts {
-        permission: Rc::new(Cell::new(MessageAlertPermission::Blocked)),
-        refreshed_permission: Cell::new(None),
-        preferences: RefCell::new(HashMap::from([(
-            second.clone(),
-            MessageAlertPreferences {
-                enabled: true,
-                ..Default::default()
-            },
-        )])),
-        fail_next_save: Cell::new(false),
-        fail_next_read: Cell::new(false),
-        requests: Cell::new(0),
-        delivered: Cell::new(0),
-    });
+    let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Blocked));
+    backend.preferences.borrow_mut().insert(
+        second.clone(),
+        MessageAlertPreferences {
+            enabled: true,
+            ..Default::default()
+        },
+    );
     let rooms = room_requests([
         Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture,
         Box::pin(async { Ok(Vec::new()) }),
