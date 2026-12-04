@@ -309,21 +309,29 @@ impl WorkspaceConnection {
         {
             return false;
         }
-        let Some(mut preferences) = alerts.current_preferences() else {
-            return false;
+        let failed_change = alerts.failed_change();
+        let reload = match alerts.current_read() {
+            Ok(mut preferences) => {
+                if failed_change.is_none()
+                    && matches!(change, MessageAlertChange::PauseUntil { .. })
+                    && (!preferences.enabled
+                        || alerts.backend.permission() != MessageAlertPermission::Granted)
+                {
+                    return false;
+                }
+                if !change.apply(&mut preferences) {
+                    alerts.failure = Some(MessageAlertChangeFailure::ConflictingPause);
+                    cx.notify();
+                    return false;
+                }
+                None
+            }
+            // A temporarily failed post-write readback must not block Retry.
+            Err(MessageAlertReadError::Unavailable) if failed_change == Some(change) => {
+                Some(alerts.backend.load_preferences(account.clone()))
+            }
+            Err(_) => return false,
         };
-        if alerts.failed_change().is_none()
-            && matches!(change, MessageAlertChange::PauseUntil { .. })
-            && (!preferences.enabled
-                || alerts.backend.permission() != MessageAlertPermission::Granted)
-        {
-            return false;
-        }
-        if !change.apply(&mut preferences) {
-            alerts.failure = Some(MessageAlertChangeFailure::ConflictingPause);
-            cx.notify();
-            return false;
-        }
         let permission = matches!(change, MessageAlertChange::Enabled(true))
             .then(|| alerts.backend.request_permission());
         let account = account.clone();
@@ -333,6 +341,10 @@ impl WorkspaceConnection {
                 Some(permission) => permission.await == MessageAlertPermission::Granted,
                 None => true,
             };
+            let reloaded = match reload {
+                Some(load) => Some(load.await),
+                None => None,
+            };
             let save = connection
                 .update(cx, |connection, _| {
                     let alerts = connection.active_message_alerts()?;
@@ -340,7 +352,7 @@ impl WorkspaceConnection {
                         return None;
                     }
                     // Browser storage can change while this task waits to run.
-                    let current = alerts.current_read();
+                    let current = reloaded.unwrap_or_else(|| alerts.current_read());
                     let Ok(mut preferences) = current else {
                         return Some(Err(MessageAlertWriteOutcome::NotSaved(current)));
                     };

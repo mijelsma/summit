@@ -7375,6 +7375,7 @@ struct FixtureMessageAlerts {
     damaged: RefCell<HashMap<AuthenticatedAccount, InvalidMessageAlertSchedule>>,
     fail_next_save: Cell<bool>,
     fail_next_read: Cell<bool>,
+    fail_next_load: Cell<bool>,
     cached_policy: Cell<bool>,
     requests: Cell<usize>,
     delivered: Cell<usize>,
@@ -7385,7 +7386,11 @@ impl MessageAlertBackend for FixtureMessageAlerts {
         &self,
         account: AuthenticatedAccount,
     ) -> MessageAlertFuture<MessageAlertPreferencesRead> {
-        let read = self.read_preferences(&account);
+        let read = if self.fail_next_load.replace(false) {
+            Err(MessageAlertReadError::Unavailable)
+        } else {
+            self.read_preferences(&account)
+        };
         Box::pin(async move { read })
     }
 
@@ -7486,6 +7491,7 @@ impl FixtureMessageAlerts {
             damaged: RefCell::default(),
             fail_next_save: Cell::new(false),
             fail_next_read: Cell::new(false),
+            fail_next_load: Cell::new(false),
             cached_policy: Cell::new(false),
             requests: Cell::new(0),
             delivered: Cell::new(0),
@@ -7659,6 +7665,75 @@ fn reloads_the_native_policy_after_a_write_is_refused(cx: &mut TestAppContext) {
     assert_eq!(
         backend.preferences.borrow()[&account].paused_until,
         Some(newer)
+    );
+}
+
+#[gpui_kit::test]
+fn retries_working_hours_when_native_readback_was_temporarily_unavailable(cx: &mut TestAppContext) {
+    use matrix_workspace_core::WorkingHours;
+
+    let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    backend.cached_policy.set(true);
+    let account = authenticated_account();
+    backend.preferences.borrow_mut().insert(
+        account.clone(),
+        MessageAlertPreferences {
+            enabled: true,
+            ..Default::default()
+        },
+    );
+    let rooms =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services.with_message_alerts(backend.clone())
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("On", "Edit working hours…", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    backend.fail_next_save.set(true);
+    backend.fail_next_load.set(true);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("09:00", cx);
+        window.press("tab", cx);
+        window.input("17:30", cx);
+        window.click("save-notification-schedule", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(
+        backend.preferences.borrow()[&account]
+            .working_hours
+            .is_none()
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("notification-schedule-error");
+        window.click("cancel-notification-schedule", cx);
+        window.render_frame(cx);
+        open_notification_preferences(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("toggle-message-alerts").label(),
+            Some("Try again")
+        );
+        window.click("toggle-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.preferences.borrow()[&account].working_hours,
+        WorkingHours::new(540, 1050)
     );
 }
 
