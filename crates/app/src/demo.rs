@@ -7,7 +7,7 @@ use matrix_workspace_core::{
     FormattedMessageBody, MatrixSpace, Message, MessageTimestamp, Room, RoomKind, WorkspaceSnapshot,
 };
 
-use crate::{DirectMessageItem, MessageExtras, WorkspacePresentation, WorkspaceStatus};
+use crate::{DirectMessageItem, MessageExtras, WorkspacePresentation};
 
 pub(crate) fn demo_spaces() -> Vec<MatrixSpace> {
     [
@@ -231,7 +231,6 @@ pub fn demo_presentation() -> WorkspacePresentation {
             MessageExtras::new(Vec::new(), Some("3 replies  ·  Last reply 2m ago".into())),
         )
         .with_room_member_count("!general:example.org", 8)
-        .with_status(WorkspaceStatus::Preview)
 }
 
 #[cfg(test)]

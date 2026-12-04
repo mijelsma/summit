@@ -6,6 +6,7 @@ mod composer_emoji;
 mod composer_mentions;
 mod conversation_dialog;
 mod conversation_finder;
+mod conversation_message_search;
 mod conversation_notifications;
 mod draft_persistence;
 mod history_recovery_dialog;
@@ -794,19 +795,23 @@ impl Render for WorkspaceScreen {
             let room_id = room.id.clone();
             let account = self.active_account(cx).cloned();
             let screen = cx.weak_entity();
-            conversation_view.tabs(palette, move |view, _, window, cx| {
-                let _ = screen.update(cx, |screen, cx| {
-                    if screen.can_show_conversations(cx)
-                        && screen.active_account(cx) == account.as_ref()
-                        && screen
-                            .workspace
-                            .selected_room()
-                            .is_some_and(|room| room.id == room_id)
-                    {
-                        screen.set_conversation_view(view, window, cx);
-                    }
-                });
-            })
+            conversation_view.tabs(
+                timeline_width < px(dimension::CONVERSATION_TAB_LABELS_WIDTH),
+                palette,
+                move |view, _, window, cx| {
+                    let _ = screen.update(cx, |screen, cx| {
+                        if screen.can_show_conversations(cx)
+                            && screen.active_account(cx) == account.as_ref()
+                            && screen
+                                .workspace
+                                .selected_room()
+                                .is_some_and(|room| room.id == room_id)
+                        {
+                            screen.set_conversation_view(view, window, cx);
+                        }
+                    });
+                },
+            )
         });
         let sign_in = self
             .connection
@@ -906,12 +911,20 @@ impl Render for WorkspaceScreen {
                         heading,
                         is_narrow,
                         navigation_control,
-                        compact_search,
-                        self.conversation_notifications
-                            .as_ref()
-                            .and_then(|settings| {
-                                notification_rule_control(settings, is_narrow, cx)
-                            }),
+                        [
+                            self.conversation_notifications
+                                .as_ref()
+                                .and_then(|settings| {
+                                    notification_rule_control(settings, is_narrow, cx)
+                                }),
+                            compact_search,
+                            selected_room.as_ref().map(|_| self.room_search_trigger(cx)),
+                            selected_room
+                                .as_ref()
+                                .map(|_| self.room_overflow_trigger(cx)),
+                        ]
+                        .into_iter()
+                        .flatten(),
                         palette,
                     ))
                     .children(conversation_tabs)

@@ -360,19 +360,7 @@ impl ListDelegate for ConversationResults {
         cx: &mut Context<ListState<Self>>,
     ) -> Task<()> {
         self.filter(query);
-        let results = cx.weak_entity();
-        window.defer(cx, move |window, cx| {
-            let _ = results.update(cx, |list, cx| {
-                // The list seeds keyboard selection from its previous layout. Apply
-                // the fresh results after that step, including the first match after
-                // a search with no results.
-                let first = list.delegate().first_index();
-                list.set_selected_index(first, window, cx);
-                cx.notify();
-            });
-        });
-        cx.notify();
-        Task::ready(())
+        select_first_search_result(|results| !results.matching.is_empty(), window, cx)
     }
 
     fn items_count(&self, _: usize, _: &App) -> usize {
@@ -437,4 +425,22 @@ impl ListDelegate for ConversationResults {
             .text_color(cx.theme().muted_foreground)
             .child(label)
     }
+}
+
+// Apply the fresh list selection after GPUI seeds it from the previous layout.
+pub(super) fn select_first_search_result<D: ListDelegate>(
+    has_matches: impl Fn(&D) -> bool + 'static,
+    window: &mut Window,
+    cx: &mut Context<ListState<D>>,
+) -> Task<()> {
+    let list = cx.weak_entity();
+    window.defer(cx, move |window, cx| {
+        let _ = list.update(cx, |list, cx| {
+            let first = has_matches(list.delegate()).then_some(IndexPath::default());
+            list.set_selected_index(first, window, cx);
+            cx.notify();
+        });
+    });
+    cx.notify();
+    Task::ready(())
 }

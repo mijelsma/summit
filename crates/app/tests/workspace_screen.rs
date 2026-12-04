@@ -242,7 +242,7 @@ fn preview_shows_synthetic_conversations_without_any_matrix_controls(cx: &mut Te
 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find_all(("status-banner", 0usize)).len(), 1);
+        assert!(window.find_all(("status-banner", 0usize)).is_empty());
         assert_eq!(window.find_all("timeline").len(), 1);
         assert!(window.try_find("workspace-appearance").is_none());
         window.find_by_label("Preferences");
@@ -588,6 +588,81 @@ fn keeps_composer_state_when_the_shared_theme_changes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn searches_messages_in_only_the_selected_conversation(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let input = window
+            .find_by_label("Message #general")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.within("message-composer").click(input, cx);
+        window.input("Keep this draft", cx);
+        window.click("room-message-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Search loaded messages").focused(),
+            Some(true)
+        );
+        window.input("research notes", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("message-search-result", 0usize)).is_some());
+        assert!(window.try_find(("message-search-result", 1usize)).is_none());
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("room-message-search-dialog").is_none());
+        assert_eq!(
+            window.find_by_label("Message #general").value(),
+            Some("Keep this draft")
+        );
+        window.click(("room", 1usize), cx);
+        window.render_frame(cx);
+        window.click("room-message-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("research notes", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("message-search-result", 0usize)).is_none());
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("room-message-search-dialog").is_none());
+        assert_eq!(window.find("workspace-heading").label(), Some("#product"));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let window = open_test_workspace(
@@ -646,9 +721,31 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
             let bounds = window.find(control).bounds();
             assert!(bounds.left() >= header.left() && bounds.right() <= header.right());
         }
-        let details = window.find("conversation-details-tab");
-        assert_eq!(details.selected(), Some(true));
-        assert!(details.bounds().right() <= header.right());
+        assert_eq!(
+            window.find("conversation-details-tab").selected(),
+            Some(true)
+        );
+        for id in [
+            "conversation-messages-tab",
+            "conversation-files-tab",
+            "conversation-bookmarks-tab",
+            "conversation-pins-tab",
+            "conversation-details-tab",
+            "room-message-search",
+            "room-overflow",
+        ] {
+            let bounds = window.find(id).bounds();
+            assert!(
+                bounds.left() >= header.left() && bounds.right() <= header.right(),
+                "{id}: {bounds:?}"
+            );
+        }
+        window.click("conversation-pins-tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("conversation-details-tab").selected(),
+            Some(true)
+        );
         window.click("conversation-messages-tab", cx);
         window.render_frame(cx);
         assert_eq!(
