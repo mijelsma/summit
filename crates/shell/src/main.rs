@@ -13,6 +13,8 @@ mod browser_updates;
 mod macos_message_alerts;
 #[cfg(target_os = "macos")]
 mod macos_updates;
+#[cfg(any(test, target_family = "wasm", target_os = "macos"))]
+mod message_alert_preferences;
 #[cfg(not(target_family = "wasm"))]
 mod native_preference_file;
 #[cfg(not(target_family = "wasm"))]

@@ -5656,6 +5656,7 @@ dependencies = [
 name = "matrix-workspace-client"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "directories",
  "futures-channel",
  "gpui-kit",

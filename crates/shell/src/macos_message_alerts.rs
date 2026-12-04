@@ -4,7 +4,7 @@ use gpui_kit::{App, AsyncApp, BackgroundExecutor, SystemNotification};
 use mac_usernotifications::{AuthorizationStatus, blocking};
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlertBackend, MessageAlertFuture, MessageAlertPermission,
-    PRIVATE_MESSAGE_ALERT_TITLE,
+    MessageAlertPreferences, PRIVATE_MESSAGE_ALERT_TITLE,
 };
 use matrix_workspace_matrix::account_storage_key;
 
@@ -64,23 +64,26 @@ impl MacMessageAlerts {
 }
 
 impl MessageAlertBackend for MacMessageAlerts {
-    fn load_enabled(&self, account: AuthenticatedAccount) -> MessageAlertFuture<Option<bool>> {
+    fn load_preferences(
+        &self,
+        account: AuthenticatedAccount,
+    ) -> MessageAlertFuture<Option<MessageAlertPreferences>> {
         let path = self.preference(&account);
         Box::pin(self.executor.spawn(async move {
             let value = read_value(&path?).ok()?;
-            Some(value.as_deref() == Some("enabled"))
+            crate::message_alert_preferences::decode(value.as_deref())
         }))
     }
 
-    fn save_enabled(
+    fn save_preferences(
         &self,
         account: AuthenticatedAccount,
-        enabled: bool,
+        preferences: MessageAlertPreferences,
     ) -> MessageAlertFuture<bool> {
         let path = self.preference(&account);
         Box::pin(self.executor.spawn(async move {
-            let value = if enabled { "enabled" } else { "disabled" };
-            path.is_some_and(|path| write_value(&path, value).is_ok())
+            let value = crate::message_alert_preferences::encode(preferences);
+            path.is_some_and(|path| write_value(&path, &value).is_ok())
         }))
     }
 
@@ -88,8 +91,8 @@ impl MessageAlertBackend for MacMessageAlerts {
         self.permission.get().1
     }
 
-    fn refresh_permission(&self) -> MessageAlertFuture<MessageAlertPermission> {
-        self.query(false)
+    fn refresh_permission(&self) -> Option<MessageAlertFuture<MessageAlertPermission>> {
+        Some(self.query(false))
     }
 
     fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission> {

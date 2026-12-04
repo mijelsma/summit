@@ -1,6 +1,6 @@
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlertBackend, MessageAlertFuture, MessageAlertPermission,
-    PRIVATE_MESSAGE_ALERT_TITLE,
+    MessageAlertPreferences, PRIVATE_MESSAGE_ALERT_TITLE,
 };
 use matrix_workspace_matrix::account_storage_key;
 use wasm_bindgen::JsValue;
@@ -12,25 +12,30 @@ use crate::browser_storage::local_storage;
 pub(crate) struct BrowserMessageAlerts;
 
 impl MessageAlertBackend for BrowserMessageAlerts {
-    fn load_enabled(&self, account: AuthenticatedAccount) -> MessageAlertFuture<Option<bool>> {
+    fn load_preferences(
+        &self,
+        account: AuthenticatedAccount,
+    ) -> MessageAlertFuture<Option<MessageAlertPreferences>> {
         Box::pin(async move {
             let value = local_storage()?.get_item(&preference_key(&account)).ok()?;
-            Some(value.as_deref() == Some("enabled"))
+            crate::message_alert_preferences::decode(value.as_deref())
         })
     }
 
-    fn save_enabled(
+    fn save_preferences(
         &self,
         account: AuthenticatedAccount,
-        enabled: bool,
+        preferences: MessageAlertPreferences,
     ) -> MessageAlertFuture<bool> {
         Box::pin(async move {
             local_storage().is_some_and(|storage| {
                 let key = preference_key(&account);
-                if enabled {
-                    storage.set_item(&key, "enabled").is_ok()
-                } else {
+                if preferences == MessageAlertPreferences::default() {
                     storage.remove_item(&key).is_ok()
+                } else {
+                    storage
+                        .set_item(&key, &crate::message_alert_preferences::encode(preferences))
+                        .is_ok()
                 }
             })
         })

@@ -1,5 +1,7 @@
 use std::rc::Rc;
 
+use chrono::{DateTime, Local, Timelike as _};
+
 use gpui_kit::{
     AnyElement, App, Context, Entity, IntoElement, Role, Task, TestSupportExt as _,
     component::{
@@ -10,7 +12,10 @@ use gpui_kit::{
     prelude::*,
     px, rgb,
 };
-use matrix_workspace_core::{AuthenticatedAccount, MessageAlertBackend, MessageAlertPermission};
+use matrix_workspace_core::{
+    AuthenticatedAccount, MessageAlertBackend, MessageAlertFuture, MessageAlertPermission,
+    MessageAlertPreferences, WorkingHours,
+};
 
 use super::WorkspaceConnection;
 use crate::design::tokens::{color, space, typography};
@@ -20,7 +25,7 @@ const LOCAL_ALERTS_UNAVAILABLE: &str = "Message alerts are unavailable on this d
 pub(super) struct MessageAlerts {
     backend: Rc<dyn MessageAlertBackend>,
     account: Option<AuthenticatedAccount>,
-    enabled: Option<bool>,
+    preferences: Option<MessageAlertPreferences>,
     operation: Option<Task<()>>,
     save_failed: bool,
 }
@@ -30,7 +35,7 @@ impl MessageAlerts {
         Self {
             backend,
             account: None,
-            enabled: None,
+            preferences: None,
             operation: None,
             save_failed: false,
         }
@@ -40,7 +45,7 @@ impl MessageAlerts {
         match (
             self.operation.is_some(),
             self.save_failed,
-            self.enabled,
+            self.preferences,
             permission,
         ) {
             (true, _, _, _) => ("Updating…", "Updating notification settings…"),
@@ -60,16 +65,43 @@ impl MessageAlerts {
             (_, _, _, MessageAlertPermission::Unavailable) => {
                 ("Unavailable", LOCAL_ALERTS_UNAVAILABLE)
             }
-            (_, _, Some(true), MessageAlertPermission::Granted) => {
-                ("On", "Message alerts are on for this account.")
+            (_, _, Some(preferences), MessageAlertPermission::Granted) if preferences.enabled => {
+                let now = Local::now();
+                if preferences.is_paused_at(now.timestamp()) {
+                    ("Paused", "Message alerts are paused for this account.")
+                } else if outside_working_hours(preferences, now) {
+                    (
+                        "Outside hours",
+                        "Message alerts are quiet outside your working hours.",
+                    )
+                } else {
+                    ("On", "Message alerts are on for this account.")
+                }
             }
-            (_, _, Some(true), MessageAlertPermission::Requestable) => (
-                "Needs permission",
-                "Allow notifications to resume alerts for this account.",
-            ),
+            (_, _, Some(preferences), MessageAlertPermission::Requestable)
+                if preferences.enabled =>
+            {
+                (
+                    "Needs permission",
+                    "Allow notifications to resume alerts for this account.",
+                )
+            }
             _ => ("Off", "Message alerts are off for this account."),
         }
     }
+}
+
+pub(super) enum MessageAlertChange {
+    Enabled(bool),
+    PauseUntil(Option<i64>),
+    WorkingHours(Option<WorkingHours>),
+}
+
+fn outside_working_hours(preferences: MessageAlertPreferences, now: DateTime<Local>) -> bool {
+    let minute = (now.hour() * 60 + now.minute()) as u16;
+    preferences
+        .working_hours
+        .is_some_and(|hours| !hours.includes(minute))
 }
 
 impl WorkspaceConnection {
@@ -88,6 +120,20 @@ impl WorkspaceConnection {
             })
     }
 
+    pub(super) fn message_alert_preferences(&self) -> Option<MessageAlertPreferences> {
+        self.active_message_alerts()?.preferences
+    }
+
+    pub(super) fn can_pause_message_alerts(&self) -> bool {
+        self.active_message_alerts().is_some_and(|alerts| {
+            alerts.operation.is_none()
+                && alerts
+                    .preferences
+                    .is_some_and(|preferences| preferences.enabled)
+                && alerts.backend.permission() == MessageAlertPermission::Granted
+        })
+    }
+
     pub(super) fn track_message_alert_account(&mut self, cx: &mut Context<Self>) {
         let account = self.authenticated_account().cloned();
         let Some(alerts) = self
@@ -98,7 +144,7 @@ impl WorkspaceConnection {
             return;
         };
         alerts.account = account;
-        alerts.enabled = None;
+        alerts.preferences = None;
         alerts.operation = None;
         alerts.save_failed = false;
         self.load_message_alerts(cx);
@@ -111,18 +157,20 @@ impl WorkspaceConnection {
         let Some(account) = alerts.account.clone() else {
             return;
         };
-        let load = alerts.backend.load_enabled(account.clone());
+        let load = alerts.backend.load_preferences(account.clone());
         let refresh_permission = alerts.backend.refresh_permission();
         alerts.operation = Some(cx.spawn(async move |connection, cx| {
-            let enabled = load.await;
-            refresh_permission.await;
+            let preferences = load.await;
+            if let Some(permission) = refresh_permission {
+                permission.await;
+            }
             let _ = connection.update(cx, |connection, cx| {
                 if let Some(alerts) = connection
                     .message_alerts
                     .as_mut()
                     .filter(|alerts| alerts.account.as_ref() == Some(&account))
                 {
-                    alerts.enabled = enabled;
+                    alerts.preferences = preferences;
                     alerts.operation = None;
                     cx.notify();
                 }
@@ -131,17 +179,48 @@ impl WorkspaceConnection {
         cx.notify();
     }
 
-    fn change_message_alerts(&mut self, enable: bool, cx: &mut Context<Self>) {
-        let Some(account) = self.managed_account().cloned() else {
-            return;
-        };
+    pub(super) fn change_message_alerts(
+        &mut self,
+        account: &AuthenticatedAccount,
+        change: MessageAlertChange,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.managed_account() != Some(account) {
+            return false;
+        }
         let Some(alerts) = self.message_alerts.as_mut().filter(|alerts| {
-            alerts.account.as_ref() == Some(&account) && alerts.operation.is_none()
+            alerts.account.as_ref() == Some(account) && alerts.operation.is_none()
         }) else {
-            return;
+            return false;
         };
-        let permission = enable.then(|| alerts.backend.request_permission());
+        let Some(mut preferences) = alerts.preferences else {
+            return false;
+        };
+        let permission = match change {
+            MessageAlertChange::Enabled(enabled) => {
+                preferences.enabled = enabled;
+                if !enabled {
+                    preferences.paused_until = None;
+                }
+                enabled.then(|| alerts.backend.request_permission())
+            }
+            MessageAlertChange::PauseUntil(until) => {
+                if until.is_some()
+                    && (!preferences.enabled
+                        || alerts.backend.permission() != MessageAlertPermission::Granted)
+                {
+                    return false;
+                }
+                preferences.paused_until = until;
+                None
+            }
+            MessageAlertChange::WorkingHours(hours) => {
+                preferences.working_hours = hours;
+                None
+            }
+        };
         alerts.save_failed = false;
+        let account = account.clone();
         alerts.operation = Some(cx.spawn(async move |connection, cx| {
             let permitted = match permission {
                 Some(permission) => permission.await == MessageAlertPermission::Granted,
@@ -149,16 +228,12 @@ impl WorkspaceConnection {
             };
             let save = connection
                 .update(cx, |connection, _| {
-                    if !permitted || connection.managed_account() != Some(&account) {
-                        return None;
-                    }
-                    Some(
-                        connection
-                            .message_alerts
-                            .as_ref()?
+                    let alerts = connection.active_message_alerts()?;
+                    (permitted && alerts.account.as_ref() == Some(&account)).then(|| {
+                        alerts
                             .backend
-                            .save_enabled(account.clone(), enable),
-                    )
+                            .save_preferences(account.clone(), preferences)
+                    })
                 })
                 .ok()
                 .flatten();
@@ -175,37 +250,54 @@ impl WorkspaceConnection {
                     alerts.operation = None;
                     alerts.save_failed = saved == Some(false);
                     if saved == Some(true) {
-                        alerts.enabled = Some(enable);
+                        alerts.preferences = Some(preferences);
                     }
                     cx.notify();
                 }
             });
         }));
         cx.notify();
+        true
     }
 
     pub(crate) fn show_message_alert(&self, account: &AuthenticatedAccount) {
         if self.managed_account() == Some(account)
             && let Some(alerts) = &self.message_alerts
             && alerts.account.as_ref() == Some(account)
-            && alerts.enabled == Some(true)
+            && let Some(preferences) = alerts.preferences
+            && preferences.enabled
             && alerts.operation.is_none()
             && !alerts.save_failed
             && alerts.backend.permission() == MessageAlertPermission::Granted
         {
-            alerts.backend.show();
+            // Compare against the clock for each delivery so pauses also expire
+            // while the app or browser was suspended.
+            let now = Local::now();
+            if !preferences.is_paused_at(now.timestamp())
+                && !outside_working_hours(preferences, now)
+            {
+                alerts.backend.show();
+            }
         }
     }
 
+    pub(super) fn cached_alert_permission_refresh(
+        &self,
+    ) -> Option<(
+        MessageAlertPermission,
+        MessageAlertFuture<MessageAlertPermission>,
+    )> {
+        let alerts = self
+            .active_message_alerts()
+            .filter(|alerts| alerts.operation.is_none())?;
+        let current = alerts.backend.permission();
+        Some((current, alerts.backend.refresh_permission()?))
+    }
+
     pub(crate) fn refresh_message_alert_permission(&self, cx: &mut Context<Self>) {
-        let Some(alerts) = self
-            .message_alerts
-            .as_ref()
-            .filter(|alerts| self.managed_account().is_some() && alerts.operation.is_none())
-        else {
+        let Some((_, permission)) = self.cached_alert_permission_refresh() else {
             return;
         };
-        let permission = alerts.backend.refresh_permission();
         cx.spawn(async move |connection, cx| {
             permission.await;
             let _ = connection.update(cx, |_, cx| cx.notify());
@@ -233,7 +325,9 @@ impl WorkspaceConnection {
             return div().child(LOCAL_ALERTS_UNAVAILABLE).into_any_element();
         };
         let permission = alerts.backend.permission();
-        let enabled = alerts.enabled == Some(true);
+        let enabled = alerts
+            .preferences
+            .is_some_and(|preferences| preferences.enabled);
         let working = alerts.operation.is_some();
         let (_, status) = alerts.status(permission);
         let unavailable = matches!(
@@ -242,7 +336,7 @@ impl WorkspaceConnection {
                 | MessageAlertPermission::Unavailable
                 | MessageAlertPermission::RequiresInstalledApp
         );
-        let retry = alerts.enabled.is_none();
+        let retry = alerts.preferences.is_none();
         let resume = enabled && permission == MessageAlertPermission::Requestable;
         let turn_on = resume || !enabled;
         let stop = connection.clone();
@@ -268,7 +362,11 @@ impl WorkspaceConnection {
                     if retry {
                         connection.load_message_alerts(cx);
                     } else {
-                        connection.change_message_alerts(turn_on, cx);
+                        connection.change_message_alerts(
+                            &account,
+                            MessageAlertChange::Enabled(turn_on),
+                            cx,
+                        );
                     }
                 })
             });
@@ -279,9 +377,11 @@ impl WorkspaceConnection {
                 .disabled(working)
                 .on_click(move |_, _, cx| {
                     stop.update(cx, |connection, cx| {
-                        if connection.managed_account() == Some(&stop_account) {
-                            connection.change_message_alerts(false, cx);
-                        }
+                        connection.change_message_alerts(
+                            &stop_account,
+                            MessageAlertChange::Enabled(false),
+                            cx,
+                        );
                     })
                 })
         });

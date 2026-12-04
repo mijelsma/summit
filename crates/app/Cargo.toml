@@ -7,6 +7,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+chrono = { version = "=0.4.45", default-features = false, features = ["clock", "wasmbind"] }
 gpui-kit = { workspace = true, features = ["syntect"] }
 image = { version = "=0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 matrix-workspace-core.workspace = true
