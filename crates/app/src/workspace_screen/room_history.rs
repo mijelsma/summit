@@ -198,8 +198,7 @@ impl WorkspaceScreen {
                 .load_room_history(account.clone(), room_id.clone(), request.clone())
                 .await;
             let _ = screen.update_in(cx, |screen, window, cx| {
-                if screen.active_account(cx) != Some(&account)
-                    || screen.workspace.selected_room().map(|room| &room.id) != Some(&room_id)
+                if !screen.is_selected_conversation(&account, &room_id, cx)
                     || screen
                         .live_rooms
                         .as_ref()

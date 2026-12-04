@@ -34,12 +34,7 @@ impl WorkspaceScreen {
                 emoji_choices("composer-emoji-choice", move |emoji, window, cx| {
                     let _ = picker.update(cx, |picker, cx| picker.dismiss(window, cx));
                     let _ = screen.update(cx, |screen, cx| {
-                        if screen.active_account(cx) != Some(&account)
-                            || screen
-                                .workspace
-                                .selected_room()
-                                .is_none_or(|room| room.id != room_id)
-                        {
+                        if !screen.is_selected_conversation(&account, &room_id, cx) {
                             return;
                         }
                         screen.focus_composer(window, cx);

@@ -27,11 +27,7 @@ pub(super) struct MessageActionTarget {
 
 impl MessageActionTarget {
     pub(super) fn is_current(&self, screen: &WorkspaceScreen, cx: &App) -> bool {
-        screen.active_account(cx) == Some(&self.account)
-            && screen
-                .workspace
-                .selected_room()
-                .is_some_and(|room| room.id == self.room_id)
+        screen.is_selected_conversation(&self.account, &self.room_id, cx)
     }
 
     pub(super) fn current_attachment<'a>(

@@ -83,12 +83,7 @@ impl ComposerMentionPicker {
         };
         let token = InlineToken::new(mention.target.identifier(), source).with_label(mention.label);
         let _ = self.screen.update(cx, |screen, cx| {
-            if screen.active_account(cx) != Some(&self.account)
-                || screen
-                    .workspace
-                    .selected_room()
-                    .is_none_or(|room| room.id != self.room_id)
-            {
+            if !screen.is_selected_conversation(&self.account, &self.room_id, cx) {
                 return;
             }
             screen.set_mention_picker(None, cx);
@@ -279,12 +274,7 @@ impl WorkspaceScreen {
                         workspace.set_mention_picker(None, cx);
                         return;
                     }
-                    if workspace.active_account(cx) != Some(&account)
-                        || workspace
-                            .workspace
-                            .selected_room()
-                            .is_none_or(|room| room.id != room_id)
-                    {
+                    if !workspace.is_selected_conversation(&account, &room_id, cx) {
                         return;
                     }
                     let picker = cx.new(|cx| {

@@ -120,6 +120,19 @@ impl WorkspaceScreen {
         self.connection.as_ref()?.read(cx).authenticated_account()
     }
 
+    pub(super) fn is_selected_conversation(
+        &self,
+        account: &AuthenticatedAccount,
+        room_id: &str,
+        cx: &App,
+    ) -> bool {
+        self.active_account(cx) == Some(account)
+            && self
+                .workspace
+                .selected_room()
+                .is_some_and(|room| room.id == room_id)
+    }
+
     pub(super) fn current_live_rooms(&self, cx: &App) -> Option<&LiveRooms> {
         let account = self.active_account(cx)?;
         self.live_rooms

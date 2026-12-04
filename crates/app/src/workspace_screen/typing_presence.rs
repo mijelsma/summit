@@ -55,7 +55,7 @@ impl TypingPresence {
             let expiry = cx.spawn_in(window, async move |screen, cx| {
                 cx.background_executor().timer(PEER_EXPIRY).await;
                 let _ = screen.update_in(cx, |screen, _, cx| {
-                    if screen.typing_scope_is_current(&account, &room_id, cx)
+                    if screen.is_selected_conversation(&account, &room_id, cx)
                         && let Some(live) = &mut screen.live_rooms
                     {
                         live.typing.peers = None;
@@ -117,7 +117,7 @@ impl WorkspaceScreen {
                     }
                 }
                 let _ = screen.update_in(cx, |screen, _, cx| {
-                    if screen.typing_scope_is_current(&account, &room_id, cx)
+                    if screen.is_selected_conversation(&account, &room_id, cx)
                         && let Some(live) = &mut screen.live_rooms
                     {
                         live.typing.editor = None;
@@ -148,18 +148,5 @@ impl WorkspaceScreen {
             editor.idle = None;
             editor.active.set(false);
         }
-    }
-
-    fn typing_scope_is_current(
-        &self,
-        account: &AuthenticatedAccount,
-        room_id: &str,
-        cx: &Context<Self>,
-    ) -> bool {
-        self.active_account(cx) == Some(account)
-            && self
-                .workspace
-                .selected_room()
-                .is_some_and(|room| room.id == room_id)
     }
 }

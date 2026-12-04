@@ -151,7 +151,7 @@ impl WorkspaceScreen {
         let task = cx.spawn_in(window, async move |screen, cx| {
             let result = selection.await;
             let _ = screen.update_in(cx, |screen, _, cx| {
-                if !screen.attachment_scope_is_current(&account, &room_id, cx) {
+                if !screen.is_selected_conversation(&account, &room_id, cx) {
                     return;
                 }
                 if matches!(result, Ok(Some(_)) | Err(_)) {
@@ -222,7 +222,7 @@ impl WorkspaceScreen {
         result: Result<Message, SendAttachmentError>,
         cx: &mut Context<Self>,
     ) {
-        if !self.attachment_scope_is_current(account, request.room_id(), cx) {
+        if !self.is_selected_conversation(account, request.room_id(), cx) {
             return;
         }
         let Some(live) = &mut self.live_rooms else {
@@ -240,18 +240,5 @@ impl WorkspaceScreen {
             }
         }
         cx.notify();
-    }
-
-    fn attachment_scope_is_current(
-        &self,
-        account: &AuthenticatedAccount,
-        room_id: &str,
-        cx: &Context<Self>,
-    ) -> bool {
-        self.active_account(cx) == Some(account)
-            && self
-                .workspace
-                .selected_room()
-                .is_some_and(|room| room.id == room_id)
     }
 }

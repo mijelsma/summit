@@ -36,11 +36,7 @@ impl WorkspaceScreen {
         let screen = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             let _ = screen.update(cx, |screen, cx| {
-                if screen.active_account(cx) == Some(&account)
-                    && screen
-                        .workspace
-                        .selected_room()
-                        .is_some_and(|room| room.id == room_id)
+                if screen.is_selected_conversation(&account, &room_id, cx)
                     && screen.timeline_is_at_latest()
                 {
                     screen.mark_conversation_read(true, window, cx);
@@ -86,11 +82,7 @@ impl WorkspaceScreen {
                 .mark_room_read(account.clone(), room_id.clone(), event_id.clone())
                 .await;
             let _ = screen.update_in(cx, |screen, _, cx| {
-                if screen.active_account(cx) == Some(&account)
-                    && screen
-                        .workspace
-                        .selected_room()
-                        .is_some_and(|room| room.id == room_id)
+                if screen.is_selected_conversation(&account, &room_id, cx)
                     && let Some(live) = &mut screen.live_rooms
                 {
                     live.read_progress = result.map_or_else(ReadProgress::Failed, |()| {
