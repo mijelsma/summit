@@ -31,7 +31,8 @@ use matrix_workspace_core::{
     ProfileError, ProfilePictureEdit, RemoteSignOutStatus, RetainedMatrixAccount,
     RetainedMatrixAccountsFuture, SaveDisplayNameFuture, SaveProfilePictureFuture,
     SavedAccountsFuture, SessionRestoreError, SessionRestoreFuture, SessionRestorer,
-    SessionSignOut, SignOutError, SignOutFuture, SignOutOutcome, StartDeviceVerificationFuture,
+    SessionSignOut, SignInAttempt, SignOutError, SignOutFuture, SignOutOutcome,
+    StartDeviceVerificationFuture,
 };
 
 #[cfg(target_family = "wasm")]
@@ -90,6 +91,7 @@ impl PasswordAuthenticator for MatrixAccountSession {
     fn authenticate(&self, request: PasswordSignInRequest) -> PasswordSignInFuture {
         let account_session = self.clone();
         let operation = async move {
+            let attempt = request.attempt().clone();
             let (homeserver, username, password) = request.into_parts();
             let transient_client = build_sign_in_client(&homeserver).await?;
             transient_client
@@ -101,7 +103,9 @@ impl PasswordAuthenticator for MatrixAccountSession {
                 .await
                 .map_err(map_login_error)?;
 
-            account_session.activate_session(transient_client).await
+            account_session
+                .activate_session(transient_client, &attempt)
+                .await
         };
         run_sdk_operation(operation, PasswordSignInError::Unexpected)
     }
@@ -121,6 +125,7 @@ impl MatrixAccountSession {
     async fn activate_session(
         &self,
         transient_client: Client,
+        attempt: &SignInAttempt,
     ) -> Result<AuthenticatedAccount, PasswordSignInError> {
         let session = transient_client
             .matrix_auth()
@@ -153,6 +158,9 @@ impl MatrixAccountSession {
                 .session()
                 .ok_or(PasswordSignInError::Unexpected)?,
         );
+        if !attempt.try_commit() {
+            return Err(PasswordSignInError::Unexpected);
+        }
         let record = persistence
             .save(record)
             .await
@@ -874,6 +882,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cancelled_sign_in_cannot_save_or_activate_an_account() {
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let directory = TempDir::new().expect("create isolated app data");
+        let persistence = NativeSessionPersistence::new(
+            directory.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        );
+        let session = MatrixAccountSession::with_native_persistence(persistence.clone());
+        let request =
+            PasswordSignInRequest::new(server.uri(), "alice".into(), "synthetic-password".into())
+                .expect("test request should be complete");
+        assert!(request.attempt().try_cancel());
+
+        assert!(session.authenticate(request).await.is_err());
+        assert!(session.saved_accounts().await.unwrap().is_empty());
+        assert!(session.authenticated_client.lock().unwrap().is_none());
+        let restarted = MatrixAccountSession::with_native_persistence(persistence);
+        assert_eq!(restarted.restore().await.unwrap(), None);
+    }
+
+    #[tokio::test]
     async fn authenticates_persists_and_restores_the_same_sdk_store() {
         let server = matrix_homeserver().await;
         mock_login(&server, 200, successful_login()).await;
@@ -1277,7 +1307,8 @@ mod tests {
         let session = MatrixAccountSession::with_native_persistence(persistence.clone());
         let homeserver = server.uri();
         let mut browser_response = None;
-        let operation = native_sso::sign_in(&session, &homeserver, Some("oidc-gitlab"), |url| {
+        let attempt = SignInAttempt::default();
+        let open_browser = |url: &str| {
             let mut callback = gitlab_callback_from_browser_url(url);
             callback
                 .query_pairs_mut()
@@ -1303,7 +1334,14 @@ mod tests {
                 assert!(String::from_utf8_lossy(&response).contains("Return to Summit"));
             }));
             Ok(())
-        });
+        };
+        let operation = native_sso::sign_in(
+            &session,
+            &homeserver,
+            Some("oidc-gitlab"),
+            &attempt,
+            open_browser,
+        );
         let account = timeout(std::time::Duration::from_secs(10), operation)
             .await
             .expect("synthetic callback should arrive")
@@ -1359,11 +1397,18 @@ mod tests {
         let (browser, launched) = oneshot::channel();
         let mut operation = run_sdk_operation(
             async move {
-                native_sso::sign_in(&pending_session, &homeserver, Some("oidc-gitlab"), |url| {
+                let open_browser = |url: &str| {
                     let callback = gitlab_callback_from_browser_url(url);
                     browser.send(callback.port().unwrap()).unwrap();
                     Ok(())
-                })
+                };
+                native_sso::sign_in(
+                    &pending_session,
+                    &homeserver,
+                    Some("oidc-gitlab"),
+                    &SignInAttempt::default(),
+                    open_browser,
+                )
                 .await
             },
             SsoSignInError::SignInFailed,

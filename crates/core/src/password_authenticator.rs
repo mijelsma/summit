@@ -9,6 +9,7 @@ pub type PasswordSignInFuture =
 ///
 /// Implementations retain the authenticated protocol client, while callers only
 /// receive non-secret account identity needed to advance application state.
+/// Claim the request's sign-in attempt before saving or activating that client.
 pub trait PasswordAuthenticator {
     fn authenticate(&self, request: PasswordSignInRequest) -> PasswordSignInFuture;
 }
