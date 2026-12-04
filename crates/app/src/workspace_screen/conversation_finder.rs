@@ -352,41 +352,6 @@ impl ConversationFinder {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use gpui_kit::{
-        TestAppContext,
-        test::{TestQueryExt as _, TestWindowExt as _},
-    };
-
-    use super::*;
-
-    #[gpui_kit::test]
-    fn mismatched_chooser_is_hidden_before_the_account_observer_runs(cx: &mut TestAppContext) {
-        let (handle, screen) = super::super::tests::open_preview(cx);
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.click("workspace-new-message", cx);
-            window.render_frame(cx);
-            assert!(window.try_find("new-message-heading").is_some());
-
-            let finder = screen.read(cx).new_message.clone().unwrap();
-            finder.update(cx, |finder, _| {
-                finder.account = Some(AuthenticatedAccount::new(
-                    "@sam:previous.test".into(),
-                    "https://previous.test/".into(),
-                ));
-            });
-            // Render while the previous account's chooser is still stored.
-            window.render_frame(cx);
-            assert!(screen.read(cx).new_message.is_some());
-            assert!(window.try_find("new-message-heading").is_none());
-            window.find_by_label("Message #general");
-        })
-        .unwrap();
-    }
-}
-
 impl Render for ConversationFinder {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let scope = self.scope(cx);
@@ -606,5 +571,40 @@ impl ListDelegate for ConversationResults {
             .p(px(space::LG))
             .text_color(cx.theme().muted_foreground)
             .child(label)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{
+        TestAppContext,
+        test::{TestQueryExt as _, TestWindowExt as _},
+    };
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn mismatched_chooser_is_hidden_before_the_account_observer_runs(cx: &mut TestAppContext) {
+        let (handle, screen) = super::super::tests::open_preview(cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("workspace-new-message", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("new-message-heading").is_some());
+
+            let finder = screen.read(cx).new_message.clone().unwrap();
+            finder.update(cx, |finder, _| {
+                finder.account = Some(AuthenticatedAccount::new(
+                    "@sam:previous.test".into(),
+                    "https://previous.test/".into(),
+                ));
+            });
+            // Render while the previous account's chooser is still stored.
+            window.render_frame(cx);
+            assert!(screen.read(cx).new_message.is_some());
+            assert!(window.try_find("new-message-heading").is_none());
+            window.find_by_label("Message #general");
+        })
+        .unwrap();
     }
 }
