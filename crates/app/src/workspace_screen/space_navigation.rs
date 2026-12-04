@@ -1,0 +1,202 @@
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
+
+use gpui_kit::Context;
+use matrix_workspace_core::{MatrixSpace, Room, RoomKind};
+
+use super::WorkspaceScreen;
+use crate::design::components::{SidebarChannelRow, SidebarSpaces};
+
+#[derive(Default)]
+pub(super) struct SpaceNavigation {
+    entries: Vec<SpaceEntry>,
+    collapsed: HashSet<String>,
+}
+
+struct SpaceEntry {
+    id: String,
+    parent: Option<usize>,
+    depth: usize,
+    kind: SpaceEntryKind,
+}
+
+enum SpaceEntryKind {
+    Space { name: String },
+    Channel,
+}
+
+impl SpaceNavigation {
+    pub(super) fn reconcile(&mut self, joined: Vec<MatrixSpace>) {
+        let spaces: HashMap<_, _> = joined
+            .iter()
+            .map(|space| (space.id.as_str(), space))
+            .collect();
+        let children: HashSet<_> = joined
+            .iter()
+            .flat_map(|space| space.child_ids.iter().map(String::as_str))
+            .collect();
+        self.collapsed.retain(|id| spaces.contains_key(id.as_str()));
+        self.entries.clear();
+
+        // A Space can have multiple parents or be part of a cycle. Give each
+        // Space one location while retaining every ordered link to a room.
+        let mut visited = HashSet::new();
+        let roots = joined
+            .iter()
+            .filter(|space| !children.contains(space.id.as_str()))
+            .chain(&joined);
+        for root in roots {
+            let mut pending = vec![(root.id.as_str(), None::<usize>)];
+            while let Some((id, parent)) = pending.pop() {
+                let depth = parent.map_or(0, |index| self.entries[index].depth + 1);
+                let kind = if let Some(space) = spaces.get(id) {
+                    if !visited.insert(id) {
+                        continue;
+                    }
+                    let index = self.entries.len();
+                    pending.extend(
+                        space
+                            .child_ids
+                            .iter()
+                            .rev()
+                            .map(|child| (child.as_str(), Some(index))),
+                    );
+                    SpaceEntryKind::Space {
+                        name: space.name.clone(),
+                    }
+                } else {
+                    SpaceEntryKind::Channel
+                };
+                self.entries.push(SpaceEntry {
+                    id: id.into(),
+                    parent,
+                    depth,
+                    kind,
+                });
+            }
+        }
+    }
+
+    pub(super) fn reveal_room(&mut self, room: &Room) {
+        if room.kind != RoomKind::Channel {
+            return;
+        }
+        let mut first_path = None;
+        for entry in self
+            .entries
+            .iter()
+            .filter(|entry| matches!(entry.kind, SpaceEntryKind::Channel) && entry.id == room.id)
+        {
+            let parents = std::iter::successors(entry.parent, |index| self.entries[*index].parent);
+            let hidden_by: Vec<_> = parents
+                .map(|index| &self.entries[index].id)
+                .filter(|id| self.collapsed.contains(*id))
+                .collect();
+            if hidden_by.is_empty() {
+                return;
+            }
+            first_path.get_or_insert(hidden_by);
+        }
+        for id in first_path.into_iter().flatten() {
+            self.collapsed.remove(id);
+        }
+    }
+
+    fn toggle(&mut self, id: &str) {
+        if self
+            .entries
+            .iter()
+            .any(|entry| entry.id == id && matches!(entry.kind, SpaceEntryKind::Space { .. }))
+            && !self.collapsed.remove(id)
+        {
+            self.collapsed.insert(id.to_owned());
+        }
+    }
+
+    fn channel_rows(&self, rooms: &[Room]) -> Vec<SidebarChannelRow> {
+        let channels: HashMap<_, _> = rooms
+            .iter()
+            .filter(|room| room.kind == RoomKind::Channel)
+            .map(|room| (room.id.as_str(), room))
+            .collect();
+        let mut parents_with_children = HashSet::new();
+        let mut grouped_channels = HashSet::new();
+        for entry in &self.entries {
+            match entry.kind {
+                SpaceEntryKind::Space { .. } => {}
+                SpaceEntryKind::Channel if channels.contains_key(entry.id.as_str()) => {
+                    grouped_channels.insert(entry.id.as_str());
+                }
+                SpaceEntryKind::Channel => continue,
+            }
+            parents_with_children.extend(entry.parent);
+        }
+
+        let mut rows = Vec::new();
+        let mut show_children = Vec::with_capacity(self.entries.len());
+        for (index, entry) in self.entries.iter().enumerate() {
+            let visible = entry.parent.is_none_or(|parent| show_children[parent]);
+            let expanded = !self.collapsed.contains(&entry.id);
+            show_children.push(visible && expanded);
+            if !visible {
+                continue;
+            }
+            match &entry.kind {
+                SpaceEntryKind::Space { name } => {
+                    rows.push(SidebarChannelRow::Space {
+                        id: entry.id.clone(),
+                        name: name.clone(),
+                        depth: entry.depth,
+                        expanded,
+                    });
+                    if expanded && !parents_with_children.contains(&index) {
+                        rows.push(SidebarChannelRow::EmptySpace {
+                            depth: entry.depth + 1,
+                        });
+                    }
+                }
+                SpaceEntryKind::Channel => {
+                    if let Some(room) = channels.get(entry.id.as_str()) {
+                        let parent = &self.entries[entry.parent.expect("a channel has a Space")].id;
+                        rows.push(SidebarChannelRow::Channel {
+                            room: (*room).clone(),
+                            depth: entry.depth,
+                            focus_scope: parent.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        let ungrouped = rooms.iter().filter(|room| {
+            room.kind == RoomKind::Channel && !grouped_channels.contains(room.id.as_str())
+        });
+        if ungrouped.clone().next().is_some() {
+            rows.push(SidebarChannelRow::UngroupedHeading);
+            rows.extend(ungrouped.cloned().map(SidebarChannelRow::ungrouped_channel));
+        }
+        rows
+    }
+}
+
+impl WorkspaceScreen {
+    pub(super) fn sidebar_spaces(&self, cx: &Context<Self>) -> Option<SidebarSpaces> {
+        let navigation = &self.space_navigation;
+        if navigation.entries.is_empty() || !self.can_show_conversations(cx) {
+            return None;
+        }
+        let screen = cx.weak_entity();
+        Some(SidebarSpaces {
+            rows: navigation.channel_rows(self.workspace.rooms()),
+            on_toggle: Rc::new(move |id, cx| {
+                let _ = screen.update(cx, |screen, cx| {
+                    if screen.can_show_conversations(cx) {
+                        screen.space_navigation.toggle(id);
+                        cx.notify();
+                    }
+                });
+            }),
+        })
+    }
+}

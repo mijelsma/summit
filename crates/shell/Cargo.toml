@@ -1,0 +1,44 @@
+[package]
+name = "matrix-workspace-shell"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "matrix-workspace-client"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit.workspace = true
+matrix-workspace-client.workspace = true
+matrix-workspace-core.workspace = true
+matrix-workspace-matrix.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+directories.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui-updater-core = "=0.4.4"
+gpui-updater-sparkle = "=0.4.4"
+mac-usernotifications = { version = "=0.3.1", features = ["blocking-wrappers"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+epaint_default_fonts.workspace = true
+js-sys = "=0.3.107"
+wasm-bindgen.workspace = true
+wasm-bindgen-futures = "=0.4.80"
+web-sys = { workspace = true, features = [
+    "AbortSignal", "Location", "Notification", "NotificationPermission", "Request",
+    "RequestCache", "RequestCredentials", "RequestInit", "RequestMode", "RequestRedirect",
+    "Response", "UrlSearchParams",
+] }
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

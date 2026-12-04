@@ -1,0 +1,200 @@
+use std::{collections::HashMap, rc::Rc};
+
+use gpui_kit::{Context, Task, Window};
+use matrix_workspace_core::{
+    AuthenticatedAccount, ConversationDraft, Message, OutgoingText, SendTextError,
+};
+
+use super::WorkspaceScreen;
+use crate::design::components::{ComposerDelivery, ComposerSubmission};
+use crate::design::tokens::color::Palette;
+
+#[derive(Default)]
+pub(super) struct MessageDelivery {
+    pending: Option<PendingSend>,
+    failed: HashMap<String, (OutgoingText, SendTextError)>,
+}
+
+struct PendingSend {
+    request: OutgoingText,
+    _task: Task<()>,
+}
+
+impl MessageDelivery {
+    pub(super) fn is_sending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub(super) fn interrupt(&mut self) {
+        if let Some(pending) = self.pending.take() {
+            // The server might have accepted a send whose reply was cancelled.
+            // A retry must reuse the original Matrix transaction ID.
+            self.failed.insert(
+                pending.request.room_id().to_owned(),
+                (pending.request, SendTextError::RequestFailed),
+            );
+        }
+    }
+}
+
+impl WorkspaceScreen {
+    pub(super) fn composer_draft(&self, cx: &Context<Self>) -> ConversationDraft {
+        ConversationDraft::new(
+            self.composer.read(cx).value().to_string(),
+            self.composer_reply_to.clone(),
+        )
+    }
+
+    pub(super) fn composer_submission(
+        &self,
+        room_id: &str,
+        palette: Palette,
+        cx: &Context<Self>,
+    ) -> Option<ComposerSubmission> {
+        let live = self.current_live_rooms(cx)?;
+        let delivery = &live.delivery;
+        let state = match &delivery.pending {
+            Some(pending) if pending.request.room_id() == room_id => ComposerDelivery::Sending,
+            _ => delivery
+                .failed
+                .get(room_id)
+                .map_or(ComposerDelivery::Idle, |(_, error)| {
+                    ComposerDelivery::Failed(*error)
+                }),
+        };
+        let file_button = live.attachments.button_label();
+        let can_send = !delivery.is_sending()
+            && if file_button.is_some() {
+                live.attachments.can_send()
+            } else {
+                !live.attachments.blocks_text() && !self.composer.read(cx).value().trim().is_empty()
+            };
+        let (attach, attachment) = self.attachment_control(&live.attachments, palette, cx);
+        let screen = cx.entity();
+        let account = self.active_account(cx)?;
+        Some(ComposerSubmission {
+            state,
+            can_send,
+            file_button,
+            file_error: live.attachments.error(),
+            draft_error: self.draft_storage_error(cx),
+            actions: vec![
+                attach,
+                self.composer_emoji_picker(account, room_id, cx),
+                self.composer_mention_trigger(account, room_id, live, cx),
+            ],
+            attachment,
+            reply: self.composer_reply_reference(palette, cx),
+            typing: live.typing.peer_label().map(str::to_owned),
+            submit: Rc::new(move |window, cx| {
+                screen.update(cx, |screen, cx| {
+                    if file_button.is_some() {
+                        screen.submit_attachment(window, cx);
+                    } else {
+                        screen.send_composer(window, cx);
+                    }
+                })
+            }),
+        })
+    }
+
+    pub(super) fn send_composer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.current_live_rooms(cx).is_none() {
+            return;
+        }
+        let Some(account) = self.active_account(cx).cloned() else {
+            return;
+        };
+        let Some(room_id) = self.workspace.selected_room().map(|room| room.id.clone()) else {
+            return;
+        };
+        let draft = self.composer_draft(cx);
+        self.stop_editor_typing();
+        let Some(live) = &mut self.live_rooms else {
+            return;
+        };
+        if live.delivery.is_sending() || live.attachments.blocks_text() {
+            return;
+        }
+        let request = live
+            .delivery
+            .failed
+            .get(&room_id)
+            .filter(|(request, _)| request.draft() == &draft)
+            .map(|(request, _)| request.clone())
+            .or_else(|| OutgoingText::from_draft(room_id.clone(), draft));
+        let Some(request) = request else { return };
+        live.delivery.failed.remove(&room_id);
+        let source = live.source.clone();
+        let pending_request = request.clone();
+        let task = cx.spawn_in(window, async move |screen, cx| {
+            let result = source.send_text(account.clone(), request.clone()).await;
+            let _ = screen.update_in(cx, |screen, window, cx| {
+                screen.finish_send(account, request, result, window, cx);
+            });
+        });
+        live.delivery.pending = Some(PendingSend {
+            request: pending_request,
+            _task: task,
+        });
+        cx.notify();
+    }
+
+    fn finish_send(
+        &mut self,
+        account: AuthenticatedAccount,
+        request: OutgoingText,
+        result: Result<Message, SendTextError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_account(cx) != Some(&account) {
+            return;
+        }
+        let selected = self
+            .workspace
+            .selected_room()
+            .is_some_and(|room| room.id == request.room_id());
+        let Some(live) = &mut self.live_rooms else {
+            return;
+        };
+        if live
+            .delivery
+            .pending
+            .as_ref()
+            .is_none_or(|pending| pending.request.transaction_id() != request.transaction_id())
+        {
+            return;
+        }
+        live.delivery.pending = None;
+        match result {
+            Ok(message) => {
+                if let Some(last) = live
+                    .history
+                    .record_sent(request.room_id(), selected, message)
+                {
+                    self.scroll_to_message(last);
+                }
+                let cleared = if !selected {
+                    self.drafts.clear_sent(request.room_id(), request.draft())
+                } else if &self.composer_draft(cx) == request.draft() {
+                    self.composer_reply_to = None;
+                    self.composer
+                        .update(cx, |state, cx| state.set_value("", window, cx));
+                    true
+                } else {
+                    false
+                };
+                if cleared {
+                    self.persist_sent_draft(account, request.room_id().to_owned(), cx);
+                }
+            }
+            Err(error) => {
+                live.delivery
+                    .failed
+                    .insert(request.room_id().to_owned(), (request, error));
+            }
+        }
+        cx.notify();
+    }
+}

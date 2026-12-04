@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="aubergine" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#613569"/>
+      <stop offset="1" stop-color="#28142e"/>
+    </linearGradient>
+  </defs>
+  <rect x="36" y="36" width="952" height="952" rx="224" fill="url(#aubergine)"/>
+  <circle cx="741" cy="299" r="63" fill="#f3c983"/>
+  <path d="M158 754 448 306a35 35 0 0 1 59 0l194 299 55-84a32 32 0 0 1 54 0l151 233Z" fill="#bea0dc"/>
+  <path d="M158 754 448 306a35 35 0 0 1 59 0l289 448Z" fill="#fff5ff"/>
+  <path d="m477 369 96 148-57-22-39 47-42-42-50 13Z" fill="#e1c8ee"/>
+  <path d="M194 754h635l-49 57H243Z" fill="#d2b7e5"/>
+</svg>

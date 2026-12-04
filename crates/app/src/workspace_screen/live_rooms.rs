@@ -1,0 +1,460 @@
+use std::{collections::HashMap, rc::Rc, time::Duration};
+
+use gpui_kit::{
+    App, ClickEvent, Context, Entity, IntoElement, ScrollHandle, Subscription, Task, Window,
+    component::button::Button,
+};
+use matrix_workspace_core::{
+    AuthenticatedAccount, ConversationDraft, ConversationDraftStore, ConversationDrafts,
+    EncryptionRecovery, MatrixDataSource, MemberAvatars, RoomAccess, RoomDirectoryError,
+    RoomHistoryRequest, RoomSyncBatch, RoomSyncError,
+};
+
+use super::{
+    WorkspaceScreen, attachment_delivery::AttachmentDelivery,
+    attachment_download::AttachmentDownload, composer_mentions::ComposerMentionPicker,
+    draft_persistence::PersistentDrafts, message_alert_history::MessageAlertHistory,
+    message_delivery::MessageDelivery, message_reactions::MessageReactions,
+    read_progress::ReadProgress, room_history::RoomHistory, room_invitations::RoomInvitations,
+    typing_presence::TypingPresence,
+};
+use crate::{
+    WorkspaceStatus,
+    design::components::{SidebarDestination, WorkspaceEmptyState},
+    presentation::message_prompt,
+    workspace_connection::WorkspaceConnection,
+};
+
+pub(super) struct LiveRooms {
+    pub(super) source: Rc<dyn RoomAccess>,
+    pub(super) recovery: Option<Rc<dyn EncryptionRecovery>>,
+    pub(super) member_avatars: Option<Rc<dyn MemberAvatars>>,
+    pub(super) persistent_drafts: Option<PersistentDrafts>,
+    pub(super) mention_picker: Option<Entity<ComposerMentionPicker>>,
+    pub(super) history: RoomHistory,
+    pub(super) delivery: MessageDelivery,
+    pub(super) attachments: AttachmentDelivery,
+    pub(super) download: AttachmentDownload,
+    pub(super) read_progress: ReadProgress,
+    pub(super) typing: TypingPresence,
+    pub(super) reactions: MessageReactions,
+    pub(super) invitations: RoomInvitations,
+    account: Option<AuthenticatedAccount>,
+    phase: LoadPhase,
+    request_id: u64,
+    sync: Option<Task<()>>,
+    pub(super) sync_status: Option<WorkspaceStatus>,
+    message_alerts: MessageAlertHistory,
+    inactive_workspaces: HashMap<AuthenticatedAccount, InactiveWorkspace>,
+    resume_room: Option<String>,
+    _observe_account: Subscription,
+}
+
+struct InactiveWorkspace {
+    selected_room: Option<String>,
+    drafts: ConversationDrafts,
+    delivery: MessageDelivery,
+    reactions: MessageReactions,
+}
+
+enum LoadPhase {
+    Idle,
+    Loading { _task: Task<()> },
+    Ready,
+    Failed(RoomDirectoryError),
+}
+
+impl LiveRooms {
+    pub(super) fn clear_attachment_transfers(&mut self) {
+        self.attachments = AttachmentDelivery::Idle;
+        self.download = AttachmentDownload::Idle;
+    }
+
+    pub(super) fn is_loaded(&self) -> bool {
+        matches!(self.phase, LoadPhase::Ready)
+    }
+
+    pub(super) fn observe(
+        source: Rc<dyn RoomAccess>,
+        recovery: Option<Rc<dyn EncryptionRecovery>>,
+        member_avatars: Option<Rc<dyn MemberAvatars>>,
+        draft_store: Option<Rc<dyn ConversationDraftStore>>,
+        connection: &Entity<WorkspaceConnection>,
+        window: &mut Window,
+        cx: &mut Context<WorkspaceScreen>,
+    ) -> Self {
+        let observe_account =
+            cx.observe_in(connection, window, |screen, connection, window, cx| {
+                let account = connection.read(cx).authenticated_account().cloned();
+                screen.reconcile_live_account(account, window, cx);
+            });
+        Self {
+            source,
+            recovery,
+            member_avatars,
+            persistent_drafts: draft_store.map(PersistentDrafts::new),
+            mention_picker: None,
+            history: RoomHistory::default(),
+            delivery: MessageDelivery::default(),
+            attachments: AttachmentDelivery::Idle,
+            download: AttachmentDownload::Idle,
+            read_progress: ReadProgress::Idle,
+            typing: TypingPresence::default(),
+            reactions: MessageReactions::default(),
+            invitations: RoomInvitations::default(),
+            account: None,
+            phase: LoadPhase::Idle,
+            request_id: 0,
+            sync: None,
+            sync_status: None,
+            message_alerts: MessageAlertHistory::default(),
+            inactive_workspaces: HashMap::new(),
+            resume_room: None,
+            _observe_account: observe_account,
+        }
+    }
+}
+
+impl WorkspaceScreen {
+    pub(super) fn active_account<'a>(&'a self, cx: &'a App) -> Option<&'a AuthenticatedAccount> {
+        self.connection.as_ref()?.read(cx).authenticated_account()
+    }
+
+    pub(super) fn current_live_rooms(&self, cx: &App) -> Option<&LiveRooms> {
+        let account = self.active_account(cx)?;
+        self.live_rooms
+            .as_ref()
+            .filter(|live| live.account.as_ref() == Some(account))
+    }
+
+    pub(super) fn can_show_conversations(&self, cx: &App) -> bool {
+        // A frame can render before the account observer clears the old projection.
+        self.live_rooms.is_none() || self.current_live_rooms(cx).is_some()
+    }
+
+    fn reconcile_live_account(
+        &mut self,
+        account: Option<AuthenticatedAccount>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &mut self.live_rooms else {
+            return;
+        };
+        if live.account == account {
+            return;
+        }
+        if let Some(drafts) = &mut live.persistent_drafts {
+            drafts.clear_reader();
+        }
+        live.mention_picker = None;
+        if let Some(previous) = live.account.take() {
+            if account.is_some() {
+                let selected_room = self.workspace.selected_room().map(|room| room.id.clone());
+                if let Some(room_id) = &selected_room {
+                    self.drafts.remember(
+                        room_id.clone(),
+                        ConversationDraft::new(
+                            self.composer.read(cx).value().to_string(),
+                            self.composer_reply_to.take(),
+                        ),
+                    );
+                }
+                live.delivery.interrupt();
+                live.reactions.interrupt();
+                live.inactive_workspaces.insert(
+                    previous,
+                    InactiveWorkspace {
+                        selected_room,
+                        drafts: std::mem::take(&mut self.drafts),
+                        delivery: std::mem::take(&mut live.delivery),
+                        reactions: std::mem::take(&mut live.reactions),
+                    },
+                );
+            } else {
+                live.inactive_workspaces.remove(&previous);
+            }
+        }
+        let resume = account
+            .as_ref()
+            .and_then(|account| live.inactive_workspaces.remove(account));
+        live.account = account;
+        live.phase = LoadPhase::Idle;
+        live.sync = None;
+        live.sync_status = None;
+        live.message_alerts = MessageAlertHistory::default();
+        live.history.clear();
+        live.delivery = MessageDelivery::default();
+        live.clear_attachment_transfers();
+        live.read_progress = ReadProgress::Idle;
+        live.typing = TypingPresence::default();
+        live.reactions = MessageReactions::default();
+        live.invitations = RoomInvitations::default();
+        self.space_navigation = Default::default();
+        live.resume_room = None;
+        self.workspace.replace_rooms(Vec::new());
+        self.composer_reply_to = None;
+        self.drafts = ConversationDrafts::default();
+        if let Some(resume) = resume {
+            live.resume_room = resume.selected_room;
+            live.delivery = resume.delivery;
+            live.reactions = resume.reactions;
+            self.drafts = resume.drafts;
+        }
+        self.composer
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.sidebar_scroll = ScrollHandle::new();
+        self.sidebar_destination = SidebarDestination::Home;
+        self.narrow_navigation.set_open(false, window, cx);
+        self.update_notification_scope(false, cx);
+        self.load_live_rooms(window, cx);
+        cx.notify();
+    }
+
+    fn load_live_rooms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(live) = &mut self.live_rooms else {
+            return;
+        };
+        let Some(account) = live.account.clone() else {
+            return;
+        };
+        let source = live.source.clone();
+        live.request_id = live.request_id.wrapping_add(1);
+        let request_id = live.request_id;
+        let task = cx.spawn_in(window, async move |screen, cx| {
+            let result = source.load_room_directory(account.clone()).await;
+            let _ = screen.update_in(cx, |screen, window, cx| {
+                // Account notifications and task completion can arrive in either order.
+                if screen.active_account(cx) != Some(&account) {
+                    return;
+                }
+                let Some(live) = screen
+                    .live_rooms
+                    .as_mut()
+                    .filter(|live| live.request_id == request_id)
+                else {
+                    return;
+                };
+                live.phase = match result {
+                    Ok(directory) => {
+                        if directory.source == MatrixDataSource::DeviceCache {
+                            live.sync_status = Some(WorkspaceStatus::Offline);
+                        }
+                        screen.workspace.replace_rooms(directory.joined);
+                        live.invitations.reconcile(directory.invitations);
+                        screen.space_navigation.reconcile(directory.spaces);
+                        LoadPhase::Ready
+                    }
+                    Err(error) => LoadPhase::Failed(error),
+                };
+                if matches!(live.phase, LoadPhase::Ready) {
+                    if let Some(room) = live.resume_room.take() {
+                        screen.select_room(room, window, cx);
+                    }
+                    screen.start_room_updates(account, request_id, window, cx);
+                }
+                cx.notify();
+            });
+        });
+        live.phase = LoadPhase::Loading { _task: task };
+    }
+
+    fn start_room_updates(
+        &mut self,
+        account: AuthenticatedAccount,
+        request_id: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &mut self.live_rooms else {
+            return;
+        };
+        let source = live.source.clone();
+        live.sync = Some(cx.spawn_in(window, async move |screen, cx| {
+            let mut retry = Duration::from_secs(2);
+            loop {
+                let result = source.sync_room_updates(account.clone()).await;
+                let status = match &result {
+                    Ok(_) => None,
+                    Err(RoomSyncError::SessionChanged) => break,
+                    Err(RoomSyncError::SessionExpired) => Some(WorkspaceStatus::SessionExpired),
+                    Err(RoomSyncError::StorageUnavailable) => {
+                        Some(WorkspaceStatus::StorageUnavailable)
+                    }
+                    Err(RoomSyncError::Unavailable) => Some(WorkspaceStatus::Offline),
+                };
+                let current = screen.update_in(cx, |screen, window, cx| {
+                    screen.apply_room_updates(&account, request_id, status, result.ok(), window, cx)
+                });
+                if !matches!(current, Ok(true)) || status == Some(WorkspaceStatus::SessionExpired) {
+                    break;
+                }
+                if status.is_some_and(WorkspaceStatus::sync_will_retry) {
+                    cx.background_executor().timer(retry).await;
+                    retry = (retry * 2).min(Duration::from_secs(30));
+                } else {
+                    retry = Duration::from_secs(2);
+                }
+            }
+        }));
+    }
+
+    fn apply_room_updates(
+        &mut self,
+        account: &AuthenticatedAccount,
+        request_id: u64,
+        status: Option<WorkspaceStatus>,
+        updates: Option<RoomSyncBatch>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.active_account(cx) != Some(account) {
+            return false;
+        }
+        let Some(live) = self
+            .live_rooms
+            .as_mut()
+            .filter(|live| live.request_id == request_id)
+        else {
+            return false;
+        };
+        let mut changed = live.sync_status != status;
+        let reconnecting = live
+            .sync_status
+            .is_some_and(WorkspaceStatus::sync_will_retry)
+            && status.is_none();
+        live.sync_status = status;
+        if changed && status.is_some() {
+            live.typing = TypingPresence::default();
+        }
+        let RoomSyncBatch {
+            directory,
+            timelines,
+            read_updates,
+            typing_updates,
+            message_alerts,
+            notification_rules_changed,
+        } = updates.unwrap_or_default();
+        if let Some(directory) = directory {
+            let previous_prompt = self.workspace.selected_room().map(message_prompt);
+            let previous_room = self.workspace.selected_room().map(|room| room.id.clone());
+            self.workspace.reconcile_rooms(directory.joined);
+            live.invitations.reconcile(directory.invitations);
+            self.space_navigation.reconcile(directory.spaces);
+            let prompt = self.workspace.selected_room().map(message_prompt);
+            if prompt != previous_prompt {
+                if let Some(prompt) = prompt {
+                    self.composer
+                        .update(cx, |state, cx| state.set_placeholder(prompt, window, cx));
+                } else {
+                    live.history.clear();
+                    live.mention_picker = None;
+                    live.clear_attachment_transfers();
+                    live.read_progress = ReadProgress::Idle;
+                    live.typing = TypingPresence::default();
+                    if let Some(room_id) = previous_room {
+                        self.drafts.remember(
+                            room_id,
+                            ConversationDraft::new(
+                                self.composer.read(cx).value().to_string(),
+                                self.composer_reply_to.take(),
+                            ),
+                        );
+                    }
+                    self.composer
+                        .update(cx, |state, cx| state.set_value("", window, cx));
+                }
+            }
+            changed = true;
+        }
+        changed |= self.workspace.update_room_read_states(read_updates);
+        let visible_room = if window.is_window_active() && !self.narrow_navigation.is_open {
+            self.workspace.selected_room().map(|room| room.id.as_str())
+        } else {
+            None
+        };
+        if live.message_alerts.should_alert(
+            message_alerts,
+            visible_room,
+            status.is_none() && !reconnecting,
+        ) && let Some(connection) = &self.connection
+        {
+            connection.read(cx).show_message_alert(account);
+        }
+        if let Some(room) = self.workspace.selected_room()
+            && let Some(update) = typing_updates
+                .into_iter()
+                .find(|update| update.room_id == room.id)
+        {
+            changed |= live.typing.update_peers(update, account, window, cx);
+        }
+        if let Some(room) = self.workspace.selected_room()
+            && let Some(update) = timelines
+                .into_iter()
+                .find(|update| update.room_id == room.id)
+            && let Some(len) = live
+                .history
+                .record_update(&update.room_id, true, update.timeline)
+        {
+            // GPUI clamps the deferred scroll after the next layout. Keep
+            // the offset as-is while the reader is viewing earlier messages.
+            if self.timeline_is_at_latest()
+                && let Some(last) = len.checked_sub(1)
+            {
+                self.scroll_to_message(last);
+            }
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
+        self.update_notification_scope(notification_rules_changed || reconnecting, cx);
+        if reconnecting
+            && self
+                .live_rooms
+                .as_ref()
+                .is_some_and(|live| live.history.is_cached())
+        {
+            self.load_room_history(RoomHistoryRequest::Refresh, window, cx);
+        }
+        true
+    }
+
+    pub(super) fn channel_empty_state(
+        &self,
+        has_conversations: bool,
+        cx: &Context<Self>,
+    ) -> WorkspaceEmptyState {
+        let live = self.current_live_rooms(cx);
+        match live.map(|live| &live.phase) {
+            Some(LoadPhase::Loading { .. }) => WorkspaceEmptyState::LoadingChannels,
+            Some(LoadPhase::Failed(error)) => WorkspaceEmptyState::ChannelsUnavailable {
+                detail: match error {
+                    RoomDirectoryError::SessionChanged => "The active Matrix session changed.",
+                    RoomDirectoryError::SessionExpired => {
+                        "Your Matrix session expired. Sign in again to continue."
+                    }
+                    RoomDirectoryError::StorageUnavailable => {
+                        "Local Matrix storage is unavailable."
+                    }
+                    RoomDirectoryError::Unavailable => {
+                        "The homeserver could not provide your channels."
+                    }
+                },
+                retry: Button::new("retry-joined-rooms")
+                    .label("Retry")
+                    .accessibility_label("Retry loading channels")
+                    .on_click(cx.listener(|screen, _: &ClickEvent, window, cx| {
+                        screen.load_live_rooms(window, cx);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            },
+            _ if has_conversations => WorkspaceEmptyState::Unselected,
+            _ if live.is_some_and(|live| live.sync_status == Some(WorkspaceStatus::Offline)) => {
+                WorkspaceEmptyState::CachedRoomsEmpty
+            }
+            _ => WorkspaceEmptyState::Workspace,
+        }
+    }
+}

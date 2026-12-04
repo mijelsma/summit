@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#24142f" />
+    <title>Summit</title>
+    <link data-trunk rel="icon" href="summit.svg" />
+    <style>
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+      }
+
+      canvas {
+        display: block;
+      }
+    </style>
+    <link
+      data-trunk
+      rel="rust"
+      href="../crates/shell/Cargo.toml"
+      data-bin="matrix-workspace-client"
+    />
+  </head>
+  <body>
+    <noscript>This Rust/GPUI application requires WebAssembly and JavaScript to start.</noscript>
+  </body>
+</html>

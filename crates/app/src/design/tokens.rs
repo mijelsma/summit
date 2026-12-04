@@ -1,0 +1,244 @@
+//! Shared baseline tokens for the 0.1.0 workspace interface.
+
+pub mod color {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct Palette {
+        pub nav_rail: u32,
+        pub nav_sidebar: u32,
+        pub nav_hover: u32,
+        pub nav_active: u32,
+        pub nav_active_text: u32,
+        pub nav_active_focus: u32,
+        pub nav_text: u32,
+        pub nav_muted: u32,
+        pub surface: u32,
+        pub surface_subtle: u32,
+        pub surface_hover: u32,
+        pub border: u32,
+        pub border_strong: u32,
+        pub text: u32,
+        pub text_muted: u32,
+        pub accent: u32,
+        pub accent_soft: u32,
+        pub focus: u32,
+        pub success: u32,
+        pub warning: u32,
+        pub warning_soft: u32,
+        pub danger: u32,
+        pub danger_soft: u32,
+        pub avatar_blue: u32,
+        pub avatar_blue_text: u32,
+        pub avatar_gold: u32,
+        pub avatar_gold_text: u32,
+        pub avatar_green: u32,
+        pub avatar_green_text: u32,
+        pub avatar_lilac: u32,
+        pub avatar_lilac_text: u32,
+    }
+
+    pub const LIGHT: Palette = Palette {
+        nav_rail: 0x241126,
+        nav_sidebar: 0x4a254d,
+        nav_hover: 0x5b365e,
+        nav_active: 0xf3e7f8,
+        nav_active_text: 0x36183d,
+        nav_active_focus: 0x6a3771,
+        nav_text: 0xfffaff,
+        nav_muted: 0xd8cadb,
+        surface: 0xffffff,
+        surface_subtle: 0xf8f7fa,
+        surface_hover: 0xf4f1f5,
+        border: 0xe7e3e8,
+        border_strong: 0xc9c3cb,
+        text: 0x1d1c1d,
+        text_muted: 0x6f6871,
+        accent: 0x5b4ab3,
+        accent_soft: 0xeeebff,
+        focus: 0x98d6ff,
+        success: 0x217a4a,
+        warning: 0x8a5a00,
+        warning_soft: 0xfff4d6,
+        danger: 0xb42318,
+        danger_soft: 0xffe9e7,
+        avatar_blue: 0xdff1fb,
+        avatar_blue_text: 0x126b94,
+        avatar_gold: 0xffedcc,
+        avatar_gold_text: 0x8a5500,
+        avatar_green: 0xdff4e9,
+        avatar_green_text: 0x19613b,
+        avatar_lilac: 0xeee7ff,
+        avatar_lilac_text: 0x5c3a9e,
+    };
+
+    pub const DARK: Palette = Palette {
+        nav_rail: 0x181019,
+        nav_sidebar: 0x3b183d,
+        nav_hover: 0x542a56,
+        nav_active: 0xe2cce9,
+        nav_active_text: 0x36183d,
+        nav_active_focus: 0x6a3771,
+        nav_text: 0xfffaff,
+        nav_muted: 0xd8ccd9,
+        surface: 0x1a1d21,
+        surface_subtle: 0x222529,
+        surface_hover: 0x272a2e,
+        border: 0x35383d,
+        border_strong: 0x565960,
+        text: 0xe8e8e8,
+        text_muted: 0xababad,
+        accent: 0xa89cf0,
+        accent_soft: 0x302a55,
+        focus: 0xa2d9ff,
+        success: 0x73c991,
+        warning: 0xf0b95d,
+        warning_soft: 0x4a3820,
+        danger: 0xff8a80,
+        danger_soft: 0x4c2626,
+        avatar_blue: 0x213f4f,
+        avatar_blue_text: 0xa9dff5,
+        avatar_gold: 0x49391f,
+        avatar_gold_text: 0xffd88a,
+        avatar_green: 0x203e31,
+        avatar_green_text: 0xa4e4bf,
+        avatar_lilac: 0x372d54,
+        avatar_lilac_text: 0xd5c4ff,
+    };
+
+    pub fn for_dark_mode(dark: bool) -> Palette {
+        if dark { DARK } else { LIGHT }
+    }
+}
+
+pub mod space {
+    pub const XS: f32 = 4.;
+    pub const SM: f32 = 8.;
+    pub const MD: f32 = 12.;
+    pub const LG: f32 = 16.;
+    pub const XL: f32 = 20.;
+    pub const XXL: f32 = 24.;
+}
+
+pub mod dimension {
+    pub(crate) const COMPACT_AVATAR: f32 = 22.;
+    pub(crate) const ATTACHMENT_CARD_HEIGHT: f32 = 34.;
+    pub(crate) const ATTACHMENT_CARD_WIDTH: f32 = 350.;
+    pub(crate) const IMAGE_PREVIEW_WIDTH: f32 = 720.;
+    pub(crate) const IMAGE_PREVIEW_HEIGHT: f32 = 460.;
+    pub(crate) const IMAGE_THUMBNAIL_WIDTH: f32 = 280.;
+    pub(crate) const IMAGE_THUMBNAIL_HEIGHT: f32 = 160.;
+    pub(crate) const UNREAD_DIVIDER: f32 = 20.;
+    pub(crate) const TIMELINE_DATE_DIVIDER: f32 = 34.;
+    pub(crate) const MESSAGE_CONTINUATION_MIN: f32 = 29.;
+    pub(crate) const READ_STATUS_HEIGHT: f32 = 34.;
+    pub const WORKSPACE_RAIL: f32 = 64.;
+    pub(crate) const WORKSPACE_MARK: f32 = 42.;
+    pub(crate) const WORKSPACE_SEARCH_MAX_WIDTH: f32 = 560.;
+    pub(crate) const WORKSPACE_TOP_BAR_ACTION: f32 = 26.;
+    pub(crate) const PREFERENCES_WIDTH: f32 = 680.;
+    pub(crate) const PREFERENCES_NAV_WIDTH: f32 = 168.;
+    pub const RAIL_ICON: f32 = 20.;
+    pub const SIDEBAR: f32 = 248.;
+    pub const HEADER: f32 = 68.;
+    pub const HEADER_ACTION: f32 = 32.;
+    pub const COMPOSER_MIN: f32 = 104.;
+    pub(crate) const COMPOSER_TOOL: f32 = 26.;
+    pub(crate) const COMPOSER_TOOL_ICON: f32 = 15.;
+    pub(crate) const EMOJI_CHOICE: f32 = 44.;
+    pub(crate) const MENTION_PICKER_WIDTH: f32 = 288.;
+    pub(crate) const MENTION_PICKER_LIST_HEIGHT: f32 = 224.;
+    pub(crate) const MENTION_PICKER_ROW_HEIGHT: f32 = 44.;
+    pub const AVATAR: f32 = 34.;
+    pub(crate) const PROFILE_AVATAR: f32 = 64.;
+    pub const CONVERSATION_ROW: f32 = 28.;
+    pub const CONVERSATION_ROW_NARROW: f32 = 36.;
+
+    pub fn space_indent(depth: usize) -> f32 {
+        // Keep room names readable even when joined Spaces are deeply nested.
+        depth.min(5) as f32 * super::space::MD
+    }
+    pub const MESSAGE_ROW_MIN: f32 = 60.;
+    pub const HISTORY_CONTROL_ROW: f32 = 38.;
+    pub const MESSAGE_ACTION: f32 = 36.;
+    pub(crate) const MESSAGE_ACTION_COMPACT: f32 = 28.;
+    pub(crate) const MESSAGE_ACTION_NARROW_RESERVE: f32 = 3. * MESSAGE_ACTION + super::space::MD;
+    pub const MESSAGE_REPLY_CONTEXT: f32 = 36.;
+    pub const MESSAGE_READ_RECEIPT: f32 = 16.;
+    pub const INVITATION_LIST_MAX: f32 = 176.;
+    pub const MESSAGE_LINE: f32 = 21.;
+    pub const MESSAGE_CODE_HEADER: f32 = 32.;
+    pub const MESSAGE_CODE_FRAME: f32 = MESSAGE_CODE_HEADER + super::space::SM + 2.;
+    pub const MESSAGE_BLOCK_GAP: f32 = 8.;
+    pub const MESSAGE_ACCESSORIES: f32 = 30.;
+}
+
+pub mod typography {
+    pub const SECTION: f32 = 11.;
+    pub const META: f32 = 12.;
+    pub const BODY: f32 = 15.;
+    pub const TITLE: f32 = 18.;
+}
+
+pub mod radius {
+    pub const SM: f32 = 6.;
+    pub const MD: f32 = 10.;
+    pub const LG: f32 = 14.;
+}
+
+pub mod breakpoint {
+    pub const NARROW: f32 = 760.;
+    pub const WIDE: f32 = 960.;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::color;
+
+    #[test]
+    fn light_and_dark_palettes_share_semantics_without_sharing_surfaces() {
+        assert_eq!(color::for_dark_mode(false), color::LIGHT);
+        assert_eq!(color::for_dark_mode(true), color::DARK);
+        assert_ne!(color::LIGHT.surface, color::DARK.surface);
+        assert_ne!(color::LIGHT.text, color::DARK.text);
+        assert_ne!(color::LIGHT.border, color::DARK.border);
+    }
+
+    #[test]
+    fn rail_text_badges_and_channel_focus_keep_contrast_in_both_modes() {
+        for palette in [color::LIGHT, color::DARK] {
+            assert!(contrast(palette.nav_sidebar, palette.nav_text) >= 4.5);
+            assert!(contrast(palette.nav_sidebar, palette.nav_muted) >= 4.5);
+            assert!(contrast(palette.nav_rail, palette.nav_text) >= 4.5);
+            assert!(contrast(palette.nav_rail, palette.nav_muted) >= 4.5);
+            assert!(contrast(palette.nav_hover, palette.nav_text) >= 4.5);
+            assert!(contrast(palette.nav_hover, palette.nav_muted) >= 4.5);
+            assert!(contrast(palette.danger, palette.danger_soft) >= 4.5);
+            assert!(contrast(palette.text, palette.surface_subtle) >= 4.5);
+            assert!(contrast(palette.text_muted, palette.surface_subtle) >= 4.5);
+            assert!(contrast(palette.focus, palette.nav_sidebar) >= 3.);
+            assert!(contrast(palette.nav_active_focus, palette.nav_active) >= 3.);
+            assert!(contrast(palette.nav_active, palette.nav_hover) >= 3.);
+            assert!(contrast(palette.nav_active_text, palette.nav_active) >= 4.5);
+        }
+    }
+
+    fn contrast(foreground: u32, background: u32) -> f64 {
+        fn luminance(color: u32) -> f64 {
+            [(16, 0.2126), (8, 0.7152), (0, 0.0722)]
+                .into_iter()
+                .map(|(shift, weight)| {
+                    let channel = f64::from((color >> shift) & 0xff) / 255.;
+                    let linear = if channel <= 0.04045 {
+                        channel / 12.92
+                    } else {
+                        ((channel + 0.055) / 1.055).powf(2.4)
+                    };
+                    weight * linear
+                })
+                .sum()
+        }
+
+        let a = luminance(foreground);
+        let b = luminance(background);
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+}

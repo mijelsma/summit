@@ -1,0 +1,52 @@
+[package]
+name = "matrix-workspace-matrix"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
+chrono = { version = "=0.4.45", default-features = false, features = ["alloc"] }
+hex.workspace = true
+futures-channel.workspace = true
+futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
+hkdf = "=0.13.0"
+matrix-sdk-crypto = { version = "=0.20.0", default-features = false }
+matrix-workspace-core.workspace = true
+mime_guess = "=2.0.5"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+url.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+directories.workspace = true
+getrandom.workspace = true
+keyring.workspace = true
+matrix-sdk = { workspace = true, features = ["bundled-sqlite", "e2e-encryption", "local-server", "markdown", "rustls-aws-lc-rs"] }
+open = "=5.4.5"
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+getrandom = { workspace = true, features = ["wasm_js"] }
+gloo-timers = { version = "=0.4.1", features = ["futures"] }
+js-sys = "=0.3.107"
+matrix-sdk = { workspace = true, features = ["e2e-encryption", "indexeddb", "js", "markdown"] }
+matrix-sdk-base = { version = "=0.20.0", default-features = false }
+matrix-sdk-indexeddb = { version = "=0.20.0", default-features = false }
+wasm-bindgen.workspace = true
+wasm-bindgen-futures = "=0.4.80"
+web-sys = { workspace = true, features = ["History", "Location"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+wiremock.workspace = true
+
+[lints]
+workspace = true
