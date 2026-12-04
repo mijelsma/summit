@@ -291,11 +291,7 @@ impl ConversationFinder {
             },
         );
         let account_observer = cx.observe_in(screen, window, |finder, screen, window, cx| {
-            let view = screen.read(cx);
-            if finder.account_observer.is_some()
-                && (!view.can_show_conversations(cx)
-                    || view.active_account(cx) != finder.account.as_ref())
-            {
+            if finder.account_observer.is_some() && !finder.matches_workspace(screen.read(cx), cx) {
                 finder.close(window, cx);
             }
         });
@@ -309,13 +305,15 @@ impl ConversationFinder {
         }
     }
 
+    pub(super) fn matches_workspace(&self, screen: &WorkspaceScreen, cx: &App) -> bool {
+        screen.can_show_conversations(cx) && screen.active_account(cx) == self.account.as_ref()
+    }
+
     fn choose(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let scope = self.scope(cx);
         self.close(window, cx);
         let _ = self.screen.update(cx, |screen, cx| {
-            if !screen.can_show_conversations(cx)
-                || screen.active_account(cx) != self.account.as_ref()
-            {
+            if !self.matches_workspace(screen, cx) {
                 return;
             }
             // A directory update can remove or reclassify a room while the finder is open.
@@ -351,6 +349,41 @@ impl ConversationFinder {
 
     fn scope(&self, cx: &App) -> ConversationSearchScope {
         self.results.read(cx).delegate().scope
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{
+        TestAppContext,
+        test::{TestQueryExt as _, TestWindowExt as _},
+    };
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn mismatched_chooser_is_hidden_before_the_account_observer_runs(cx: &mut TestAppContext) {
+        let (handle, screen) = super::super::tests::open_preview(cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("workspace-new-message", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("new-message-heading").is_some());
+
+            let finder = screen.read(cx).new_message.clone().unwrap();
+            finder.update(cx, |finder, _| {
+                finder.account = Some(AuthenticatedAccount::new(
+                    "@sam:previous.test".into(),
+                    "https://previous.test/".into(),
+                ));
+            });
+            // Render while the previous account's chooser is still stored.
+            window.render_frame(cx);
+            assert!(screen.read(cx).new_message.is_some());
+            assert!(window.try_find("new-message-heading").is_none());
+            window.find_by_label("Message #general");
+        })
+        .unwrap();
     }
 }
 
