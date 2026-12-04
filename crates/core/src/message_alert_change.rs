@@ -3,17 +3,25 @@ use crate::{MessageAlertPreferences, WorkingHours};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageAlertChange {
     Enabled(bool),
-    PauseUntil(i64),
+    PauseUntil { requested_at: i64, deadline: i64 },
     ResumePause(i64),
     WorkingHours(Option<WorkingHours>),
 }
 
 impl MessageAlertChange {
-    /// Returns false if the pause being resumed was replaced before this change.
+    /// Returns false if the stored pause conflicts with the requested action.
     pub fn apply(self, preferences: &mut MessageAlertPreferences) -> bool {
         match self {
             Self::Enabled(enabled) => preferences.enabled = enabled,
-            Self::PauseUntil(until) => preferences.paused_until = Some(until),
+            Self::PauseUntil {
+                requested_at,
+                deadline,
+            } => {
+                if preferences.is_paused_at(requested_at) {
+                    return false;
+                }
+                preferences.paused_until = Some(deadline);
+            }
             Self::ResumePause(until) => {
                 if preferences.paused_until != Some(until) {
                     return false;
@@ -23,5 +31,35 @@ impl MessageAlertChange {
             Self::WorkingHours(hours) => preferences.working_hours = hours,
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_pause_preserves_an_active_pause_and_can_replace_an_expired_one() {
+        let mut preferences = MessageAlertPreferences {
+            paused_until: Some(200),
+            ..Default::default()
+        };
+        assert!(
+            !MessageAlertChange::PauseUntil {
+                requested_at: 199,
+                deadline: 250,
+            }
+            .apply(&mut preferences)
+        );
+        assert_eq!(preferences.paused_until, Some(200));
+
+        assert!(
+            MessageAlertChange::PauseUntil {
+                requested_at: 200,
+                deadline: 250,
+            }
+            .apply(&mut preferences)
+        );
+        assert_eq!(preferences.paused_until, Some(250));
     }
 }

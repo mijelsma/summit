@@ -106,11 +106,15 @@ impl WorkspaceConnection {
                 let account = account.clone();
                 let connection = connection.clone();
                 menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                    if let Some(deadline) = duration.deadline(Local::now()) {
+                    let now = Local::now();
+                    if let Some(deadline) = duration.deadline(now) {
                         connection.update(cx, |state, cx| {
                             state.change_message_alerts(
                                 &account,
-                                MessageAlertChange::PauseUntil(deadline),
+                                MessageAlertChange::PauseUntil {
+                                    requested_at: now.timestamp(),
+                                    deadline,
+                                },
                                 cx,
                             );
                         });

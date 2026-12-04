@@ -44,10 +44,11 @@ impl ScheduleInputs {
                 let minutes = duration
                     .filter(|minutes| (1..=MAX_CUSTOM_MINUTES).contains(minutes))
                     .ok_or("Enter a duration between 1 and 10,080 minutes.")?;
-                Ok(MessageAlertChange::PauseUntil(minutes_from_now(
-                    Local::now(),
-                    minutes,
-                )))
+                let now = Local::now();
+                Ok(MessageAlertChange::PauseUntil {
+                    requested_at: now.timestamp(),
+                    deadline: minutes_from_now(now, minutes),
+                })
             }
             Self::Hours { start, end } => {
                 let start = start.read(cx).value();

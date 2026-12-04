@@ -36,7 +36,7 @@ pub(crate) fn record(change: MessageAlertChange) -> (&'static str, String) {
     match change {
         MessageAlertChange::Enabled(true) => (OPT_IN, "enabled".into()),
         MessageAlertChange::Enabled(false) => (OPT_IN, "disabled".into()),
-        MessageAlertChange::PauseUntil(until) => (PAUSE, until.to_string()),
+        MessageAlertChange::PauseUntil { deadline, .. } => (PAUSE, deadline.to_string()),
         MessageAlertChange::ResumePause(_) => (PAUSE, String::new()),
         MessageAlertChange::WorkingHours(hours) => (
             HOURS,
@@ -64,7 +64,10 @@ mod tests {
         let deadline = 1_796_414_400;
         let hours = WorkingHours::new(8 * 60, 17 * 60);
         for change in [
-            MessageAlertChange::PauseUntil(deadline),
+            MessageAlertChange::PauseUntil {
+                requested_at: deadline - 1800,
+                deadline,
+            },
             MessageAlertChange::WorkingHours(hours),
         ] {
             let (key, value) = record(change);

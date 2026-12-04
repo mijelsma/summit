@@ -7021,6 +7021,43 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.simulate_window_resize(window, size(px(1180.), px(780.)));
     cx.run_until_parked();
     assert!(backend.preferences.borrow()[&first].paused_until.is_none());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        window.find_by_label("Notifications · On");
+        window.press("down", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.within("submenu").find_by_label("30 minutes");
+        // Another window paused after this window rendered the available durations.
+        backend
+            .preferences
+            .borrow_mut()
+            .get_mut(&first)
+            .unwrap()
+            .paused_until = Some(external_deadline);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.preferences.borrow()[&first].paused_until,
+        Some(external_deadline)
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu(
+            "Paused",
+            "Resume notifications. Paused until Mon, 7 Dec at 19:57",
+            window,
+            cx,
+        );
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(backend.preferences.borrow()[&first].paused_until.is_none());
     released.set(4);
     waiting.take().unwrap().wake();
     cx.run_until_parked();
@@ -7089,8 +7126,12 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         window.find("notification-schedule-error");
         window.press("backspace", cx);
         window.input("90", cx);
-        backend.fail_next_save.set(true);
         window.click("save-notification-schedule", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("notification-schedule-error").label(),
+            Some("Could not change notifications for this account.")
+        );
     })
     .unwrap();
     cx.run_until_parked();
@@ -7098,6 +7139,19 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         backend.preferences.borrow()[&first].paused_until,
         Some(external_deadline)
     );
+    backend
+        .preferences
+        .borrow_mut()
+        .get_mut(&first)
+        .unwrap()
+        .paused_until = None;
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        backend.fail_next_save.set(true);
+        window.click("save-notification-schedule", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
