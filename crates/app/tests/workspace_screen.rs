@@ -1833,18 +1833,18 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn revokes_the_sso_handoff_before_dismissing_the_dialog(cx: &mut TestAppContext) {
+fn can_dismiss_the_dialog_when_a_browser_handoff_expires(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
-    let callback_pending = Rc::new(Cell::new(true));
-    let can_revoke = Rc::new(Cell::new(false));
+    let callback_eligible = Rc::new(Cell::new(true));
+    let handoff_expired = Rc::new(Cell::new(false));
     let handoff = {
-        let callback_pending = callback_pending.clone();
-        let can_revoke = can_revoke.clone();
+        let callback_eligible = callback_eligible.clone();
+        let handoff_expired = handoff_expired.clone();
         SsoSignInOutcome::Redirecting(Box::new(move || {
-            if !can_revoke.get() {
+            if !handoff_expired.get() {
                 return Err(SsoSignInError::CallbackUnavailable);
             }
-            callback_pending.set(false);
+            callback_eligible.set(false);
             Ok(())
         }))
     };
@@ -1905,14 +1905,14 @@ fn revokes_the_sso_handoff_before_dismissing_the_dialog(cx: &mut TestAppContext)
         window.render_frame(cx);
         window.press("escape", cx);
         window.render_frame(cx);
-        assert!(callback_pending.get());
+        assert!(callback_eligible.get());
         assert!(window.has_active_dialog(cx));
-        window.find_by_label("Browser sign-in is still active. Try Cancel again.");
+        window.find_by_label("Browser sign-in is still active. You can cancel when it expires.");
 
-        can_revoke.set(true);
+        handoff_expired.set(true);
         window.click("cancel-add-account", cx);
         window.render_frame(cx);
-        assert!(!callback_pending.get());
+        assert!(!callback_eligible.get());
         assert!(!window.has_active_dialog(cx));
         assert_eq!(window.find("workspace-switcher").focused(), Some(true));
         choose_add_workspace(window, cx);

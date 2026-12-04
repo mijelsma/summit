@@ -247,7 +247,7 @@ fn status_content(
             "↻", "Complete sign-in in your browser…".into(), palette.accent,
         ),
         AccountSessionState::SsoRedirectCancellationFailed => (
-            "!", "Browser sign-in is still active. Try Cancel again.".into(), palette.danger,
+            "!", "Browser sign-in is still active. You can cancel when it expires.".into(), palette.danger,
         ),
         AccountSessionState::SigningOut => (
             "↻",

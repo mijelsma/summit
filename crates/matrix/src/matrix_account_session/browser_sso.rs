@@ -63,9 +63,14 @@ impl SsoAuthenticator for MatrixAccountSession {
             storage
                 .set_item(PENDING_KEY, &serialized)
                 .map_err(|_| SsoSignInError::CallbackUnavailable)?;
+            let expires_at_ms = pending.expires_at_ms;
             // A canceled navigation may leave this page active. Revoke only its
             // own handoff so an old page cannot clear a newer sign-in.
             let cancel = move || {
+                if handoff_expired(expires_at_ms) {
+                    // The callback path rejects this handoff even if storage is unavailable.
+                    return Ok(());
+                }
                 let current = storage
                     .get_item(PENDING_KEY)
                     .map_err(|_| SsoSignInError::CallbackUnavailable)?
@@ -114,17 +119,18 @@ impl MatrixAccountSession {
         let pending = storage
             .get_item(PENDING_KEY)
             .map_err(|_| SsoSignInError::CallbackUnavailable)?;
-        // Consume before any network request so reload and replay cannot reuse it.
-        storage
-            .remove_item(PENDING_KEY)
-            .map_err(|_| SsoSignInError::CallbackUnavailable)?;
         let pending = Zeroizing::new(pending.ok_or(SsoSignInError::InvalidCallback)?);
         let pending: PendingSignIn =
             serde_json::from_str(&pending).map_err(|_| SsoSignInError::InvalidCallback)?;
-        if js_sys::Date::now() >= pending.expires_at_ms {
+        let token = callback_token(&query, &pending.state)?;
+        // Consume the matching handoff before any network request. A late
+        // callback from an older attempt must leave the current one intact.
+        storage
+            .remove_item(PENDING_KEY)
+            .map_err(|_| SsoSignInError::CallbackUnavailable)?;
+        if handoff_expired(pending.expires_at_ms) {
             return Err(SsoSignInError::TimedOut);
         }
-        let token = callback_token(&query, &pending.state)?;
         let client = build_sign_in_client(&pending.homeserver)
             .await
             .map_err(|_| SsoSignInError::SignInFailed)?;
@@ -132,6 +138,10 @@ impl MatrixAccountSession {
             .await
             .map(Some)
     }
+}
+
+fn handoff_expired(expires_at_ms: f64) -> bool {
+    js_sys::Date::now() >= expires_at_ms
 }
 
 fn current_url(window: &Window) -> Result<Url, SsoSignInError> {
