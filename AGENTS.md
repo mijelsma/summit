@@ -1,4 +1,4 @@
-# Matrix Workspace Client: agent instructions
+# Summit: agent instructions
 
 Build the existing Slack/Mattermost-inspired Matrix client. Work autonomously
 inside approved scope, preserve unrelated local changes, and never weaken a
@@ -13,8 +13,9 @@ requirement or claim verification that did not happen.
 - Keep domain and application code independent of GPUI and concrete
   infrastructure. UI code must not call Matrix SDK or ORM APIs directly.
 - Treat the Slack-inspired workspace character as a 0.1.0 product requirement.
-  Read `docs/design/ui-direction.md` for UI work; reuse its tokens and components,
-  exercise desktop and narrow layouts, and never call compilation visual review.
+  Follow the UI direction below and the owning issue. Reuse shared tokens and
+  components, exercise desktop and narrow layouts, and distinguish visual
+  inspection from compilation.
 - Search before adding code. Give behavior one clear owner; refactor an existing
   implementation when it fits. Do not add near-copies, workaround flags,
   speculative abstractions, forwarding layers, god objects, or dumping grounds.
@@ -35,10 +36,32 @@ requirement or claim verification that did not happen.
   Do not hide unused code with `allow(dead_code)`.
 - Explain non-obvious invariants, state transitions, async coordination,
   transactions, and protocol workarounds. Comments explain intent, not syntax.
+- Write deterministic tests for changed behavior. Cover the affected loading,
+  failure, cancellation, keyboard and account-switch paths when applicable.
+- When a second or third surface needs the same UI behavior, refactor the
+  existing component into a shared owner with explicit inputs. Reuse its
+  interaction and accessibility behavior and remove the superseded copies.
+  Extract around an actual shared responsibility and keep feature-specific
+  policy with its caller.
 
-Detailed architecture and health rules are in
-[matrix-architecture](.agents/skills/matrix-architecture/SKILL.md) and
-[docs/architecture.md](docs/architecture.md).
+The case for each architecture change belongs in its GitHub issue. The
+availability of the detailed architecture guide and project skills is tracked
+in [issue #5](https://github.com/mijelsma/summit/issues/5).
+
+## Workspace UI direction
+
+- Use Slack and Mattermost as references for interaction and hierarchy. Give
+  Summit its own palette, spacing, icons and visual treatment.
+- Keep Home, DMs and Activity in one global navigation system. On desktop
+  separate the destination rail, sidebar and conversation. At narrow widths
+  give the current task the screen and preserve a clear route back.
+- Keep workspace switching, add-account, profile, availability and Preferences
+  in dedicated surfaces. Preserve the active conversation and draft during
+  workspace setup. Prefer advertised browser sign-in where supported and make
+  capability limits visible.
+- Keep visual and motion decisions in the UI system. Test focus, keyboard
+  access, reduced motion and representative synthetic data. Keep scroll and
+  rendering work bounded. Show controls for available actions.
 
 ## GitHub workflow and authority
 
@@ -49,38 +72,26 @@ Detailed architecture and health rules are in
   implementing one, split it into focused child issues where needed, preserve
   parent acceptance coverage, and identify the next unblocked vertical slice.
   Do not silently drop release requirements while splitting work.
-- Until the product owner declares 0.1.0 reached, authorized agent work integrates
-  directly on `main`. Sync `main`, keep one focused issue/topic per coherent
-  change, use Conventional Commits with `(#<issue>)`, run focused checks and
-  relevant runtime verification, then commit and push to `main`. Use a branch
-  and linked draft PR only when the owner requests review, a product decision is
-  unresolved, or the change should not enter `main` atomically.
+- Use a branch and linked pull request for Summit changes. Sync from `main`,
+  keep one issue per coherent change, and use Conventional Commits with
+  `(#<issue>)`. Publish a draft when evidence or review is pending. The owner
+  configures CodeRabbit and decides when to merge.
 - Agents may create/update issues, labels, milestones, branches, commits, pushes,
-  and draft/ready PRs. The temporary direct-`main` authority ends before work
-  beyond 0.1.0: restore the recorded PR protection and return to reviewed PRs.
-  Releases, deployments, paid services, and declaring 0.1.0 reached remain human
-  decisions. Never force-push or delete `main`.
+  and draft/ready PRs. Merge, releases, deployments, paid services, and declaring
+  0.1.0 reached remain human decisions. Never force-push or delete `main`.
 - Record reproducible bugs, missing acceptance coverage, separate architecture
   problems, material technical debt, and platform blockers as actionable issues.
   Include evidence and verification; do not file speculative spam.
-- Automatic CI is paused during the current pre-0.1.0 development phase. Do not
-  wait on or repeatedly run the full gate for ordinary development pushes. Run
-  focused local checks while building; use the manual GitHub workflow only when
-  the owner requests it. Restore automatic CI and the complete release gate before
-  declaring 0.1.0 ready.
-- A verified `main` commit completes one issue; it does not normally make the
-  agent idle. Immediately select the next unblocked issue, but do not interleave
-  unrelated unfinished changes in one worktree or commit. Pause only for a real
-  product decision, external blocker, destructive action, or permission boundary.
-  When an explicit PR is used, continue following its CI and review until stable.
+- Keep GitHub pipelines off at the owner's request. Run local verification and
+  follow actual PR review comments. Reapply the affected checks after review
+  changes and keep separate worktrees for unrelated pending PRs.
 
 ## Mandatory execution and review gates
 
 - Every implementation task must read and apply `matrix-architecture` and
   `matrix-verify`, including ordinary features and bug fixes. Every UI task must
   also read and apply `matrix-ui`.
-- `matrix-full-stop` must explicitly compose those gates for the temporary
-  direct-`main` flow. `matrix-issue-to-pr` remains the explicit PR path, and
+- `matrix-issue-to-pr` composes those gates for the PR path, and
   `matrix-follow-pr` must reapply affected gates after PR fixes. A routing-table
   entry alone is not evidence that the procedures are implemented or followed.
 - Before adding code, search for existing behavior and its owner. Before review,
@@ -118,9 +129,8 @@ the actual implementation before claiming coverage; skill/router validation alon
 does not establish skill behavior. Cargo dependency checks cannot prove semantic
 ownership or lack of duplication. Platform compilation and runtime evidence
 remain distinct; follow [matrix-verify](.agents/skills/matrix-verify/SKILL.md).
-A manual GitHub CI run adds the macOS gate plus Linux and Windows compilation;
-automatic push and pull-request triggers remain paused until the owner restores
-them.
+Keep GitHub workflows off. Record Linux and Windows compilation separately
+when verified.
 A green build does not prove maintainability: the explicit codebase-health review
 above is also mandatory.
 
@@ -132,8 +142,9 @@ unverified criteria visible and linked to the responsible issue.
 ## Skill router
 
 Read and follow the matching `SKILL.md`; compose them when the task spans phases.
-These are project instructions, not application commands or guaranteed automatic
-triggers. Discovery details are in [.agents/skills/README.md](.agents/skills/README.md).
+Track unavailable workflow material in [issue #5](https://github.com/mijelsma/summit/issues/5)
+and record exactly which checks could run.
+The project skills belong under `.agents/skills/` and are applied explicitly.
 
 | Work | Skill |
 | --- | --- |
