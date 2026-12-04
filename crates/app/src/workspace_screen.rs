@@ -65,7 +65,7 @@ use crate::{
     presentation::{conversation_label, message_prompt},
     workspace_connection::WorkspaceConnection,
 };
-use conversation_finder::ConversationFinderTrigger;
+use conversation_finder::{ConversationFinder, ConversationFinderTrigger};
 use conversation_notifications::{
     ConversationNotifications, notification_rule_control, notification_rule_notice,
 };
@@ -92,6 +92,8 @@ pub struct WorkspaceScreen {
     sidebar_scroll: ScrollHandle,
     sidebar_destination: SidebarDestination,
     conversation_view: ConversationView,
+    new_message: Option<Entity<ConversationFinder>>,
+    new_message_focus: FocusHandle,
     space_navigation: SpaceNavigation,
     conversation_finder_focus: FocusHandle,
     top_bar_search_focus: FocusHandle,
@@ -249,6 +251,8 @@ impl WorkspaceScreen {
             sidebar_scroll: ScrollHandle::new(),
             sidebar_destination: SidebarDestination::Home,
             conversation_view: ConversationView::Messages,
+            new_message: None,
+            new_message_focus: cx.focus_handle(),
             space_navigation: SpaceNavigation::default(),
             conversation_finder_focus: cx.focus_handle(),
             top_bar_search_focus: cx.focus_handle(),
@@ -271,6 +275,7 @@ impl WorkspaceScreen {
         if self.workspace.select_room(&room_id).is_err() {
             return;
         }
+        self.new_message = None;
         self.set_conversation_view(ConversationView::Messages, window, cx);
         self.update_notification_scope(false, cx);
         if let Some(room) = self.workspace.selected_room() {
@@ -343,7 +348,9 @@ impl WorkspaceScreen {
     }
 
     fn conversation_timeline_visible(&self) -> bool {
-        !self.narrow_navigation.is_open && self.conversation_view == ConversationView::Messages
+        !self.narrow_navigation.is_open
+            && self.new_message.is_none()
+            && self.conversation_view == ConversationView::Messages
     }
 
     fn select_sidebar_destination(
@@ -857,6 +864,7 @@ impl Render for WorkspaceScreen {
             self.conversation_finder_trigger(ConversationFinderTrigger::TopBar, palette, cx)
         });
 
+        let composing = self.new_message.is_some();
         let content = div()
             .flex()
             .flex_1()
@@ -869,10 +877,11 @@ impl Render for WorkspaceScreen {
                     palette,
                     workspace,
                     rail_account,
+                    self.rail_create_menu(nav_button.color(rgb(palette.nav_search).into()), cx),
                     rail_navigation,
                 ))
             })
-            .when(!is_narrow || navigation_open, |shell| {
+            .when(!is_narrow || (navigation_open && !composing), |shell| {
                 shell.child(conversation_sidebar(
                     workspace_name,
                     self.workspace_subtitle.clone(),
@@ -886,6 +895,7 @@ impl Render for WorkspaceScreen {
                         workspace_control: sidebar_workspace,
                         account_control: sidebar_account,
                         preferences: Some(self.preferences_trigger(nav_button, cx)),
+                        compose: self.new_message_trigger(nav_button, cx),
                         search: sidebar_search,
                         invitations,
                         start_direct_message,
@@ -898,7 +908,17 @@ impl Render for WorkspaceScreen {
                     },
                 ))
             })
-            .children((!navigation_open).then(|| {
+            .children(self.new_message.iter().cloned().map(|finder| {
+                div()
+                    .id("new-message-pane")
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .bg(rgb(palette.surface))
+                    .child(finder)
+            }))
+            .children((!navigation_open && !composing).then(|| {
                 div()
                     .id("conversation-pane")
                     .bg(rgb(palette.surface))
@@ -1006,7 +1026,10 @@ impl Render for WorkspaceScreen {
                 }),
             )
             .on_key_down(cx.listener(|screen, event: &KeyDownEvent, window, cx| {
-                if screen.narrow_navigation.is_open && event.keystroke.key == "escape" {
+                if screen.narrow_navigation.is_open
+                    && screen.new_message.is_none()
+                    && event.keystroke.key == "escape"
+                {
                     cx.stop_propagation();
                     window.prevent_default();
                     screen.set_narrow_navigation(false, window, cx);
