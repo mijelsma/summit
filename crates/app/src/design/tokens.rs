@@ -147,6 +147,7 @@ pub mod dimension {
     pub(crate) const PREFERENCES_WIDTH: f32 = 680.;
     pub(crate) const PREFERENCES_NAV_WIDTH: f32 = 168.;
     pub const RAIL_ICON: f32 = 20.;
+    pub(crate) const RAIL_DESTINATION_MARK: f32 = 34.;
     pub const SIDEBAR: f32 = 248.;
     pub const HEADER: f32 = 52.;
     pub(crate) const CONVERSATION_TABS: f32 = 36.;
@@ -231,6 +232,7 @@ mod tests {
             assert!(contrast(palette.text, palette.surface_subtle) >= 4.5);
             assert!(contrast(palette.text_muted, palette.surface_subtle) >= 4.5);
             assert!(contrast(palette.focus, palette.nav_sidebar) >= 3.);
+            assert!(contrast(palette.focus, palette.nav_rail) >= 3.);
             assert!(contrast(palette.nav_active_focus, palette.nav_active) >= 3.);
             assert!(contrast(palette.nav_active, palette.nav_hover) >= 3.);
             assert!(contrast(palette.nav_active_text, palette.nav_active) >= 4.5);

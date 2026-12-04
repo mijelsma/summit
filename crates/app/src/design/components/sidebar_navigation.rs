@@ -37,6 +37,23 @@ impl SidebarNavigation {
         let label = destination.label();
         let on_select = self.on_select.clone();
         let active = self.destination == destination;
+        let icon = Icon::new(icon).size(px(dimension::RAIL_ICON));
+        let icon = if rail {
+            div()
+                .size(px(dimension::RAIL_DESTINATION_MARK))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius::MD))
+                .when(active, |tile| {
+                    tile.bg(rgb(palette.nav_active))
+                        .text_color(rgb(palette.nav_active_text))
+                })
+                .child(icon)
+                .into_any_element()
+        } else {
+            icon.into_any_element()
+        };
         Button::new(format!(
             "{}-{id}",
             if rail { "rail" } else { "sidebar-nav" }
@@ -57,28 +74,25 @@ impl SidebarNavigation {
                 .h(px(dimension::CONVERSATION_ROW_NARROW))
                 .gap(px(space::SM))
         })
-        .when(active, |button| {
-            button
-                .bg(rgb(palette.nav_active))
-                .font_weight(FontWeight::SEMIBOLD)
-        })
-        .text_color(rgb(if active {
-            palette.nav_active_text
-        } else {
-            palette.nav_muted
+        .when(active, |button| button.font_weight(FontWeight::SEMIBOLD))
+        .when(active && !rail, |button| button.bg(rgb(palette.nav_active)))
+        .text_color(rgb(match (active, rail) {
+            (true, false) => palette.nav_active_text,
+            (true, true) => palette.nav_text,
+            (false, _) => palette.nav_muted,
         }))
         .when(!active, |button| {
             button.hover(|style| style.bg(rgb(palette.nav_hover)))
         })
         .focus_visible(|style| {
-            style.border_2().border_color(rgb(if active {
+            style.border_2().border_color(rgb(if active && !rail {
                 palette.nav_active_focus
             } else {
                 palette.focus
             }))
         })
         .on_click(move |_, _, cx| on_select(destination, cx))
-        .child(Icon::new(icon).size(px(dimension::RAIL_ICON)))
+        .child(icon)
         .child(
             div()
                 .text_size(px(if rail {
