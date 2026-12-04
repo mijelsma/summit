@@ -1169,7 +1169,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn resolves_a_queued_message_reveal_after_rows_shift(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::{Bounds, WindowBounds, WindowOptions, test::TestWindowExt as _};
+        use gpui_kit::{Bounds, WindowBounds, WindowOptions, size, test::TestWindowExt as _};
         use matrix_workspace_core::{AppearancePreference, AppearanceStorageFuture};
 
         struct PreviewAppearance;

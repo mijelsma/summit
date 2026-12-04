@@ -655,6 +655,7 @@ mod tests {
         let mut history = RoomHistory::default();
         history.set_phase(HistoryPhase::Loaded(Box::new(LoadedHistory {
             timeline: ConversationTimeline::default(),
+            layout: TimelineLayoutCache::default(),
             earlier: EarlierHistory::Exhausted,
             fetched_positions: HashSet::new(),
         })));

@@ -49,6 +49,7 @@ impl TimelineLayoutCache {
         let mut current = self.current.borrow_mut();
         if let Some((cached_key, layout)) = current.as_ref()
             && cached_key == &key
+            && layout.rows.len() == messages.len()
         {
             return layout.clone();
         }
