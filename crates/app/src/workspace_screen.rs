@@ -679,7 +679,8 @@ impl Render for WorkspaceScreen {
             let anchor = if is_wide {
                 Anchor::BottomLeft
             } else {
-                Anchor::TopRight
+                // Leave room on the inside for the account's notification submenu.
+                Anchor::TopLeft
             };
             connection
                 .read(cx)

@@ -1,6 +1,6 @@
 use chrono::{DateTime, Datelike as _, Days, Local, NaiveDateTime, TimeDelta, TimeZone as _};
 use gpui_kit::{
-    App, Entity, SharedString,
+    App, Entity, Pixels, SharedString,
     component::{
         ActiveTheme as _,
         menu::{PopupMenu, PopupMenuItem},
@@ -60,6 +60,7 @@ impl WorkspaceConnection {
         mut menu: PopupMenu,
         connection: &Entity<Self>,
         account: &AuthenticatedAccount,
+        width: Option<Pixels>,
         cx: &App,
     ) -> PopupMenu {
         let state = connection.read(cx);
@@ -96,7 +97,10 @@ impl WorkspaceConnection {
         } else if let Some(deadline) = pause {
             let end = Local.timestamp_opt(deadline, 0).single();
             return menu.item(change_item(
-                resume_item(end.map(|end| format_pause_end(now.naive_local(), end.naive_local()))),
+                resume_item(
+                    end.map(|end| format_pause_end(now.naive_local(), end.naive_local())),
+                    width,
+                ),
                 MessageAlertChange::ResumePause(deadline),
             ));
         }
@@ -143,7 +147,7 @@ impl WorkspaceConnection {
     }
 }
 
-fn resume_item(end: Option<String>) -> PopupMenuItem {
+fn resume_item(end: Option<String>, menu_width: Option<Pixels>) -> PopupMenuItem {
     const LABEL: &str = "Resume notifications";
     let Some(end) = end else {
         return PopupMenuItem::new(LABEL);
@@ -153,6 +157,13 @@ fn resume_item(end: Option<String>) -> PopupMenuItem {
     PopupMenuItem::element(move |_, cx| {
         let palette = color::for_dark_mode(cx.theme().is_dark());
         div()
+            .min_w_0()
+            .flex_1()
+            .when_some(menu_width, |content, width| {
+                // The menu item has its own horizontal padding before this text.
+                content.max_w((width - px(space::XL)).max(px(0.)))
+            })
+            .whitespace_normal()
             .flex()
             .flex_col()
             .py(px(space::XS))
