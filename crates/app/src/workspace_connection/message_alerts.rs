@@ -28,6 +28,12 @@ enum MessageAlertChangeFailure {
     Storage(MessageAlertChange),
     ConflictingPause,
     ConflictedRetry(MessageAlertChange),
+    OptOutFailedWithConflictedPause(MessageAlertChange),
+}
+
+enum MessageAlertWriteOutcome {
+    Saved(MessageAlertPreferencesRead),
+    NotSaved(MessageAlertPreferencesRead),
 }
 
 pub(super) struct MessageAlerts {
@@ -81,7 +87,8 @@ impl MessageAlerts {
         match self.failure {
             Some(
                 MessageAlertChangeFailure::Storage(change)
-                | MessageAlertChangeFailure::ConflictedRetry(change),
+                | MessageAlertChangeFailure::ConflictedRetry(change)
+                | MessageAlertChangeFailure::OptOutFailedWithConflictedPause(change),
             ) => Some(change),
             _ => None,
         }
@@ -101,13 +108,41 @@ impl MessageAlerts {
         }
     }
 
+    fn write_failure(
+        &self,
+        change: MessageAlertChange,
+        current: MessageAlertPreferencesRead,
+    ) -> MessageAlertChangeFailure {
+        if current
+            .ok()
+            .is_some_and(|mut prefs| !change.apply(&mut prefs))
+        {
+            return self.pause_conflict(change);
+        }
+        // A refused opt-out leaves the unsaved pause in place. A successful
+        // opt-out can clear it because the saved policy keeps alerts quiet.
+        match (change, self.failure) {
+            (
+                MessageAlertChange::Enabled(false),
+                Some(
+                    MessageAlertChangeFailure::ConflictedRetry(pause)
+                    | MessageAlertChangeFailure::OptOutFailedWithConflictedPause(pause),
+                ),
+            ) => MessageAlertChangeFailure::OptOutFailedWithConflictedPause(pause),
+            _ => MessageAlertChangeFailure::Storage(change),
+        }
+    }
+
     fn discardable_pause(&self) -> Option<(MessageAlertChange, &'static str)> {
         let change = self.failed_change()?;
         if self.failed_pause_expired() {
             Some((change, "Discard expired pause"))
         } else if matches!(
             self.failure,
-            Some(MessageAlertChangeFailure::ConflictedRetry(_))
+            Some(
+                MessageAlertChangeFailure::ConflictedRetry(_)
+                    | MessageAlertChangeFailure::OptOutFailedWithConflictedPause(_)
+            )
         ) {
             Some((change, "Discard unsaved pause"))
         } else {
@@ -131,6 +166,19 @@ impl MessageAlerts {
                 "Pause expired",
                 "The unsaved pause expired. Discard it to manage notifications again.",
             ),
+            (_, true, _, _)
+                if matches!(
+                    self.failure,
+                    Some(MessageAlertChangeFailure::OptOutFailedWithConflictedPause(
+                        _
+                    ))
+                ) =>
+            {
+                (
+                    "Pause not saved",
+                    "Could not turn off alerts. Try again or discard the unsaved pause to use your saved schedule.",
+                )
+            }
             (_, true, _, _)
                 if matches!(
                     self.failure,
@@ -225,6 +273,7 @@ impl WorkspaceConnection {
                 Some(
                     MessageAlertChangeFailure::ConflictingPause
                         | MessageAlertChangeFailure::ConflictedRetry(_)
+                        | MessageAlertChangeFailure::OptOutFailedWithConflictedPause(_)
                 )
             )
         })
@@ -382,25 +431,32 @@ impl WorkspaceConnection {
                         return None;
                     }
                     // Browser storage can change while this task waits to run.
-                    let Some(mut preferences) = alerts.current_preferences() else {
-                        return Some(Err(MessageAlertChangeFailure::Storage(change)));
+                    let current = alerts.current_read();
+                    let Ok(mut preferences) = current else {
+                        return Some(Err(MessageAlertWriteOutcome::NotSaved(current)));
                     };
                     if !change.apply(&mut preferences) {
-                        return Some(Err(alerts.pause_conflict(change)));
+                        return Some(Err(MessageAlertWriteOutcome::NotSaved(current)));
                     }
-                    let write = alerts.backend.save_preference(account.clone(), change);
-                    Some(Ok((write, preferences)))
+                    let backend = alerts.backend.clone();
+                    let write = backend.save_preference(account.clone(), change);
+                    Some(Ok((write, backend)))
                 })
                 .ok()
                 .flatten();
             let saved = match save {
-                Some(Ok((write, preferences))) => Some(
-                    write
-                        .await
-                        .then_some(preferences)
-                        .ok_or(MessageAlertChangeFailure::Storage(change)),
-                ),
-                Some(Err(failure)) => Some(Err(failure)),
+                Some(Ok((write, backend))) => {
+                    let written = write.await;
+                    // The lock protects the persisted change against the latest records.
+                    // Refresh the cache from those records, even if the change was refused.
+                    let current = backend.load_preferences(account.clone()).await;
+                    Some(if written {
+                        MessageAlertWriteOutcome::Saved(current)
+                    } else {
+                        MessageAlertWriteOutcome::NotSaved(current)
+                    })
+                }
+                Some(Err(outcome)) => Some(outcome),
                 None => None,
             };
             let _ = connection.update(cx, |connection, cx| {
@@ -411,11 +467,14 @@ impl WorkspaceConnection {
                 {
                     alerts.operation = None;
                     match saved {
-                        Some(Ok(preferences)) => {
-                            alerts.preferences = Ok(preferences);
+                        Some(MessageAlertWriteOutcome::Saved(preferences)) => {
+                            alerts.preferences = preferences;
                             alerts.failure = None;
                         }
-                        Some(Err(failure)) => alerts.failure = Some(failure),
+                        Some(MessageAlertWriteOutcome::NotSaved(current)) => {
+                            alerts.preferences = current;
+                            alerts.failure = Some(alerts.write_failure(change, current));
+                        }
                         // A refused opt-in leaves the saved policy authoritative.
                         None if !permitted => alerts.failure = None,
                         None => {}
@@ -681,7 +740,7 @@ impl WorkspaceConnection {
                     .gap(px(space::SM))
                     .children(disable)
                     .children(repairs)
-                    .children(invalid_schedule.is_none().then_some(button)),
+                    .children((invalid_schedule.is_none() || discard.is_some()).then_some(button)),
             )
             .into_any_element()
     }

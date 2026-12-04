@@ -91,13 +91,17 @@ impl MessageAlertBackend for MacMessageAlerts {
             directory.is_some_and(|directory| {
                 let key = account_storage_key(account.homeserver(), account.user_id());
                 let record = |suffix: &str| directory.join(format!("{key}{suffix}"));
-                with_preference_write(&directory, &key, || {
+                let save = || {
                     message_alert_preferences::save(
                         change,
                         |suffix| read_value(&record(suffix)).map_err(|error| error.kind()),
                         |suffix, value| write_value(&record(suffix), value).is_ok(),
                     )
-                })
+                };
+                if change == MessageAlertChange::Enabled(false) {
+                    return save();
+                }
+                with_preference_write(&directory, &key, save)
             })
         }))
     }
