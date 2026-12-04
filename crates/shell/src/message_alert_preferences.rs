@@ -36,10 +36,8 @@ pub(crate) fn record(change: MessageAlertChange) -> (&'static str, String) {
     match change {
         MessageAlertChange::Enabled(true) => (OPT_IN, "enabled".into()),
         MessageAlertChange::Enabled(false) => (OPT_IN, "disabled".into()),
-        MessageAlertChange::PauseUntil(until) => (
-            PAUSE,
-            until.map(|time| time.to_string()).unwrap_or_default(),
-        ),
+        MessageAlertChange::PauseUntil(until) => (PAUSE, until.to_string()),
+        MessageAlertChange::ResumePause(_) => (PAUSE, String::new()),
         MessageAlertChange::WorkingHours(hours) => (
             HOURS,
             hours
@@ -63,10 +61,10 @@ mod tests {
             load(|_| Some(None)),
             Some(MessageAlertPreferences::default())
         );
-        let pause = Some(1_796_414_400);
+        let deadline = 1_796_414_400;
         let hours = WorkingHours::new(8 * 60, 17 * 60);
         for change in [
-            MessageAlertChange::PauseUntil(pause),
+            MessageAlertChange::PauseUntil(deadline),
             MessageAlertChange::WorkingHours(hours),
         ] {
             let (key, value) = record(change);
@@ -77,11 +75,11 @@ mod tests {
             load(|key| Some(records.get(key).cloned())),
             Some(MessageAlertPreferences {
                 enabled: true,
-                paused_until: pause,
+                paused_until: Some(deadline),
                 working_hours: hours
             })
         );
-        let (key, value) = record(MessageAlertChange::PauseUntil(None));
+        let (key, value) = record(MessageAlertChange::ResumePause(deadline));
         records.insert(key, value);
         assert_eq!(
             load(|key| Some(records.get(key).cloned()))

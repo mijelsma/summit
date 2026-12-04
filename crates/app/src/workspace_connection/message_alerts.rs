@@ -47,7 +47,7 @@ impl MessageAlerts {
     }
 
     fn failed_pause_expired(&self) -> bool {
-        matches!(self.failed_change, Some(MessageAlertChange::PauseUntil(Some(deadline))) if deadline <= Local::now().timestamp())
+        matches!(self.failed_change, Some(MessageAlertChange::PauseUntil(deadline)) if deadline <= Local::now().timestamp())
     }
 
     fn status(&self, permission: MessageAlertPermission) -> (&'static str, &'static str) {
@@ -251,13 +251,19 @@ impl WorkspaceConnection {
             return false;
         };
         if alerts.failed_change.is_none()
-            && matches!(change, MessageAlertChange::PauseUntil(Some(_)))
+            && matches!(change, MessageAlertChange::PauseUntil(_))
             && (!preferences.enabled
                 || alerts.backend.permission() != MessageAlertPermission::Granted)
         {
             return false;
         }
-        change.apply(&mut preferences);
+        if !change.apply(&mut preferences) {
+            if alerts.failed_change == Some(change) {
+                alerts.failed_change = None;
+                cx.notify();
+            }
+            return false;
+        }
         let permission = matches!(change, MessageAlertChange::Enabled(true))
             .then(|| alerts.backend.request_permission());
         let account = account.clone();
@@ -269,8 +275,17 @@ impl WorkspaceConnection {
             let save = connection
                 .update(cx, |connection, _| {
                     let alerts = connection.active_message_alerts()?;
-                    (permitted && alerts.account.as_ref() == Some(&account))
-                        .then(|| alerts.backend.save_preference(account.clone(), change))
+                    if !permitted || alerts.account.as_ref() != Some(&account) {
+                        return None;
+                    }
+                    if matches!(change, MessageAlertChange::ResumePause(_)) {
+                        // Re-read browser storage after yielding to the executor.
+                        let mut current = alerts.current_preferences()?;
+                        if !change.apply(&mut current) {
+                            return None;
+                        }
+                    }
+                    Some(alerts.backend.save_preference(account.clone(), change))
                 })
                 .ok()
                 .flatten();
@@ -291,9 +306,12 @@ impl WorkspaceConnection {
                             alerts.failed_change = None;
                         }
                         Some(false) => alerts.failed_change = Some(change),
-                        // A refused opt-in never changes the stored preferences.
-                        // Reflect the current permission and allow the next action.
-                        None if !permitted => alerts.failed_change = None,
+                        // A refused opt-in or replaced pause leaves the saved policy authoritative.
+                        None if !permitted
+                            || matches!(change, MessageAlertChange::ResumePause(_)) =>
+                        {
+                            alerts.failed_change = None;
+                        }
                         None => {}
                     }
                     cx.notify();

@@ -97,7 +97,7 @@ impl WorkspaceConnection {
             let end = Local.timestamp_opt(deadline, 0).single();
             return menu.item(change_item(
                 resume_item(end.map(|end| format_pause_end(now.naive_local(), end.naive_local()))),
-                MessageAlertChange::PauseUntil(None),
+                MessageAlertChange::ResumePause(deadline),
             ));
         }
         if state.can_pause_message_alerts() {
@@ -110,7 +110,7 @@ impl WorkspaceConnection {
                         connection.update(cx, |state, cx| {
                             state.change_message_alerts(
                                 &account,
-                                MessageAlertChange::PauseUntil(Some(deadline)),
+                                MessageAlertChange::PauseUntil(deadline),
                                 cx,
                             );
                         });

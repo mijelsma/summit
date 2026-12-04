@@ -6896,8 +6896,31 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         ] {
             assert!(submenu.try_find_by_label(hidden).is_none());
         }
+        // A second tab replaced the pause while this menu still shows the old deadline.
+        backend
+            .preferences
+            .borrow_mut()
+            .get_mut(&first)
+            .unwrap()
+            .paused_until = Some(external_deadline + 3600);
         window.press("down", cx);
         window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.preferences.borrow()[&first].paused_until,
+        Some(external_deadline + 3600)
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu(
+            "Paused",
+            "Resume notifications. Paused until Mon, 7 Dec at 20:57",
+            window,
+            cx,
+        );
     })
     .unwrap();
     cx.simulate_window_resize(window, size(px(1180.), px(780.)));
