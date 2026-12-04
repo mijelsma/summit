@@ -198,7 +198,13 @@ fn switches_channels_with_tab_enter_and_space(cx: &mut TestAppContext) {
         assert_eq!(window.find("rail-activity").focused(), Some(true));
         window.press("tab", cx);
         window.render_frame(cx);
+        assert_eq!(window.find("workspace-create-menu").focused(), Some(true));
+        window.press("tab", cx);
+        window.render_frame(cx);
         assert_eq!(window.find("workspace-preferences").focused(), Some(true));
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-new-message").focused(), Some(true));
         window.press("tab", cx);
         window.render_frame(cx);
         assert_eq!(
@@ -520,7 +526,11 @@ fn narrow_channel_list_scrolls_below_a_fixed_back_control_and_resets_on_resize(
         window.press("tab", cx);
         assert_eq!(window.find("rail-activity").focused(), Some(true));
         window.press("tab", cx);
+        assert_eq!(window.find("workspace-create-menu").focused(), Some(true));
+        window.press("tab", cx);
         assert_eq!(window.find("workspace-preferences").focused(), Some(true));
+        window.press("tab", cx);
+        assert_eq!(window.find("workspace-new-message").focused(), Some(true));
         window.press("tab", cx);
         assert_eq!(
             window.find("workspace-conversation-search").focused(),
@@ -879,6 +889,104 @@ fn revealing_an_older_search_result_keeps_new_messages_unread(cx: &mut TestAppCo
         adapter.marked_read.borrow().as_slice(),
         [("!studio:example.org".into(), "$history-entry-44".into())],
     );
+}
+
+#[gpui_kit::test]
+fn the_pencil_and_create_menu_share_the_new_message_chooser(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let composer = window
+            .find_by_label("Message #general")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.within("message-composer").click(composer, cx);
+        window.input("Leave this draft here", cx);
+        window.click("workspace-new-message", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("new-message-heading").label(),
+            Some("New message")
+        );
+        assert_eq!(
+            window.find_by_label("Search channels or people").focused(),
+            Some(true)
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("new-message-heading").is_none());
+        assert_eq!(window.find("workspace-new-message").focused(), Some(true));
+        assert_eq!(
+            window.find_by_label("Message #general").value(),
+            Some("Leave this draft here")
+        );
+        window.click("workspace-create-menu", cx);
+        window.render_frame(cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("new-message-heading").is_some());
+        window.input("jordan", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Open Jordan Lee, DM");
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("new-message-heading").is_none());
+        assert_eq!(
+            window.find_by_label("Message Jordan Lee").focused(),
+            Some(true)
+        );
+    })
+    .unwrap();
+
+    cx.simulate_window_resize(window, size(px(620.), px(760.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        window.click("workspace-new-message", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("conversation-sidebar").is_none());
+        window.find("new-message-heading");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("conversation-sidebar").is_some());
+        window.click(("room", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message #general").value(),
+            Some("Leave this draft here")
+        );
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -6769,6 +6877,9 @@ fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut Tes
         window.click("conversation-details-tab", cx);
         window.render_frame(cx);
         assert!(window.try_find("conversation-details").is_some());
+        window.click("workspace-new-message", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("new-message-heading").is_some());
         open_account_picker(window, cx);
         window.press("down", cx);
         window.press("enter", cx);
