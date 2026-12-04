@@ -6717,6 +6717,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         refreshed_permission: Cell<Option<MessageAlertPermission>>,
         preferences: RefCell<HashMap<AuthenticatedAccount, MessageAlertPreferences>>,
         fail_next_save: Cell<bool>,
+        fail_next_read: Cell<bool>,
         requests: Cell<usize>,
         delivered: Cell<usize>,
     }
@@ -6740,6 +6741,9 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
             account: &AuthenticatedAccount,
             _: MessageAlertPreferences,
         ) -> Option<MessageAlertPreferences> {
+            if self.fail_next_read.replace(false) {
+                return None;
+            }
             Some(
                 self.preferences
                     .borrow()
@@ -6803,6 +6807,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
             },
         )])),
         fail_next_save: Cell::new(false),
+        fail_next_read: Cell::new(false),
         requests: Cell::new(0),
         delivered: Cell::new(0),
     });
@@ -6948,6 +6953,16 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     waiting.take().unwrap().wake();
     cx.run_until_parked();
     assert_eq!(backend.delivered.get(), 1);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("Save failed", "Retry notification change", window, cx);
+        backend.fail_next_read.set(true);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!backend.fail_next_read.get());
+    assert!(backend.preferences.borrow()[&first].paused_until.is_none());
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         open_account_menu(window, cx);
@@ -7130,7 +7145,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         window.render_frame(cx);
         assert_eq!(
             window.find("notification-schedule-error").label(),
-            Some("Could not change notifications for this account.")
+            Some("Notifications are already paused. Resume them from your profile menu to set a new duration.")
         );
     })
     .unwrap();
@@ -7147,6 +7162,33 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         .paused_until = None;
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        window.click("save-notification-schedule", cx);
+        // A different window saves after the form submits but before the task rechecks.
+        backend
+            .preferences
+            .borrow_mut()
+            .get_mut(&first)
+            .unwrap()
+            .paused_until = Some(external_deadline);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.preferences.borrow()[&first].paused_until,
+        Some(external_deadline)
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("notification-schedule-error").label(),
+            Some("Notifications are already paused. Resume them from your profile menu to set a new duration.")
+        );
+        backend
+            .preferences
+            .borrow_mut()
+            .get_mut(&first)
+            .unwrap()
+            .paused_until = None;
         backend.fail_next_save.set(true);
         window.click("save-notification-schedule", cx);
     })

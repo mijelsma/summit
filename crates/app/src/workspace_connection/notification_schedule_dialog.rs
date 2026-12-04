@@ -17,6 +17,8 @@ use super::{WorkspaceConnection, notification_menu::minutes_from_now};
 use crate::design::tokens::{color, space, typography};
 
 const MAX_CUSTOM_MINUTES: u32 = 7 * 24 * 60;
+const PAUSE_CONFLICT: &str =
+    "Notifications are already paused. Resume them from your profile menu to set a new duration.";
 
 enum ScheduleInputs {
     Minutes(Entity<InputState>),
@@ -148,9 +150,14 @@ impl WorkspaceConnection {
                         window.close_dialog(cx);
                     } else if form.pending && !state.message_alert_change_pending() {
                         form.pending = false;
-                        if state.failed_message_alert_change().is_some() {
-                            form.error =
-                                Some("Could not save your notification choice. Try again.");
+                        form.error = if state.failed_message_alert_change().is_some() {
+                            Some("Could not save your notification choice. Try again.")
+                        } else {
+                            state
+                                .notification_pause_conflicted()
+                                .then_some(PAUSE_CONFLICT)
+                        };
+                        if form.error.is_some() {
                             cx.notify();
                         } else {
                             window.close_dialog(cx);
@@ -203,8 +210,13 @@ impl NotificationScheduleDialog {
                 self.pending = self.connection.update(cx, |state, cx| {
                     state.change_message_alerts(&self.account, change, cx)
                 });
-                self.error =
-                    (!self.pending).then_some("Could not change notifications for this account.");
+                self.error = (!self.pending).then(|| {
+                    if self.connection.read(cx).notification_pause_conflicted() {
+                        PAUSE_CONFLICT
+                    } else {
+                        "Could not change notifications for this account."
+                    }
+                });
             }
             Err(error) => self.error = Some(error),
         }

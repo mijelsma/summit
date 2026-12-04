@@ -22,12 +22,18 @@ use crate::design::tokens::{color, space, typography};
 
 const LOCAL_ALERTS_UNAVAILABLE: &str = "Message alerts are unavailable on this device.";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MessageAlertChangeFailure {
+    Storage(MessageAlertChange),
+    ConflictingPause,
+}
+
 pub(super) struct MessageAlerts {
     backend: Rc<dyn MessageAlertBackend>,
     account: Option<AuthenticatedAccount>,
     preferences: Option<MessageAlertPreferences>,
     operation: Option<Task<()>>,
-    failed_change: Option<MessageAlertChange>,
+    failure: Option<MessageAlertChangeFailure>,
 }
 
 impl MessageAlerts {
@@ -37,7 +43,7 @@ impl MessageAlerts {
             account: None,
             preferences: None,
             operation: None,
-            failed_change: None,
+            failure: None,
         }
     }
 
@@ -46,14 +52,21 @@ impl MessageAlerts {
             .current_preferences(self.account.as_ref()?, self.preferences?)
     }
 
+    fn failed_change(&self) -> Option<MessageAlertChange> {
+        match self.failure {
+            Some(MessageAlertChangeFailure::Storage(change)) => Some(change),
+            _ => None,
+        }
+    }
+
     fn failed_pause_expired(&self) -> bool {
-        matches!(self.failed_change, Some(MessageAlertChange::PauseUntil { deadline, .. }) if deadline <= Local::now().timestamp())
+        matches!(self.failed_change(), Some(MessageAlertChange::PauseUntil { deadline, .. }) if deadline <= Local::now().timestamp())
     }
 
     fn status(&self, permission: MessageAlertPermission) -> (&'static str, &'static str) {
         match (
             self.operation.is_some(),
-            self.failed_change.is_some(),
+            self.failed_change().is_some(),
             self.current_preferences(),
             permission,
         ) {
@@ -132,7 +145,13 @@ impl WorkspaceConnection {
     }
 
     pub(super) fn failed_message_alert_change(&self) -> Option<MessageAlertChange> {
-        self.active_message_alerts()?.failed_change
+        self.active_message_alerts()?.failed_change()
+    }
+
+    pub(super) fn notification_pause_conflicted(&self) -> bool {
+        self.active_message_alerts().is_some_and(|alerts| {
+            alerts.failure == Some(MessageAlertChangeFailure::ConflictingPause)
+        })
     }
 
     pub(super) fn failed_pause_expired(&self) -> bool {
@@ -156,7 +175,7 @@ impl WorkspaceConnection {
             && alerts.operation.is_none()
             && alerts.failed_pause_expired()
         {
-            alerts.failed_change = None;
+            alerts.failure = None;
             cx.notify();
         }
     }
@@ -164,7 +183,7 @@ impl WorkspaceConnection {
     pub(super) fn can_edit_working_hours(&self) -> bool {
         self.active_message_alerts().is_some_and(|alerts| {
             alerts.operation.is_none()
-                && alerts.failed_change.is_none()
+                && alerts.failed_change().is_none()
                 && alerts.current_preferences().is_some()
         })
     }
@@ -172,7 +191,7 @@ impl WorkspaceConnection {
     pub(super) fn can_pause_message_alerts(&self) -> bool {
         self.active_message_alerts().is_some_and(|alerts| {
             alerts.operation.is_none()
-                && alerts.failed_change.is_none()
+                && alerts.failed_change().is_none()
                 && alerts
                     .current_preferences()
                     .is_some_and(|preferences| preferences.enabled)
@@ -192,7 +211,7 @@ impl WorkspaceConnection {
         alerts.account = account;
         alerts.preferences = None;
         alerts.operation = None;
-        alerts.failed_change = None;
+        alerts.failure = None;
         self.load_message_alerts(cx);
     }
 
@@ -239,18 +258,23 @@ impl WorkspaceConnection {
         }) else {
             return false;
         };
+        if alerts.failure == Some(MessageAlertChangeFailure::ConflictingPause) {
+            alerts.failure = None;
+        }
         // Retry the failed write before accepting an unrelated setting. Opting
         // out is safe even if the earlier change could not be saved.
         if change != MessageAlertChange::Enabled(false)
             && (alerts.failed_pause_expired()
-                || alerts.failed_change.is_some_and(|failed| failed != change))
+                || alerts
+                    .failed_change()
+                    .is_some_and(|failed| failed != change))
         {
             return false;
         }
         let Some(mut preferences) = alerts.current_preferences() else {
             return false;
         };
-        if alerts.failed_change.is_none()
+        if alerts.failed_change().is_none()
             && matches!(change, MessageAlertChange::PauseUntil { .. })
             && (!preferences.enabled
                 || alerts.backend.permission() != MessageAlertPermission::Granted)
@@ -258,13 +282,8 @@ impl WorkspaceConnection {
             return false;
         }
         if !change.apply(&mut preferences) {
-            if alerts
-                .failed_change
-                .take_if(|failed| *failed == change)
-                .is_some()
-            {
-                cx.notify();
-            }
+            alerts.failure = Some(MessageAlertChangeFailure::ConflictingPause);
+            cx.notify();
             return false;
         }
         let permission = matches!(change, MessageAlertChange::Enabled(true))
@@ -282,16 +301,25 @@ impl WorkspaceConnection {
                         return None;
                     }
                     // Browser storage can change while this task waits to run.
-                    let mut preferences = alerts.current_preferences()?;
-                    change.apply(&mut preferences).then(|| {
-                        let write = alerts.backend.save_preference(account.clone(), change);
-                        (write, preferences)
-                    })
+                    let Some(mut preferences) = alerts.current_preferences() else {
+                        return Some(Err(MessageAlertChangeFailure::Storage(change)));
+                    };
+                    if !change.apply(&mut preferences) {
+                        return Some(Err(MessageAlertChangeFailure::ConflictingPause));
+                    }
+                    let write = alerts.backend.save_preference(account.clone(), change);
+                    Some(Ok((write, preferences)))
                 })
                 .ok()
                 .flatten();
             let saved = match save {
-                Some((write, preferences)) => Some((write.await, preferences)),
+                Some(Ok((write, preferences))) => Some(
+                    write
+                        .await
+                        .then_some(preferences)
+                        .ok_or(MessageAlertChangeFailure::Storage(change)),
+                ),
+                Some(Err(failure)) => Some(Err(failure)),
                 None => None,
             };
             let _ = connection.update(cx, |connection, cx| {
@@ -302,21 +330,13 @@ impl WorkspaceConnection {
                 {
                     alerts.operation = None;
                     match saved {
-                        Some((true, preferences)) => {
+                        Some(Ok(preferences)) => {
                             alerts.preferences = Some(preferences);
-                            alerts.failed_change = None;
+                            alerts.failure = None;
                         }
-                        Some((false, _)) => alerts.failed_change = Some(change),
-                        // A refused opt-in or a conflicting pause leaves the saved policy authoritative.
-                        None if !permitted
-                            || matches!(
-                                change,
-                                MessageAlertChange::PauseUntil { .. }
-                                    | MessageAlertChange::ResumePause(_)
-                            ) =>
-                        {
-                            alerts.failed_change = None;
-                        }
+                        Some(Err(failure)) => alerts.failure = Some(failure),
+                        // A refused opt-in leaves the saved policy authoritative.
+                        None if !permitted => alerts.failure = None,
                         None => {}
                     }
                     cx.notify();
@@ -334,7 +354,7 @@ impl WorkspaceConnection {
             && let Some(preferences) = alerts.current_preferences()
             && preferences.enabled
             && alerts.operation.is_none()
-            && alerts.failed_change.is_none()
+            && alerts.failed_change().is_none()
             && alerts.backend.permission() == MessageAlertPermission::Granted
         {
             // Compare against the clock for each delivery so pauses also expire
@@ -393,7 +413,7 @@ impl WorkspaceConnection {
         };
         let permission = alerts.backend.permission();
         let preferences = alerts.current_preferences();
-        let failed_change = alerts.failed_change;
+        let failed_change = alerts.failed_change();
         let expired = alerts.failed_pause_expired();
         let enabled = preferences.is_some_and(|preferences| preferences.enabled);
         let working = alerts.operation.is_some();
