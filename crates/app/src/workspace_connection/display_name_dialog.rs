@@ -17,7 +17,7 @@ use matrix_workspace_core::{AccountProfile, AuthenticatedAccount, DisplayNameEdi
 use super::WorkspaceConnection;
 use crate::design::tokens::{color, space, typography};
 
-struct ProfileDialog {
+struct DisplayNameDialog {
     account: AuthenticatedAccount,
     service: Rc<dyn AccountProfile>,
     input: Entity<InputState>,
@@ -29,20 +29,20 @@ struct ProfileDialog {
 }
 
 impl WorkspaceConnection {
-    pub(super) fn open_profile(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_display_name(&self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(account), Some(service)) =
             (self.managed_account().cloned(), self.profile.clone())
         else {
             return;
         };
         let connection = cx.entity();
-        let form = cx.new(|cx| ProfileDialog::new(account, service, &connection, window, cx));
+        let form = cx.new(|cx| DisplayNameDialog::new(account, service, &connection, window, cx));
         form.update(cx, |form, cx| form.load(window, cx));
         window.open_dialog(cx, move |dialog, window, _| {
             let closing = form.clone();
             let cancelling = form.clone();
             dialog
-                .title("Edit profile")
+                .title("Edit display name")
                 .max_w(window.viewport_size().width - px(space::XL))
                 .on_ok(|_, _, _| false)
                 .on_cancel(move |_, _, cx| !cancelling.read(cx).saving())
@@ -52,7 +52,7 @@ impl WorkspaceConnection {
     }
 }
 
-impl ProfileDialog {
+impl DisplayNameDialog {
     fn new(
         account: AuthenticatedAccount,
         service: Rc<dyn AccountProfile>,
@@ -159,7 +159,7 @@ impl ProfileDialog {
     }
 }
 
-impl Render for ProfileDialog {
+impl Render for DisplayNameDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = color::for_dark_mode(cx.theme().is_dark());
         let saving = self.saving();

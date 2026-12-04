@@ -211,14 +211,21 @@ impl WorkspaceConnection {
         connection: Entity<Self>,
         nav_button: ButtonCustomVariant,
         palette: color::Palette,
+        anchor: Anchor,
     ) -> Option<AnyElement> {
         let active = self.authenticated_account().cloned();
         if active.is_none() && self.account_switcher.is_none() {
             return None;
         }
-        let manages_account = self.managed_account().is_some();
-        let has_profile = manages_account && self.profile.is_some();
-        let has_devices = manages_account && self.devices.is_some();
+        let title = if active.is_some() {
+            "Profile and account"
+        } else {
+            "Matrix account settings"
+        };
+        let trigger_label = active.as_ref().map_or_else(
+            || title.to_owned(),
+            |account| format!("{title} for {}", account.user_id()),
+        );
         let menu_focus = self.account_menu_focus.clone();
         let picture = active
             .as_ref()
@@ -240,12 +247,19 @@ impl WorkspaceConnection {
                     }
                 })
                 .track_focus(&self.account_menu_focus)
-                .accessibility_label("Matrix account settings")
-                .tooltip("Matrix account settings")
+                .accessibility_label(trigger_label)
+                .tooltip(title)
                 .disabled(self.account_transition_in_progress())
-                .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, window, _| {
+                .dropdown_menu_with_anchor(anchor, move |menu, window, cx| {
+                    let state = connection.read(cx);
+                    let active = state.authenticated_account().cloned();
+                    let picture = active
+                        .as_ref()
+                        .and_then(|account| state.account_picture_image(account));
+                    let managed = state.managed_account();
                     let mut menu = menu
-                        .accessibility_label("Matrix account settings")
+                        .accessibility_label(title)
+                        .scrollable(true)
                         .action_context(menu_focus.clone())
                         .max_w(window.viewport_size().width - px(space::XL + space::LG));
                     if let Some(account) = &active {
@@ -261,37 +275,53 @@ impl WorkspaceConnection {
                             )
                             .separator();
                     }
-                    if has_profile {
-                        menu = menu.item(account_dialog_item(
-                            "Edit profile",
-                            &connection,
-                            Self::open_profile,
-                        ));
-                        menu = menu.item(account_dialog_item(
-                            "Profile picture",
-                            &connection,
-                            Self::open_profile_picture,
-                        ));
+                    if let Some(account) = managed {
+                        if state.profile.is_some() {
+                            menu = menu
+                                .label("Profile")
+                                .item(account_dialog_item(
+                                    "Edit display name",
+                                    &connection,
+                                    Some(account),
+                                    Self::open_display_name,
+                                ))
+                                .item(account_dialog_item(
+                                    "Edit profile picture",
+                                    &connection,
+                                    Some(account),
+                                    Self::open_profile_picture,
+                                ))
+                                .separator();
+                        }
+                        menu = menu.label("Account");
+                        if state.devices.is_some() {
+                            menu = menu.item(account_dialog_item(
+                                "Devices",
+                                &connection,
+                                Some(account),
+                                Self::open_devices,
+                            ));
+                        }
                     }
-                    if has_devices {
-                        menu = menu.item(account_dialog_item(
-                            "Devices",
-                            &connection,
-                            Self::open_devices,
-                        ));
-                    }
-                    if manages_account {
-                        let connection = connection.clone();
-                        menu =
-                            menu.item(PopupMenuItem::new("Sign out").on_click(move |_, _, cx| {
-                                connection.update(cx, |view, cx| view.sign_out(cx));
-                            }));
-                    }
-                    menu.item(account_dialog_item(
+                    menu = menu.item(account_dialog_item(
                         "Local Matrix data…",
                         &connection,
+                        None,
                         Self::open_retained_data,
-                    ))
+                    ));
+                    if let Some(account) = managed.cloned() {
+                        let connection = connection.clone();
+                        menu = menu
+                            .separator()
+                            .item(PopupMenuItem::new("Sign out").on_click(move |_, _, cx| {
+                                connection.update(cx, |view, cx| {
+                                    if view.managed_account() == Some(&account) {
+                                        view.sign_out(cx);
+                                    }
+                                });
+                            }));
+                    }
+                    menu
                 })
                 .into_any_element(),
         )
@@ -443,14 +473,25 @@ impl WorkspaceConnection {
 fn account_dialog_item(
     label: &'static str,
     connection: &Entity<WorkspaceConnection>,
+    account: Option<&AuthenticatedAccount>,
     open: fn(&WorkspaceConnection, &mut Window, &mut Context<WorkspaceConnection>),
 ) -> PopupMenuItem {
     let connection = connection.clone();
+    let account = account.cloned();
     PopupMenuItem::new(label).on_click(move |_, window: &mut Window, cx: &mut App| {
         let connection = connection.clone();
+        let account = account.clone();
         // The menu restores its own focus on dismissal before the dialog takes focus.
         window.defer(cx, move |window, cx| {
-            connection.update(cx, |view, cx| open(view, window, cx));
+            connection.update(cx, |view, cx| {
+                // A deferred account action must still belong to the menu's account.
+                if account
+                    .as_ref()
+                    .is_none_or(|account| view.managed_account() == Some(account))
+                {
+                    open(view, window, cx);
+                }
+            });
         });
     })
 }

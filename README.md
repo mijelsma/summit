@@ -70,6 +70,9 @@ available in the switcher for recently used workspaces while Summit is running.
 Accounts without a loaded photo use initials. **Add workspace** opens the same
 sign-in dialog for another account.
 
+Select your avatar to open **Profile and account**, edit your display name or
+profile picture, and manage your Matrix account.
+
 Use the development views to inspect the synthetic workspace and shared components.
 
 ```sh
