@@ -1,7 +1,7 @@
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 use gpui_kit::{Pixels, SharedString, TextRun, Window, px};
-use matrix_workspace_core::{ConversationTimeline, Message};
+use matrix_workspace_core::Message;
 
 use crate::design::{
     components::{MessageHeader, message_body_width},
@@ -20,7 +20,7 @@ impl TimelineRowLayout {
         message: &Message,
         previous: Option<&Message>,
         unread: bool,
-        timeline: Option<&ConversationTimeline>,
+        readers_by_event: &HashMap<&str, Vec<&str>>,
     ) -> Self {
         let day = message.timestamp.date_label();
         let previous_day = previous.and_then(|previous| previous.timestamp.date_label());
@@ -45,10 +45,9 @@ impl TimelineRowLayout {
             },
             date,
             unread,
-            public_read_receipt: timeline.and_then(|timeline| {
-                let readers: Vec<_> = timeline.public_readers(&message.id).collect();
-                (!readers.is_empty()).then(|| format!("Read by {}", readers.join(", ")))
-            }),
+            public_read_receipt: readers_by_event
+                .get(message.id.as_str())
+                .map(|readers| format!("Read by {}", readers.join(", "))),
         }
     }
 
@@ -136,28 +135,30 @@ mod tests {
         let later = message("$3", "@alex:example.org", 301, "Previous day");
         let tomorrow = message("$4", "@alex:example.org", 91_000, "Next day");
         let peer = message("$5", "@other:example.org", 35, "Previous day");
+        let readers_by_event = HashMap::new();
         assert_eq!(
-            TimelineRowLayout::for_message(&next, Some(&previous), false, None).header,
+            TimelineRowLayout::for_message(&next, Some(&previous), false, &readers_by_event).header,
             MessageHeader::Continuation
         );
         for boundary in [&later, &tomorrow, &peer] {
             assert_eq!(
-                TimelineRowLayout::for_message(boundary, Some(&previous), false, None).header,
+                TimelineRowLayout::for_message(boundary, Some(&previous), false, &readers_by_event)
+                    .header,
                 MessageHeader::Full
             );
         }
         assert_eq!(
-            TimelineRowLayout::for_message(&next, Some(&previous), true, None).header,
+            TimelineRowLayout::for_message(&next, Some(&previous), true, &readers_by_event).header,
             MessageHeader::Full
         );
         assert_eq!(
-            TimelineRowLayout::for_message(&tomorrow, Some(&previous), false, None)
+            TimelineRowLayout::for_message(&tomorrow, Some(&previous), false, &readers_by_event)
                 .date
                 .as_deref(),
             Some("Next day")
         );
         assert_eq!(
-            TimelineRowLayout::for_message(&previous, None, false, None)
+            TimelineRowLayout::for_message(&previous, None, false, &readers_by_event)
                 .date
                 .as_deref(),
             Some("Previous day")

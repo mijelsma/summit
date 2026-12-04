@@ -28,11 +28,16 @@ impl ConversationTimeline {
         self.reactions.contains_key(target)
     }
 
-    pub fn public_readers<'a>(&'a self, event_id: &'a str) -> impl Iterator<Item = &'a str> {
-        self.public_receipts
-            .values()
-            .filter(move |receipt| receipt.event_id == event_id)
-            .map(|receipt| receipt.reader_label.as_str())
+    pub fn public_readers_by_event(&self) -> HashMap<&str, Vec<&str>> {
+        let mut readers_by_event = HashMap::<_, Vec<_>>::new();
+        // The canonical map is ordered by reader ID, which also orders each label list.
+        for receipt in self.public_receipts.values() {
+            readers_by_event
+                .entry(receipt.event_id.as_str())
+                .or_default()
+                .push(receipt.reader_label.as_str());
+        }
+        readers_by_event
     }
 
     pub fn reaction_summaries(&self, target: &str, viewer: &str) -> Vec<ReactionSummary> {
@@ -271,11 +276,35 @@ mod tests {
         assert!(!timeline.append(page_with_receipt("$first", 1)));
         timeline.prepend(page_with_receipt("$first", 1));
 
-        assert_eq!(timeline.public_readers("$first").count(), 0);
-        assert_eq!(
-            timeline.public_readers("$second").collect::<Vec<_>>(),
-            ["Bob"]
-        );
+        let readers = timeline.public_readers_by_event();
+        assert!(!readers.contains_key("$first"));
+        assert_eq!(readers["$second"], ["Bob"]);
+    }
+
+    #[test]
+    fn groups_readers_by_event_in_reader_id_order() {
+        let mut timeline = ConversationTimeline::default();
+        let receipts = [
+            ("$first", "@bob:example.org", "Bob"),
+            ("$second", "@carol:example.org", "Carol"),
+            ("$first", "@alice:example.org", "Alice"),
+        ];
+        timeline.append(RoomTimeline {
+            public_receipts: receipts
+                .into_iter()
+                .map(|(event_id, reader_id, reader_label)| PublicReadReceipt {
+                    event_id: event_id.into(),
+                    reader_id: reader_id.into(),
+                    reader_label: reader_label.into(),
+                    timestamp_millis: None,
+                })
+                .collect(),
+            ..RoomTimeline::default()
+        });
+
+        let readers = timeline.public_readers_by_event();
+        assert_eq!(readers["$first"], ["Alice", "Bob"]);
+        assert_eq!(readers["$second"], ["Carol"]);
     }
 
     #[test]

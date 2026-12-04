@@ -39,8 +39,8 @@ use gpui_kit::{
     point, prelude::*, px, rgb, size,
 };
 use matrix_workspace_core::{
-    AppearancePreferenceStore, ConversationDrafts, HomeserverDiscovery, Message, Room,
-    RoomHistoryRequest, RoomKind, RoomNotificationRules, WorkspaceSnapshot,
+    AppearancePreferenceStore, ConversationDrafts, ConversationTimeline, HomeserverDiscovery,
+    Message, Room, RoomHistoryRequest, RoomKind, RoomNotificationRules, WorkspaceSnapshot,
 };
 
 use crate::{
@@ -390,6 +390,9 @@ impl WorkspaceScreen {
             }
             authors
         });
+        let readers_by_event = live_timeline
+            .map(ConversationTimeline::public_readers_by_event)
+            .unwrap_or_default();
         let layouts: Rc<[TimelineRowLayout]> = messages
             .iter()
             .enumerate()
@@ -398,7 +401,7 @@ impl WorkspaceScreen {
                     message,
                     index.checked_sub(1).map(|previous| &messages[previous]),
                     first_unread == Some(index),
-                    live_timeline,
+                    &readers_by_event,
                 )
             })
             .collect::<Vec<_>>()

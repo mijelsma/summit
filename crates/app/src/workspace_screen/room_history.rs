@@ -323,39 +323,44 @@ impl WorkspaceScreen {
         let narrow = width < px(breakpoint::NARROW);
         let room = self.workspace.selected_room();
         let extras = &self.message_extras;
-        let height =
-            |timeline: &ConversationTimeline, index: usize, first_unread: Option<usize>| {
-                let messages = timeline.messages();
-                let message = &messages[index];
-                let layout = TimelineRowLayout::for_message(
-                    message,
-                    index.checked_sub(1).map(|previous| &messages[previous]),
-                    first_unread == Some(index),
-                    Some(timeline),
-                );
-                super::timeline_message_height(
-                    message,
-                    extras,
-                    narrow,
-                    conversation_width(width),
-                    timeline.has_reactions(&message.id),
-                    &layout,
-                    window,
-                )
-            };
-        let old_first_height = (!timeline.messages().is_empty()).then(|| height(timeline, 0, None));
+        let height = |timeline: &ConversationTimeline,
+                      index: usize,
+                      first_unread: Option<usize>,
+                      readers_by_event: &HashMap<&str, Vec<&str>>| {
+            let messages = timeline.messages();
+            let message = &messages[index];
+            let layout = TimelineRowLayout::for_message(
+                message,
+                index.checked_sub(1).map(|previous| &messages[previous]),
+                first_unread == Some(index),
+                readers_by_event,
+            );
+            super::timeline_message_height(
+                message,
+                extras,
+                narrow,
+                conversation_width(width),
+                timeline.has_reactions(&message.id),
+                &layout,
+                window,
+            )
+        };
+        let old_first_height = (!timeline.messages().is_empty())
+            .then(|| height(timeline, 0, None, &timeline.public_readers_by_event()));
         let inserted = timeline.prepend(incoming);
         let Some(old_first_height) = old_first_height.filter(|_| inserted > 0) else {
             return;
         };
         let first_unread =
             room.and_then(|room| room.read_state.first_unread_index(timeline.messages()));
+        let readers_by_event = timeline.public_readers_by_event();
         let inserted_height = (0..inserted).fold(px(0.), |total, index| {
-            total + height(timeline, index, first_unread)
+            total + height(timeline, index, first_unread, &readers_by_event)
         });
         // The first retained message can lose its date or author header when
         // it joins a group in the preceding page.
-        let boundary_change = height(timeline, inserted, first_unread) - old_first_height;
+        let boundary_change =
+            height(timeline, inserted, first_unread, &readers_by_event) - old_first_height;
         // GPUI clamps this offset on the next layout, once the new rows exist.
         // Keep the same pixel in the old rows under the reader's viewport.
         let mut offset = self.timeline_scroll.offset();
