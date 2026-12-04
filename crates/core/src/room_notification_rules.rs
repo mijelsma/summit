@@ -1,14 +1,6 @@
 use std::{future::Future, pin::Pin};
 
-use crate::{AuthenticatedAccount, RoomNotificationMode};
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RoomNotificationError {
-    SessionChanged,
-    ConversationUnavailable,
-    ReadFailed,
-    SaveFailed,
-}
+use crate::{AuthenticatedAccount, RoomNotificationError, RoomNotificationMode};
 
 pub type RoomNotificationFuture =
     Pin<Box<dyn Future<Output = Result<RoomNotificationMode, RoomNotificationError>>>>;

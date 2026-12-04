@@ -1,9 +1,6 @@
 use std::{future::Future, pin::Pin};
 
-use crate::AppearancePreference;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AppearanceStorageUnavailable;
+use crate::{AppearancePreference, AppearanceStorageUnavailable};
 
 pub type AppearanceStorageFuture<T> =
     Pin<Box<dyn Future<Output = Result<T, AppearanceStorageUnavailable>>>>;

@@ -1,6 +1,6 @@
-use std::{collections::HashMap, error::Error, fmt};
+use std::collections::HashMap;
 
-use crate::{Room, RoomReadUpdate};
+use crate::{Room, RoomReadUpdate, SelectRoomError};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkspaceSnapshot {
@@ -104,21 +104,6 @@ impl WorkspaceSnapshot {
         self.rooms.iter().find(|room| room.id == room_id)
     }
 }
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum SelectRoomError {
-    UnknownRoom(String),
-}
-
-impl fmt::Display for SelectRoomError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::UnknownRoom(room_id) => write!(formatter, "unknown room: {room_id}"),
-        }
-    }
-}
-
-impl Error for SelectRoomError {}
 
 #[cfg(test)]
 mod tests {

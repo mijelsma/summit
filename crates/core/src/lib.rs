@@ -4,6 +4,7 @@ mod account_directory;
 mod account_profile;
 mod appearance_preference;
 mod appearance_preference_store;
+mod appearance_storage_unavailable;
 mod attachment_info;
 mod attachment_kind;
 mod authenticated_account;
@@ -77,6 +78,7 @@ mod public_read_receipt;
 mod reaction_error;
 mod reaction_summary;
 mod redact_message_error;
+mod remote_sign_out_status;
 mod retained_matrix_account;
 mod room;
 mod room_access;
@@ -89,6 +91,7 @@ mod room_invitation;
 mod room_kind;
 mod room_mention_targets;
 mod room_mention_targets_error;
+mod room_notification_error;
 mod room_notification_mode;
 mod room_notification_rules;
 mod room_participant;
@@ -99,6 +102,7 @@ mod room_sync_error;
 mod room_timeline;
 mod room_timeline_update;
 mod room_typing_update;
+mod select_room_error;
 mod send_attachment_error;
 mod send_text_error;
 mod session_restore_error;
@@ -106,12 +110,14 @@ mod session_restorer;
 mod session_sign_out;
 mod sign_in_capabilities;
 mod sign_in_provider;
+mod sign_out_error;
+mod sign_out_outcome;
 mod sso_authenticator;
 mod sso_sign_in_error;
 mod sso_sign_in_outcome;
 mod typing_notice_error;
 mod verification_emoji;
-mod workspace;
+mod workspace_snapshot;
 
 pub use account_device::AccountDevice;
 pub use account_devices::{
@@ -123,9 +129,8 @@ pub use account_profile::{
     SaveProfilePictureFuture,
 };
 pub use appearance_preference::AppearancePreference;
-pub use appearance_preference_store::{
-    AppearancePreferenceStore, AppearanceStorageFuture, AppearanceStorageUnavailable,
-};
+pub use appearance_preference_store::{AppearancePreferenceStore, AppearanceStorageFuture};
+pub use appearance_storage_unavailable::AppearanceStorageUnavailable;
 pub use attachment_info::AttachmentInfo;
 pub use attachment_kind::AttachmentKind;
 pub use authenticated_account::AuthenticatedAccount;
@@ -203,6 +208,7 @@ pub use public_read_receipt::PublicReadReceipt;
 pub use reaction_error::ReactionError;
 pub use reaction_summary::ReactionSummary;
 pub use redact_message_error::RedactMessageError;
+pub use remote_sign_out_status::RemoteSignOutStatus;
 pub use retained_matrix_account::RetainedMatrixAccount;
 pub use room::Room;
 pub use room_access::{
@@ -221,10 +227,9 @@ pub use room_invitation::RoomInvitation;
 pub use room_kind::RoomKind;
 pub use room_mention_targets::RoomMentionTargets;
 pub use room_mention_targets_error::RoomMentionTargetsError;
+pub use room_notification_error::RoomNotificationError;
 pub use room_notification_mode::RoomNotificationMode;
-pub use room_notification_rules::{
-    RoomNotificationError, RoomNotificationFuture, RoomNotificationRules,
-};
+pub use room_notification_rules::{RoomNotificationFuture, RoomNotificationRules};
 pub use room_participant::RoomParticipant;
 pub use room_read_state::RoomReadState;
 pub use room_read_update::RoomReadUpdate;
@@ -233,18 +238,19 @@ pub use room_sync_error::RoomSyncError;
 pub use room_timeline::RoomTimeline;
 pub use room_timeline_update::RoomTimelineUpdate;
 pub use room_typing_update::RoomTypingUpdate;
+pub use select_room_error::SelectRoomError;
 pub use send_attachment_error::SendAttachmentError;
 pub use send_text_error::SendTextError;
 pub use session_restore_error::SessionRestoreError;
 pub use session_restorer::{SessionRestoreFuture, SessionRestorer};
-pub use session_sign_out::{
-    RemoteSignOutStatus, SessionSignOut, SignOutError, SignOutFuture, SignOutOutcome,
-};
+pub use session_sign_out::{SessionSignOut, SignOutFuture};
 pub use sign_in_capabilities::SignInCapabilities;
 pub use sign_in_provider::SignInProvider;
+pub use sign_out_error::SignOutError;
+pub use sign_out_outcome::SignOutOutcome;
 pub use sso_authenticator::{SsoAuthenticator, SsoSignInFuture};
 pub use sso_sign_in_error::SsoSignInError;
 pub use sso_sign_in_outcome::SsoSignInOutcome;
 pub use typing_notice_error::TypingNoticeError;
 pub use verification_emoji::VerificationEmoji;
-pub use workspace::{SelectRoomError, WorkspaceSnapshot};
+pub use workspace_snapshot::WorkspaceSnapshot;
