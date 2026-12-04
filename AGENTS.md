@@ -44,9 +44,9 @@ requirement or claim verification that did not happen.
   Extract around an actual shared responsibility and keep feature-specific
   policy with its caller.
 
-Detailed architecture and health rules are in
-[matrix-architecture](.agents/skills/matrix-architecture/SKILL.md) and
-[docs/architecture.md](docs/architecture.md).
+The case for each architecture change belongs in its GitHub issue. The
+availability of the detailed architecture guide and project skills is tracked
+in [issue #5](https://github.com/mijelsma/summit/issues/5).
 
 ## Workspace UI direction
 
@@ -129,8 +129,8 @@ the actual implementation before claiming coverage; skill/router validation alon
 does not establish skill behavior. Cargo dependency checks cannot prove semantic
 ownership or lack of duplication. Platform compilation and runtime evidence
 remain distinct; follow [matrix-verify](.agents/skills/matrix-verify/SKILL.md).
-A manual GitHub CI run adds the macOS gate plus Linux and Windows compilation;
-GitHub workflow execution stays off until the owner explicitly requests it.
+Keep GitHub workflows off. Record Linux and Windows compilation separately
+when verified.
 A green build does not prove maintainability: the explicit codebase-health review
 above is also mandatory.
 
@@ -144,8 +144,7 @@ unverified criteria visible and linked to the responsible issue.
 Read and follow the matching `SKILL.md`; compose them when the task spans phases.
 Track unavailable workflow material in [issue #5](https://github.com/mijelsma/summit/issues/5)
 and record exactly which checks could run.
-These are project instructions, not application commands or guaranteed automatic
-triggers. Discovery details are in [.agents/skills/README.md](.agents/skills/README.md).
+The project skills belong under `.agents/skills/` and are applied explicitly.
 
 | Work | Skill |
 | --- | --- |
