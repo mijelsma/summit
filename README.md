@@ -1,32 +1,26 @@
-# Matrix Workspace Client
+# Summit
 
-A fast, native, desktop-first Matrix client with a familiar workspace interface. The application is written in Rust with GPUI, GPUI Kit, and matrix-rust-sdk. It does not use a browser engine, React, Tauri, Electron, or a webview.
+A Matrix workspace client for desktop and web, built in Rust with GPUI, GPUI Kit,
+and matrix-rust-sdk.
 
 ## Current status
 
-This repository is at its first bootstrap milestone. It currently provides:
+- Home, DMs and Activity in a responsive workspace shell.
+- Homeserver discovery, Matrix password sign-in and advertised browser sign-in.
+- Joined channels, DMs, message synchronization, a multiline composer and
+  attachments.
+- Encrypted Matrix SDK stores with native credential storage and same-origin
+  browser session restoration.
+- Local message alerts with per-account pause and working-hours controls.
 
-- runnable native and browser GPUI applications;
-- a Slack-style workspace and conversation shell;
-- shared UI tokens/components, responsive desktop/narrow layouts, and a real
-  multiline GPUI Kit composer;
-- a virtualized synthetic-data timeline and lightweight component gallery;
-- a UI-independent Rust domain model with tests;
-- credential-free homeserver and supported sign-in-method discovery from the
-  workspace shell, backed by matrix-rust-sdk;
-- password authentication through an application-owned boundary; and
-- encrypted persistent Matrix SDK stores, including native OS-credential storage
-  and same-origin browser session restoration backed by IndexedDB.
+Ordinary sign-out retains the encrypted Matrix store on this device. The account
+menu has a separate, confirmed action for removing retained data for a
+signed-out account.
 
-Synchronization, message sending, SSO, and production encryption/recovery are not
-implemented yet. Ordinary sign-out keeps the encrypted SDK store. On desktop and
-in the browser, a separate explicitly confirmed action removes only the validated
-last signed-out account store. Browser persistence is less isolated than an OS
-keychain; its security and clearing behavior are documented in
-[docs/architecture.md](docs/architecture.md). GitHub
-[Milestones](https://github.com/mijelsma/matrix-workspace-client/milestones) and
-linked Issues are the planning source of truth; [docs/roadmap.md](docs/roadmap.md)
-is a navigation index.
+GitHub is the source of truth for scope and progress.
+[Issues](https://github.com/mijelsma/summit/issues) ·
+[Milestones](https://github.com/mijelsma/summit/milestones) ·
+[Release verification](https://github.com/mijelsma/summit/issues/31)
 
 ## Technology
 
@@ -65,17 +59,14 @@ that also support passwords.
 
 After signing in, use the sidebar for joined channels, direct messages, and
 groups. The workspace switcher shows each saved account's homeserver and
-Matrix ID and marks the active workspace. A loaded account photo remains
-available in the switcher for recently used workspaces while Summit is running.
-Accounts without a loaded photo use initials. **Add workspace** opens the same
-sign-in dialog for another account.
+Matrix ID and marks the active workspace. A recently loaded photo can be restored
+after a restart. Accounts with an unavailable photo use initials. **Add
+workspace** opens the sign-in dialog for another account.
 
 Select your avatar to open **Profile and account**, edit your display name or
 profile picture, and manage your Matrix account. In **Notifications** you can
 pause alerts, resume them, and edit your daily working hours. Settings apply
-locally per account. Previous versions still use the same alert opt-in but
-cannot apply pause or working-hours settings. Those settings remain available
-when you return to a version that supports them.
+locally per account.
 
 Use the development views to inspect the synthetic workspace and shared components.
 
@@ -116,8 +107,8 @@ the package into the matching path of a static HTTPS origin, with
 `application/wasm` for WASM. Omit `--base-path` to build for the origin root.
 The command does not publish or deploy the bundle.
 
-The current UI direction and feedback questions are in
-[docs/design/ui-direction.md](docs/design/ui-direction.md).
+The workspace UI direction and delivery plan are tracked in GitHub.
+[Workspace UI](https://github.com/mijelsma/summit/issues/13)
 
 Use the fast local gate during development. The complete gate is reserved for
 the 0.1.0 release-readiness check or an explicit owner request while automatic
@@ -128,11 +119,17 @@ cargo xtask fast
 cargo xtask ci
 ```
 
-The fast command checks formatting, native workspace compilation, the skill/router structure, and Cargo dependency boundaries. The full command additionally verifies Clippy, workspace tests, and stable-Rust WASM compilation before a pull request is marked ready. Neither replaces target-specific runtime checks. See [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md), and [docs/architecture.md](docs/architecture.md) before making a change.
+The fast gate checks formatting, native workspace compilation, skill/router
+structure and Cargo dependency boundaries. The complete gate adds Clippy,
+workspace tests and stable-Rust WASM compilation. Record platform runtime
+verification in the relevant pull request. The availability of workflow
+materials is tracked in GitHub. [Contributing](CONTRIBUTING.md) ·
+[Agent instructions](AGENTS.md) ·
+[Workflow materials](https://github.com/mijelsma/summit/issues/5)
 
 ## License
 
-Matrix Workspace Client is free software licensed under the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`).
+Summit is free software licensed under the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`).
 
 The browser bundle includes Noto Sans CJK under the SIL Open Font License 1.1.
 Its license and pinned source details are in
