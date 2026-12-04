@@ -57,6 +57,7 @@ mod member_avatars;
 mod mention_target;
 mod message;
 mod message_alert_backend;
+mod message_alert_change;
 mod message_alert_permission;
 mod message_alert_preferences;
 mod message_edit;
@@ -191,6 +192,7 @@ pub use message::Message;
 pub use message_alert_backend::{
     MessageAlertBackend, MessageAlertFuture, PRIVATE_MESSAGE_ALERT_TITLE,
 };
+pub use message_alert_change::MessageAlertChange;
 pub use message_alert_permission::MessageAlertPermission;
 pub use message_alert_preferences::MessageAlertPreferences;
 pub use message_edit::MessageEdit;

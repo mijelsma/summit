@@ -1,6 +1,8 @@
 use std::{future::Future, pin::Pin};
 
-use crate::{AuthenticatedAccount, MessageAlertPermission, MessageAlertPreferences};
+use crate::{
+    AuthenticatedAccount, MessageAlertChange, MessageAlertPermission, MessageAlertPreferences,
+};
 
 pub type MessageAlertFuture<T> = Pin<Box<dyn Future<Output = T>>>;
 pub const PRIVATE_MESSAGE_ALERT_TITLE: &str = "New Matrix message";
@@ -11,10 +13,18 @@ pub trait MessageAlertBackend {
         &self,
         account: AuthenticatedAccount,
     ) -> MessageAlertFuture<Option<MessageAlertPreferences>>;
-    fn save_preferences(
+    /// Browsers read the shared origin store again before showing or changing alerts.
+    fn current_preferences(
+        &self,
+        _account: &AuthenticatedAccount,
+        loaded: MessageAlertPreferences,
+    ) -> Option<MessageAlertPreferences> {
+        Some(loaded)
+    }
+    fn save_preference(
         &self,
         account: AuthenticatedAccount,
-        preferences: MessageAlertPreferences,
+        change: MessageAlertChange,
     ) -> MessageAlertFuture<bool>;
     fn permission(&self) -> MessageAlertPermission;
     /// Backends with a cached permission can query it again without prompting.

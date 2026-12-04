@@ -11,11 +11,9 @@ use gpui_kit::{
     prelude::*,
     px, rgb,
 };
-use matrix_workspace_core::{AuthenticatedAccount, WorkingHours};
+use matrix_workspace_core::{AuthenticatedAccount, MessageAlertChange, WorkingHours};
 
-use super::{
-    WorkspaceConnection, message_alerts::MessageAlertChange, notification_menu::minutes_from_now,
-};
+use super::{WorkspaceConnection, notification_menu::minutes_from_now};
 use crate::design::tokens::{color, space, typography};
 
 const MAX_CUSTOM_MINUTES: u32 = 7 * 24 * 60;
@@ -98,6 +96,9 @@ impl WorkspaceConnection {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.can_edit_working_hours() {
+            return;
+        }
         let Some(preferences) = self.message_alert_preferences() else {
             return;
         };

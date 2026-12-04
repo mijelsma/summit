@@ -3,11 +3,9 @@ use gpui_kit::{
     App, Entity,
     component::menu::{PopupMenu, PopupMenuItem},
 };
-use matrix_workspace_core::AuthenticatedAccount;
+use matrix_workspace_core::{AuthenticatedAccount, MessageAlertChange};
 
-use super::{
-    WorkspaceConnection, account_switcher::account_dialog_item, message_alerts::MessageAlertChange,
-};
+use super::{WorkspaceConnection, account_switcher::account_dialog_item};
 use crate::workspace_screen::OpenNotificationPreferences;
 
 const PAUSE_CHOICES: [(&str, PauseDuration); 5] = [
@@ -60,24 +58,27 @@ impl WorkspaceConnection {
             .managed_account()
             .filter(|active| *active == account)
             .and_then(|_| state.message_alert_preferences());
-        let paused =
-            preferences.is_some_and(|settings| settings.is_paused_at(Local::now().timestamp()));
-        if paused {
+        let paused = preferences.is_some_and(|settings| {
+            settings.enabled && settings.is_paused_at(Local::now().timestamp())
+        });
+        let change_item = |label, change| {
             let account = account.clone();
             let connection = connection.clone();
-            menu = menu.item(PopupMenuItem::new("Resume notifications").on_click(
-                move |_, _, cx| {
-                    connection.update(cx, |state, cx| {
-                        state.change_message_alerts(
-                            &account,
-                            MessageAlertChange::PauseUntil(None),
-                            cx,
-                        );
-                    });
-                },
+            PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                connection.update(cx, |state, cx| {
+                    state.change_message_alerts(&account, change, cx);
+                });
+            })
+        };
+        if let Some(failed) = state.failed_message_alert_change() {
+            menu = menu.item(change_item("Retry notification change", failed));
+        } else if paused {
+            menu = menu.item(change_item(
+                "Resume notifications",
+                MessageAlertChange::PauseUntil(None),
             ));
         }
-        if preferences.is_some() && state.can_pause_message_alerts() {
+        if state.can_pause_message_alerts() {
             if paused {
                 menu = menu.separator();
             }
@@ -104,7 +105,7 @@ impl WorkspaceConnection {
                 Self::open_custom_notification_pause,
             ));
         }
-        if preferences.is_some() {
+        if state.can_edit_working_hours() {
             menu = menu.separator().item(account_dialog_item(
                 "Edit working hours…",
                 connection,

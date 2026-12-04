@@ -6612,14 +6612,15 @@ fn conversation_notification_rules_share_header_and_preferences_and_follow_sync(
 #[gpui_kit::test]
 fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestAppContext) {
     use matrix_workspace_core::{
-        IncomingMessageAlert, MessageAlertBackend, MessageAlertFuture, MessageAlertPermission,
-        MessageAlertPreferences, WorkingHours,
+        IncomingMessageAlert, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
+        MessageAlertPermission, MessageAlertPreferences, WorkingHours,
     };
 
     struct Alerts {
         permission: Rc<Cell<MessageAlertPermission>>,
         refreshed_permission: Cell<Option<MessageAlertPermission>>,
         preferences: RefCell<HashMap<AuthenticatedAccount, MessageAlertPreferences>>,
+        fail_next_save: Cell<bool>,
         requests: Cell<usize>,
         delivered: Cell<usize>,
     }
@@ -6638,13 +6639,30 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
             Box::pin(async move { Some(preferences) })
         }
 
-        fn save_preferences(
+        fn current_preferences(
+            &self,
+            account: &AuthenticatedAccount,
+            _: MessageAlertPreferences,
+        ) -> Option<MessageAlertPreferences> {
+            Some(
+                self.preferences
+                    .borrow()
+                    .get(account)
+                    .copied()
+                    .unwrap_or_default(),
+            )
+        }
+
+        fn save_preference(
             &self,
             account: AuthenticatedAccount,
-            preferences: MessageAlertPreferences,
+            change: MessageAlertChange,
         ) -> MessageAlertFuture<bool> {
-            self.preferences.borrow_mut().insert(account, preferences);
-            Box::pin(async { true })
+            let saved = !self.fail_next_save.replace(false);
+            if saved {
+                change.apply(self.preferences.borrow_mut().entry(account).or_default());
+            }
+            Box::pin(async move { saved })
         }
 
         fn permission(&self) -> MessageAlertPermission {
@@ -6684,6 +6702,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
                 ..Default::default()
             },
         )])),
+        fail_next_save: Cell::new(false),
         requests: Cell::new(0),
         delivered: Cell::new(0),
     });
@@ -6694,9 +6713,15 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     rooms.expected_accounts.borrow_mut().push(second.clone());
     let released = Rc::new(Cell::new(0));
     let waiting = Rc::new(Cell::new(None::<Waker>));
-    for (index, event) in ["$first-alert", "$during-pause", "$after-resume"]
-        .into_iter()
-        .enumerate()
+    for (index, event) in [
+        "$first-alert",
+        "$save-failed",
+        "$during-pause",
+        "$after-resume",
+        "$paused-elsewhere",
+    ]
+    .into_iter()
+    .enumerate()
     {
         rooms.updates.borrow_mut().push_back(Box::pin(poll_fn({
             let released = released.clone();
@@ -6785,12 +6810,25 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         window.render_frame(cx);
         assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
         open_account_menu(window, cx);
+        backend.fail_next_save.set(true);
         choose_alert_menu("On", "30 minutes", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
-    assert!(backend.preferences.borrow()[&first].paused_until.is_some());
+    assert!(backend.preferences.borrow()[&first].paused_until.is_none());
     released.set(2);
+    waiting.take().unwrap().wake();
+    cx.run_until_parked();
+    assert_eq!(backend.delivered.get(), 1);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("Save failed", "Retry notification change", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(backend.preferences.borrow()[&first].paused_until.is_some());
+    released.set(3);
     waiting.take().unwrap().wake();
     cx.run_until_parked();
     assert_eq!(backend.delivered.get(), 1);
@@ -6802,15 +6840,56 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     .unwrap();
     cx.run_until_parked();
     assert!(backend.preferences.borrow()[&first].paused_until.is_none());
-    released.set(3);
+    released.set(4);
     waiting.take().unwrap().wake();
     cx.run_until_parked();
     assert_eq!(backend.delivered.get(), 2);
 
+    backend
+        .preferences
+        .borrow_mut()
+        .get_mut(&first)
+        .unwrap()
+        .paused_until = Some(i64::MAX);
+    released.set(5);
+    waiting.take().unwrap().wake();
+    cx.run_until_parked();
+    assert_eq!(backend.delivered.get(), 2);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         open_account_menu(window, cx);
-        choose_alert_menu("On", "Custom…", window, cx);
+        choose_alert_menu("Paused", "Edit working hours…", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("09:00", cx);
+        window.press("tab", cx);
+        window.input("17:30", cx);
+        window.click("save-notification-schedule", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.preferences.borrow()[&first].paused_until,
+        Some(i64::MAX)
+    );
+    assert_eq!(
+        backend.preferences.borrow()[&first].working_hours,
+        WorkingHours::new(540, 1050)
+    );
+    backend
+        .preferences
+        .borrow_mut()
+        .get_mut(&first)
+        .unwrap()
+        .working_hours = None;
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("Paused", "Custom…", window, cx);
     })
     .unwrap();
     cx.run_until_parked();

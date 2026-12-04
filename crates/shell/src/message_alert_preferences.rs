@@ -1,29 +1,28 @@
-use matrix_workspace_core::{MessageAlertPreferences, WorkingHours};
+use matrix_workspace_core::{MessageAlertChange, MessageAlertPreferences, WorkingHours};
 
-pub(crate) fn decode(value: Option<&str>) -> Option<MessageAlertPreferences> {
-    let Some(value) = value else {
-        return Some(MessageAlertPreferences::default());
-    };
-    let mut fields = value.split(':');
-    let enabled = match fields.next()? {
-        "enabled" => true,
-        "disabled" => false,
+const OPT_IN: &str = "";
+const PAUSE: &str = ".pause";
+const HOURS: &str = ".hours";
+
+pub(crate) fn load(
+    mut read: impl FnMut(&str) -> Option<Option<String>>,
+) -> Option<MessageAlertPreferences> {
+    let enabled = match read(OPT_IN)?.as_deref() {
+        Some("enabled") => true,
+        None | Some("disabled") => false,
         _ => return None,
     };
-    let paused_until = match fields.next() {
+    let paused_until = match read(PAUSE)?.as_deref() {
         None | Some("") => None,
         Some(timestamp) => Some(timestamp.parse().ok()?),
     };
-    let working_hours = match fields.next() {
+    let working_hours = match read(HOURS)?.as_deref() {
         None | Some("") => None,
         Some(hours) => {
             let (start, end) = hours.split_once('-')?;
             Some(WorkingHours::new(start.parse().ok()?, end.parse().ok()?)?)
         }
     };
-    if fields.next().is_some() {
-        return None;
-    }
     Some(MessageAlertPreferences {
         enabled,
         paused_until,
@@ -31,46 +30,72 @@ pub(crate) fn decode(value: Option<&str>) -> Option<MessageAlertPreferences> {
     })
 }
 
-pub(crate) fn encode(preferences: MessageAlertPreferences) -> String {
-    let enabled = if preferences.enabled {
-        "enabled"
-    } else {
-        "disabled"
-    };
-    if preferences.paused_until.is_none() && preferences.working_hours.is_none() {
-        return enabled.to_owned();
+/// Separate records keep concurrent writers from overwriting unrelated preferences.
+/// Preserve the original opt-in record for older versions of Summit.
+pub(crate) fn record(change: MessageAlertChange) -> (&'static str, String) {
+    match change {
+        MessageAlertChange::Enabled(true) => (OPT_IN, "enabled".into()),
+        MessageAlertChange::Enabled(false) => (OPT_IN, "disabled".into()),
+        MessageAlertChange::PauseUntil(until) => (
+            PAUSE,
+            until.map(|time| time.to_string()).unwrap_or_default(),
+        ),
+        MessageAlertChange::WorkingHours(hours) => (
+            HOURS,
+            hours
+                .map(|hours| format!("{}-{}", hours.start(), hours.end()))
+                .unwrap_or_default(),
+        ),
     }
-    let pause = preferences
-        .paused_until
-        .map(|time| time.to_string())
-        .unwrap_or_default();
-    let hours = preferences
-        .working_hours
-        .map(|hours| format!("{}-{}", hours.start(), hours.end()))
-        .unwrap_or_default();
-    format!("{enabled}:{pause}:{hours}")
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
 
     #[test]
-    fn reads_old_choices_and_round_trips_pause_and_hours() {
-        assert!(decode(Some("enabled")).unwrap().enabled);
+    fn writes_only_the_field_changed_and_preserves_legacy_opt_in() {
+        let mut records = HashMap::from([(OPT_IN, "enabled".to_owned())]);
+        assert!(load(|key| Some(records.get(key).cloned())).unwrap().enabled);
         assert_eq!(
-            decode(Some("disabled")),
+            load(|_| Some(None)),
             Some(MessageAlertPreferences::default())
         );
-        assert_eq!(decode(None), Some(MessageAlertPreferences::default()));
-        assert_eq!(decode(Some("enabled::40-1440")), None);
-        let preferences = MessageAlertPreferences {
-            enabled: true,
-            paused_until: Some(1_796_414_400),
-            working_hours: WorkingHours::new(8 * 60, 17 * 60),
-        };
-        let persisted = encode(preferences);
-        assert!(persisted.len() < 32);
-        assert_eq!(decode(Some(&persisted)), Some(preferences));
+        let pause = Some(1_796_414_400);
+        let hours = WorkingHours::new(8 * 60, 17 * 60);
+        for change in [
+            MessageAlertChange::PauseUntil(pause),
+            MessageAlertChange::WorkingHours(hours),
+        ] {
+            let (key, value) = record(change);
+            records.insert(key, value);
+        }
+        assert_eq!(records[OPT_IN], "enabled");
+        assert_eq!(
+            load(|key| Some(records.get(key).cloned())),
+            Some(MessageAlertPreferences {
+                enabled: true,
+                paused_until: pause,
+                working_hours: hours
+            })
+        );
+        let (key, value) = record(MessageAlertChange::PauseUntil(None));
+        records.insert(key, value);
+        assert_eq!(
+            load(|key| Some(records.get(key).cloned()))
+                .unwrap()
+                .working_hours,
+            hours
+        );
+        assert!(
+            load(|key| if key == HOURS {
+                None
+            } else {
+                Some(records.get(key).cloned())
+            })
+            .is_none()
+        );
     }
 }
