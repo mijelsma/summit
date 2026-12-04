@@ -23,7 +23,7 @@ use crate::{
     workspace_connection::WorkspaceConnection,
 };
 
-actions!(workspace, [OpenPreferences]);
+actions!(workspace, [OpenPreferences, OpenNotificationPreferences]);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Category {
@@ -87,6 +87,23 @@ impl WorkspaceScreen {
     }
 
     pub fn open_preferences(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_preferences_at(None, window, cx);
+    }
+
+    pub(super) fn open_notification_preferences(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_preferences_at(Some(Category::Notifications), window, cx);
+    }
+
+    fn open_preferences_at(
+        &self,
+        category: Option<Category>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if window.has_active_dialog(cx) {
             return;
         }
@@ -111,7 +128,19 @@ impl WorkspaceScreen {
                 _notification_rules: notification_rules,
             }
         });
-        let focus = dialog.read(cx).first_category.clone();
+        if let Some(category) = category {
+            dialog.update(cx, |dialog, cx| dialog.select_category(category, cx));
+        }
+        let settings = dialog.read(cx);
+        let focus =
+            if category.is_some() && window.viewport_size().width < px(breakpoint::NARROW) {
+                &settings.back
+            } else if category == Some(Category::Notifications) {
+                &settings.second_category
+            } else {
+                &settings.first_category
+            }
+            .clone();
         window.open_dialog(cx, move |surface, window, _| {
             surface
                 .title("Preferences")
@@ -123,6 +152,20 @@ impl WorkspaceScreen {
                 .child(dialog.clone())
         });
         focus.focus(window, cx);
+    }
+}
+
+impl PreferencesDialog {
+    fn select_category(&mut self, category: Category, cx: &mut Context<Self>) {
+        self.category = Some(category);
+        if category == Category::Notifications
+            && let Some(connection) = &self.connection
+        {
+            connection.update(cx, |connection, cx| {
+                connection.refresh_message_alert_permission(cx)
+            });
+        }
+        cx.notify();
     }
 }
 
@@ -171,18 +214,10 @@ impl Render for PreferencesDialog {
                                         Category::Notifications => &self.second_category,
                                     })
                                     .on_click(cx.listener(move |settings, _, window, cx| {
-                                        settings.category = Some(category);
-                                        if category == Category::Notifications
-                                            && let Some(connection) = &settings.connection
-                                        {
-                                            connection.update(cx, |connection, cx| {
-                                                connection.refresh_message_alert_permission(cx)
-                                            });
-                                        }
+                                        settings.select_category(category, cx);
                                         if compact {
                                             settings.back.focus(window, cx);
                                         }
-                                        cx.notify();
                                     }))
                             },
                         )),

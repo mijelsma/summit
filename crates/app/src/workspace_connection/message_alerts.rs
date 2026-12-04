@@ -35,9 +35,59 @@ impl MessageAlerts {
             save_failed: false,
         }
     }
+
+    fn status(&self, permission: MessageAlertPermission) -> (&'static str, &'static str) {
+        match (
+            self.operation.is_some(),
+            self.save_failed,
+            self.enabled,
+            permission,
+        ) {
+            (true, _, _, _) => ("Updating…", "Updating notification settings…"),
+            (_, true, _, _) => (
+                "Save failed",
+                "Could not save your notification choice. Try again.",
+            ),
+            (_, _, None, _) => ("Load failed", "Could not load your notification choice."),
+            (_, _, _, MessageAlertPermission::Blocked) => (
+                "Blocked",
+                "Notifications are blocked in your device or browser settings.",
+            ),
+            (_, _, _, MessageAlertPermission::RequiresInstalledApp) => (
+                "Unavailable",
+                "Open the installed Mac app to enable notifications.",
+            ),
+            (_, _, _, MessageAlertPermission::Unavailable) => {
+                ("Unavailable", LOCAL_ALERTS_UNAVAILABLE)
+            }
+            (_, _, Some(true), MessageAlertPermission::Granted) => {
+                ("On", "Message alerts are on for this account.")
+            }
+            (_, _, Some(true), MessageAlertPermission::Requestable) => (
+                "Needs permission",
+                "Allow notifications to resume alerts for this account.",
+            ),
+            _ => ("Off", "Message alerts are off for this account."),
+        }
+    }
 }
 
 impl WorkspaceConnection {
+    fn active_message_alerts(&self) -> Option<&MessageAlerts> {
+        let account = self.managed_account()?;
+        self.message_alerts
+            .as_ref()
+            .filter(|alerts| alerts.account.as_ref() == Some(account))
+    }
+
+    pub(super) fn message_alert_summary(&self) -> &'static str {
+        self.active_message_alerts()
+            .map_or("Unavailable", |alerts| {
+                let (summary, _) = alerts.status(alerts.backend.permission());
+                summary
+            })
+    }
+
     pub(super) fn track_message_alert_account(&mut self, cx: &mut Context<Self>) {
         let account = self.authenticated_account().cloned();
         let Some(alerts) = self
@@ -179,36 +229,13 @@ impl WorkspaceConnection {
                 .child("Sign in to a Matrix account to manage its alerts.")
                 .into_any_element();
         };
-        let Some(alerts) = connection
-            .read(cx)
-            .message_alerts
-            .as_ref()
-            .filter(|alerts| alerts.account.as_ref() == Some(&account))
-        else {
+        let Some(alerts) = connection.read(cx).active_message_alerts() else {
             return div().child(LOCAL_ALERTS_UNAVAILABLE).into_any_element();
         };
         let permission = alerts.backend.permission();
         let enabled = alerts.enabled == Some(true);
         let working = alerts.operation.is_some();
-        let status = match (working, alerts.save_failed, alerts.enabled, permission) {
-            (true, _, _, _) => "Updating notification settings…",
-            (_, true, _, _) => "Could not save your notification choice. Try again.",
-            (_, _, None, _) => "Could not load your notification choice.",
-            (_, _, _, MessageAlertPermission::Blocked) => {
-                "Notifications are blocked in your device or browser settings."
-            }
-            (_, _, _, MessageAlertPermission::RequiresInstalledApp) => {
-                "Open the installed Mac app to enable notifications."
-            }
-            (_, _, _, MessageAlertPermission::Unavailable) => LOCAL_ALERTS_UNAVAILABLE,
-            (_, _, Some(true), MessageAlertPermission::Granted) => {
-                "Message alerts are on for this account."
-            }
-            (_, _, Some(true), MessageAlertPermission::Requestable) => {
-                "Allow notifications to resume alerts for this account."
-            }
-            _ => "Message alerts are off for this account.",
-        };
+        let (_, status) = alerts.status(permission);
         let unavailable = matches!(
             permission,
             MessageAlertPermission::Blocked

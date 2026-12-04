@@ -25,6 +25,7 @@ use crate::{
         tokens::{color, dimension, radius, space, typography},
     },
     homeserver_connection_state::HomeserverConnectionState,
+    workspace_screen::{OpenNotificationPreferences, OpenPreferences},
 };
 
 type OpenAccountSignIn = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -276,6 +277,9 @@ impl WorkspaceConnection {
                             .separator();
                     }
                     if let Some(account) = managed {
+                        menu = menu
+                            .item(notification_menu_item(state.message_alert_summary()))
+                            .separator();
                         if state.profile.is_some() {
                             menu = menu
                                 .label("Profile")
@@ -290,10 +294,14 @@ impl WorkspaceConnection {
                                     &connection,
                                     Some(account),
                                     Self::open_profile_picture,
-                                ))
-                                .separator();
+                                ));
                         }
-                        menu = menu.label("Account");
+                        menu = menu
+                            .item(
+                                PopupMenuItem::new("Preferences").action(Box::new(OpenPreferences)),
+                            )
+                            .separator()
+                            .label("Account");
                         if state.devices.is_some() {
                             menu = menu.item(account_dialog_item(
                                 "Devices",
@@ -468,6 +476,30 @@ impl WorkspaceConnection {
         self.password_input
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
+}
+
+fn notification_menu_item(summary: &'static str) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, cx| {
+        div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .justify_between()
+            .gap(px(space::LG))
+            .child("Notifications")
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::XS))
+                    .text_size(px(typography::META))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(summary)
+                    .child(Icon::new(IconName::ChevronRight).size(px(typography::META))),
+            )
+    })
+    .accessibility_label(format!("Notifications, {summary}"))
+    .action(Box::new(OpenNotificationPreferences))
 }
 
 fn account_dialog_item(

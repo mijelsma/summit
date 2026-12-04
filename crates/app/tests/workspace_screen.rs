@@ -6657,14 +6657,20 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         }
     }
 
+    let first = authenticated_account();
+    let second =
+        AuthenticatedAccount::new("@alice:second.test".into(), "https://second.test/".into());
     let backend = Rc::new(Alerts {
         permission: Cell::new(MessageAlertPermission::Blocked),
-        enabled: RefCell::default(),
+        enabled: RefCell::new(HashMap::from([(second.clone(), true)])),
         requests: Cell::new(0),
         delivered: Cell::new(0),
     });
-    let rooms =
-        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let rooms = room_requests([
+        Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture,
+        Box::pin(async { Ok(Vec::new()) }),
+    ]);
+    rooms.expected_accounts.borrow_mut().push(second.clone());
     let release = Rc::new(Cell::new(false));
     let waiting = Rc::new(Cell::new(None::<Waker>));
     rooms.updates.borrow_mut().push_back(Box::pin(poll_fn({
@@ -6685,23 +6691,37 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         }
     })));
     let window = open_restored_workspace_with_services(cx, rooms, |services| {
-        services.with_message_alerts(backend.clone())
+        services
+            .with_message_alerts(backend.clone())
+            .with_account_directory(Rc::new(FixtureAccountDirectory {
+                accounts: vec![first.clone(), second.clone()],
+                fail_next: Cell::new(false),
+            }))
     });
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        open_notification_preferences(window, cx);
+        open_account_menu(window, cx);
+        window.find_by_label("Notifications, Blocked");
+        window.press("down", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
+            window.find("preferences-category-notifications").focused(),
+            Some(true),
+        );
+        assert_eq!(
             window.find("message-alert-setting-status").label(),
             Some("Notifications are blocked in your device or browser settings.")
         );
         window.click("toggle-message-alerts", cx);
         window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
     })
     .unwrap();
     assert_eq!(backend.requests.get(), 0);
@@ -6716,7 +6736,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        open_notification_preferences(window, cx);
+        choose_account_action("Notifications, Off", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -6741,15 +6761,92 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
             window.find("message-alert-setting-status").label(),
             Some("Message alerts are on for this account.")
         );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
+        choose_account_action("Notifications, On", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
         window.click("toggle-message-alerts", cx);
     })
     .unwrap();
     cx.run_until_parked();
-    assert_eq!(
-        backend.enabled.borrow().get(&authenticated_account()),
-        Some(&false)
-    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("message-alert-setting-status").label(),
+            Some("Message alerts are off for this account."),
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        open_account_picker(window, cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.simulate_window_resize(window, size(px(360.), px(760.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        let notifications = window.find_by_label("Notifications, On");
+        assert!(notifications.bounds().left() >= px(0.));
+        assert!(notifications.bounds().right() <= px(360.));
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("preferences-back").focused(), Some(true));
+        assert_eq!(
+            window.find("message-alert-setting-status").label(),
+            Some("Message alerts are on for this account."),
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
+    })
+    .unwrap();
+    assert_eq!(backend.enabled.borrow().get(&first), Some(&false));
+    assert_eq!(backend.enabled.borrow().get(&second), Some(&true));
     assert_eq!(backend.requests.get(), 1);
+
+    backend.permission.set(MessageAlertPermission::Unavailable);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        window.find_by_label("Notifications, Unavailable");
+        window.within("popup-menu").find_by_label("Preferences");
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("preferences-category-appearance").focused(),
+            Some(true)
+        );
+        assert!(window.try_find("message-alert-settings").is_none());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -7617,6 +7714,7 @@ fn profile_keeps_edits_on_failure_and_loads_each_accounts_display_name(cx: &mut 
         window.find_by_label("Account");
         window.find_by_label("Edit profile picture");
         window.press("down", cx);
+        window.press("down", cx);
         window.press("enter", cx);
     })
     .unwrap();
@@ -7684,6 +7782,7 @@ fn profile_keeps_edits_on_failure_and_loads_each_accounts_display_name(cx: &mut 
                 .find_all_by_label(&format!("{} · {}", first.user_id(), first.homeserver()))
                 .is_empty()
         );
+        window.press("down", cx);
         window.press("down", cx);
         window.press("enter", cx);
     })

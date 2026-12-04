@@ -68,6 +68,7 @@ use conversation_notifications::{
     ConversationNotifications, notification_rule_control, notification_rule_notice,
 };
 use live_rooms::LiveRooms;
+pub(crate) use preferences::OpenNotificationPreferences;
 pub use preferences::OpenPreferences;
 use space_navigation::SpaceNavigation;
 use timeline_layout::TimelineRowLayout;
@@ -925,6 +926,12 @@ impl Render for WorkspaceScreen {
                 cx.stop_propagation();
                 screen.open_preferences(window, cx);
             }))
+            .on_action(
+                cx.listener(|screen, _: &OpenNotificationPreferences, window, cx| {
+                    cx.stop_propagation();
+                    screen.open_notification_preferences(window, cx);
+                }),
+            )
             .on_key_down(cx.listener(|screen, event: &KeyDownEvent, window, cx| {
                 if screen.narrow_navigation.is_open && event.keystroke.key == "escape" {
                     cx.stop_propagation();
