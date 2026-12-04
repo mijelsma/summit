@@ -51,7 +51,7 @@ impl WorkspaceScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if (automatic && !window.is_window_active()) || self.narrow_navigation.is_open {
+        if (automatic && !window.is_window_active()) || !self.conversation_timeline_visible() {
             return;
         }
         let Some(live) = self.current_live_rooms(cx) else {

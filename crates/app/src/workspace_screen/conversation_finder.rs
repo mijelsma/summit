@@ -127,10 +127,16 @@ impl WorkspaceScreen {
                 Sidebar | TopBar => button
                     .custom(
                         ButtonCustomVariant::new(cx)
-                            .color(rgb(palette.nav_hover).into())
+                            .color(
+                                rgb(match placement {
+                                    TopBar => palette.nav_search,
+                                    _ => palette.nav_hover,
+                                })
+                                .into(),
+                            )
                             .foreground(rgb(palette.nav_text).into())
-                            .hover(rgb(palette.nav_active).into())
-                            .active(rgb(palette.nav_active).into()),
+                            .hover(rgb(palette.nav_search).into())
+                            .active(rgb(palette.nav_hover).into()),
                     )
                     .h(px(match placement {
                         TopBar => dimension::WORKSPACE_TOP_BAR_ACTION,

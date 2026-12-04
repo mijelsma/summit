@@ -1,13 +1,13 @@
 use gpui_kit::{
-    AnyElement, FontWeight, IntoElement,
+    AnyElement, FontWeight, IntoElement, Role, TestSupportExt as _,
     assets::IconName,
     component::{Icon, Sizable as _},
     div,
     prelude::*,
-    px, rgb,
+    px, relative, rgb,
 };
 
-use crate::design::tokens::{color::Palette, dimension, radius, space, typography};
+use crate::design::tokens::{color::Palette, dimension, space, typography};
 
 pub(crate) enum WorkspaceHeading {
     Workspace {
@@ -29,45 +29,63 @@ pub(crate) fn workspace_header(
     notification_control: Option<AnyElement>,
     palette: Palette,
 ) -> impl IntoElement {
+    let conversation = matches!(heading, WorkspaceHeading::Conversation { .. });
     let (title, subtitle, member_count) = match heading {
         WorkspaceHeading::Workspace { name, subtitle } => (name, subtitle, None),
         WorkspaceHeading::Conversation {
             name,
             topic,
             member_count,
-        } => (name, (!topic.is_empty()).then_some(topic), member_count),
+        } => (
+            name,
+            (!narrow && !topic.trim().is_empty()).then_some(topic),
+            (!narrow).then_some(member_count).flatten(),
+        ),
     };
-    let member_action = (!narrow)
-        .then(|| member_count.map(|count| format!("{count} members")))
-        .flatten();
+    let inline_topic = conversation && subtitle.is_some();
 
     div()
         .id("workspace-header")
+        .test_support()
         .h(px(dimension::HEADER))
         .flex_shrink_0()
-        .px(px(if narrow { space::LG } else { space::XXL }))
+        .px(px(space::LG))
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(space::SM))
-        .border_b_1()
-        .border_color(rgb(palette.border))
+        .gap(px(space::MD))
+        .when(!conversation, |header| {
+            header.border_b_1().border_color(rgb(palette.border))
+        })
         .bg(rgb(palette.surface))
         .child(
             div()
-                .min_w(px(0.))
+                .min_w_0()
+                .flex_1()
                 .flex()
                 .items_center()
-                .gap(px(space::MD))
+                .gap(px(space::SM))
                 .children(navigation_control)
                 .child(
                     div()
-                        .min_w(px(0.))
+                        .min_w_0()
+                        .flex_1()
                         .flex()
-                        .flex_col()
-                        .gap(px(2.))
+                        .when(conversation, |heading| {
+                            heading.items_center().gap(px(space::MD))
+                        })
+                        .when(!conversation, |heading| heading.flex_col())
                         .child(
                             div()
+                                .id("workspace-heading")
+                                .test_support()
+                                .role(Role::Heading)
+                                .aria_level(1)
+                                .aria_label(title.clone())
+                                .min_w_0()
+                                .when(inline_topic, |title| {
+                                    title.max_w(relative(0.55)).flex_shrink_0()
+                                })
                                 .text_size(px(typography::TITLE))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .truncate()
@@ -75,6 +93,7 @@ pub(crate) fn workspace_header(
                         )
                         .children(subtitle.map(|subtitle| {
                             div()
+                                .min_w_0()
                                 .text_size(px(typography::META))
                                 .text_color(rgb(palette.text_muted))
                                 .truncate()
@@ -88,28 +107,17 @@ pub(crate) fn workspace_header(
                 .flex_shrink_0()
                 .items_center()
                 .gap(px(space::SM))
-                .children(member_action.map(|label| header_member_count(label, palette)))
+                .children(member_count.map(|count| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(space::XS))
+                        .text_color(rgb(palette.text_muted))
+                        .text_size(px(typography::META))
+                        .child(Icon::new(IconName::Users).small())
+                        .child(count.to_string())
+                }))
                 .children(notification_control)
                 .children(search_control),
         )
-}
-
-fn header_member_count(label: String, palette: Palette) -> impl IntoElement {
-    div()
-        .h(px(dimension::HEADER_ACTION))
-        .min_w(px(dimension::HEADER_ACTION))
-        .flex_shrink_0()
-        .px(px(space::SM))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(space::XS))
-        .rounded(px(radius::SM))
-        .border_1()
-        .border_color(rgb(palette.border))
-        .text_color(rgb(palette.text_muted))
-        .text_size(px(typography::META))
-        .hover(|style| style.bg(rgb(palette.surface_hover)))
-        .child(Icon::new(IconName::Users).small())
-        .child(label)
 }

@@ -38,7 +38,7 @@ pub(crate) fn workspace_top_bar(
         palette.nav_muted
     });
     let background = rgb(palette.nav_rail);
-    let border = rgb(palette.nav_hover);
+    let border = rgb(palette.nav_border);
     let surface = div().id("workspace-top-bar").test_support().flex_shrink_0();
 
     #[cfg(target_os = "macos")]
