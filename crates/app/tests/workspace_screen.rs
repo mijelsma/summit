@@ -90,6 +90,12 @@ fn renders_desktop_and_narrow_workspace_layouts(cx: &mut TestAppContext) {
             assert_eq!(window.find_all("message-composer").len(), 1);
             assert!(window.try_find("homeserver-connection").is_none());
             open_workspace_sign_in(window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
             assert_eq!(window.find_all("homeserver-connection").len(), 1);
             assert_eq!(
                 window.find_all_by_label("Message #general").len(),
@@ -98,19 +104,15 @@ fn renders_desktop_and_narrow_workspace_layouts(cx: &mut TestAppContext) {
             );
 
             let panel = window.find("homeserver-connection").bounds();
-            let summary = window.find("homeserver-summary").bounds();
             let controls = window.find("homeserver-controls").bounds();
-            assert!(
-                summary.size.width >= px(160.),
-                "homeserver status should retain a readable width at {width}px",
+            assert!(window.try_find("homeserver-status").is_none());
+            assert_eq!(
+                window.find_by_label("Matrix homeserver").focused(),
+                Some(true)
             );
             assert!(
                 controls.left() >= panel.left() && controls.right() <= panel.right(),
                 "homeserver controls should remain inside the panel at {width}px",
-            );
-            assert!(
-                controls.top() >= summary.bottom(),
-                "the dialog should wrap controls below status",
             );
             window.click("cancel-add-account", cx);
             window.render_frame(cx);
@@ -1532,6 +1534,10 @@ fn checks_a_homeserver_without_blocking_the_workspace(cx: &mut TestAppContext) {
         assert_eq!(
             window.find("homeserver-status").label(),
             Some("Discovering and checking the server…")
+        );
+        assert!(
+            window.find("homeserver-status").bounds().top()
+                >= window.find("homeserver-controls").bounds().bottom()
         );
         assert_eq!(window.find_all("message-composer").len(), 1);
         assert_eq!(window.find_all("account-session").len(), 0);
@@ -6198,6 +6204,7 @@ fn opens_and_cancels_adding_an_account_from_narrow_navigation(cx: &mut TestAppCo
             window.find_by_label("Matrix homeserver").focused(),
             Some(true)
         );
+        assert!(window.try_find("homeserver-status").is_none());
         assert!(window.try_find("dialog-0").is_some());
         assert_eq!(window.find_all("homeserver-input").len(), 1);
         assert!(window.try_find("conversation-sidebar").is_none());
