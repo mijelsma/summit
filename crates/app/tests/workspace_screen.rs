@@ -198,7 +198,13 @@ fn switches_channels_with_tab_enter_and_space(cx: &mut TestAppContext) {
         assert_eq!(window.find("rail-activity").focused(), Some(true));
         window.press("tab", cx);
         window.render_frame(cx);
+        assert_eq!(window.find("workspace-create-menu").focused(), Some(true));
+        window.press("tab", cx);
+        window.render_frame(cx);
         assert_eq!(window.find("workspace-preferences").focused(), Some(true));
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-new-message").focused(), Some(true));
         window.press("tab", cx);
         window.render_frame(cx);
         assert_eq!(
@@ -242,7 +248,7 @@ fn preview_shows_synthetic_conversations_without_any_matrix_controls(cx: &mut Te
 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find_all(("status-banner", 0usize)).len(), 1);
+        assert!(window.find_all(("status-banner", 0usize)).is_empty());
         assert_eq!(window.find_all("timeline").len(), 1);
         assert!(window.try_find("workspace-appearance").is_none());
         window.find_by_label("Preferences");
@@ -365,6 +371,12 @@ fn narrow_channel_list_returns_focus_and_keeps_each_draft(cx: &mut TestAppContex
 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("top-bar-conversation-search").focused(),
+            Some(true)
+        );
         window.press("tab", cx);
         assert_eq!(
             window.find_by_label("Browse channels").focused(),
@@ -514,7 +526,11 @@ fn narrow_channel_list_scrolls_below_a_fixed_back_control_and_resets_on_resize(
         window.press("tab", cx);
         assert_eq!(window.find("rail-activity").focused(), Some(true));
         window.press("tab", cx);
+        assert_eq!(window.find("workspace-create-menu").focused(), Some(true));
+        window.press("tab", cx);
         assert_eq!(window.find("workspace-preferences").focused(), Some(true));
+        window.press("tab", cx);
+        assert_eq!(window.find("workspace-new-message").focused(), Some(true));
         window.press("tab", cx);
         assert_eq!(
             window.find("workspace-conversation-search").focused(),
@@ -588,6 +604,392 @@ fn keeps_composer_state_when_the_shared_theme_changes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn searches_messages_in_only_the_selected_conversation(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let input = window
+            .find_by_label("Message #general")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.within("message-composer").click(input, cx);
+        window.input("Keep this draft", cx);
+        window.click("room-message-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Search loaded messages").focused(),
+            Some(true)
+        );
+        window.input("research notes", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("message-search-result", 0usize)).is_some());
+        assert!(window.try_find(("message-search-result", 1usize)).is_none());
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("room-message-search-dialog").is_none());
+        assert_eq!(
+            window.find_by_label("Message #general").value(),
+            Some("Keep this draft")
+        );
+        window.click(("room", 1usize), cx);
+        window.render_frame(cx);
+        window.click("room-message-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("research notes", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("message-search-result", 0usize)).is_none());
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("room-message-search-dialog").is_none());
+        assert_eq!(window.find("workspace-heading").label(), Some("#product"));
+        assert_eq!(window.find("room-message-search").focused(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
+    cx: &mut TestAppContext,
+) {
+    let adapter =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    adapter.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(async { Ok(history_fixture_page(45..90, Some("before-45"))) }),
+    ));
+    let earlier_ready = Rc::new(Cell::new(false));
+    let earlier_waiting = Rc::new(Cell::new(None));
+    let ready = earlier_ready.clone();
+    let waiter = earlier_waiting.clone();
+    adapter.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(poll_fn(move |cx| {
+            if ready.get() {
+                Poll::Ready(Ok(history_fixture_page(0..45, None)))
+            } else {
+                waiter.set(Some(cx.waker().clone()));
+                Poll::Pending
+            }
+        })),
+    ));
+    let released = Rc::new(Cell::new(false));
+    let waiting = Rc::new(Cell::new(None));
+    let ready = released.clone();
+    let waiter = waiting.clone();
+    adapter
+        .updates
+        .borrow_mut()
+        .push_back(Box::pin(std::future::poll_fn(move |cx| {
+            if !ready.get() {
+                waiter.set(Some(cx.waker().clone()));
+                return Poll::Pending;
+            }
+            Poll::Ready(Ok(RoomSyncBatch {
+                timelines: vec![RoomTimelineUpdate {
+                    room_id: "!studio:example.org".into(),
+                    timeline: RoomTimeline {
+                        redactions: vec!["$history-entry-45".into()],
+                        ..RoomTimeline::default()
+                    },
+                }],
+                ..RoomSyncBatch::default()
+            }))
+        })));
+    let window = open_restored_workspace(cx, adapter);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.click(("room", 0usize), cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("message-content", 44usize)).is_some());
+        window.scroll(
+            "timeline",
+            ScrollDelta::Pixels(point(px(0.), px(25_000.))),
+            cx,
+        );
+        assert!(window.try_find("earlier-history-loading").is_some());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.scroll(
+            "timeline",
+            ScrollDelta::Pixels(point(px(0.), px(-25_000.))),
+            cx,
+        );
+        assert!(window.try_find(("message-content", 0usize)).is_none());
+        window.click("conversation-details-tab", cx);
+        window.render_frame(cx);
+        window.click("room-message-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.input("History entry 45", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("message-search-result", 0usize)).is_some());
+        // Leave rendering to the event loop so paging can complete while
+        // the search reveal is queued.
+        window.dispatch_event(
+            gpui_kit::KeyDownEvent {
+                keystroke: gpui_kit::Keystroke::parse("enter").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        earlier_ready.set(true);
+        earlier_waiting
+            .take()
+            .expect("earlier history is pending")
+            .wake();
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("room-message-search-dialog").is_none());
+        assert_eq!(
+            window.find("conversation-messages-tab").selected(),
+            Some(true)
+        );
+        assert_eq!(window.find("timeline").focused(), Some(true));
+        let target = window.find(("message-content", 45usize)).bounds();
+        let timeline = window.find("timeline").bounds();
+        assert!(target.top() >= timeline.top() && target.bottom() <= timeline.bottom());
+        window.click("room-message-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.input("History entry 45", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("message-search-result", 0usize)).is_some());
+    })
+    .unwrap();
+    released.set(true);
+    waiting
+        .take()
+        .expect("sync is waiting for the update")
+        .wake();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("message-search-empty").is_some());
+        assert!(window.try_find(("message-search-result", 0usize)).is_none());
+        assert_eq!(
+            window.find_by_label("Search loaded messages").value(),
+            Some("History entry 45")
+        );
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("room-message-search-dialog").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn revealing_an_older_search_result_keeps_new_messages_unread(cx: &mut TestAppContext) {
+    let adapter = room_requests([Box::pin(async {
+        let mut room = joined_channel();
+        room.read_state.unread_count = 1;
+        Ok(vec![room])
+    }) as FixtureRoomListFuture]);
+    adapter.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(async { Ok(history_fixture_page(0..45, None)) }),
+    ));
+    adapter
+        .read_receipts
+        .borrow_mut()
+        .push_back(Box::pin(async { Ok(()) }));
+    let window = open_restored_workspace(cx, adapter.clone());
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.activate_window();
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.is_window_active());
+        assert!(window.try_find(("message-content", 44usize)).is_some());
+        assert!(adapter.marked_read.borrow().is_empty());
+        window.click("conversation-details-tab", cx);
+        window.click("room-message-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.input("History entry 0", cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.dispatch_keystroke(gpui_kit::Keystroke::parse("enter").unwrap(), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+        assert!(window.try_find(("message-content", 0usize)).is_some());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(adapter.marked_read.borrow().is_empty());
+    cx.update_window(window, |_, window, cx| {
+        window.press("end", cx);
+        window.simulate_next_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        adapter.marked_read.borrow().as_slice(),
+        [("!studio:example.org".into(), "$history-entry-44".into())],
+    );
+}
+
+#[gpui_kit::test]
+fn the_pencil_and_create_menu_share_the_new_message_chooser(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let composer = window
+            .find_by_label("Message #general")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.within("message-composer").click(composer, cx);
+        window.input("Leave this draft here", cx);
+        window.click("workspace-new-message", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("new-message-heading").label(),
+            Some("New message")
+        );
+        assert_eq!(
+            window.find_by_label("Search channels or people").focused(),
+            Some(true)
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("new-message-heading").is_none());
+        assert_eq!(window.find("workspace-new-message").focused(), Some(true));
+        assert_eq!(
+            window.find_by_label("Message #general").value(),
+            Some("Leave this draft here")
+        );
+        window.click("workspace-create-menu", cx);
+        window.render_frame(cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("new-message-heading").is_some());
+        window.input("jordan", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Open Jordan Lee, DM");
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("new-message-heading").is_none());
+        assert_eq!(
+            window.find_by_label("Message Jordan Lee").focused(),
+            Some(true)
+        );
+    })
+    .unwrap();
+
+    cx.simulate_window_resize(window, size(px(620.), px(760.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        window.click("workspace-new-message", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("conversation-sidebar").is_none());
+        window.find("new-message-heading");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("conversation-sidebar").is_some());
+        window.click(("room", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message #general").value(),
+            Some("Leave this draft here")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let window = open_test_workspace(
@@ -642,13 +1044,37 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         let header = window.find("workspace-header").bounds();
-        for control in ["open-channel-navigation", "header-conversation-search"] {
-            let bounds = window.find(control).bounds();
-            assert!(bounds.left() >= header.left() && bounds.right() <= header.right());
+        let navigation = window.find("open-channel-navigation").bounds();
+        assert!(navigation.left() >= header.left() && navigation.right() <= header.right());
+        let search = window.find("top-bar-conversation-search").bounds();
+        let top_bar = window.find("workspace-top-bar").bounds();
+        assert!(search.left() >= top_bar.left() && search.right() <= top_bar.right());
+        assert!(search.bottom() <= header.top());
+        assert_eq!(
+            window.find("conversation-details-tab").selected(),
+            Some(true)
+        );
+        for id in [
+            "conversation-messages-tab",
+            "conversation-files-tab",
+            "conversation-bookmarks-tab",
+            "conversation-pins-tab",
+            "conversation-details-tab",
+            "room-message-search",
+            "room-overflow",
+        ] {
+            let bounds = window.find(id).bounds();
+            assert!(
+                bounds.left() >= header.left() && bounds.right() <= header.right(),
+                "{id}: {bounds:?}"
+            );
         }
-        let details = window.find("conversation-details-tab");
-        assert_eq!(details.selected(), Some(true));
-        assert!(details.bounds().right() <= header.right());
+        window.click("conversation-pins-tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("conversation-details-tab").selected(),
+            Some(true)
+        );
         window.click("conversation-messages-tab", cx);
         window.render_frame(cx);
         assert_eq!(
@@ -660,8 +1086,22 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
             Some(draft)
         );
 
-        window.click("conversation-details-tab", cx);
+        window.click("room-overflow", cx);
         window.render_frame(cx);
+        window
+            .within("popup-menu")
+            .find_by_label("Copy Matrix room ID");
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("conversation-details-tab").selected(),
+            Some(true),
+        );
         window.click("open-channel-navigation", cx);
         window.render_frame(cx);
         window.click(("room", 1usize), cx);
@@ -6263,8 +6703,7 @@ fn conversation_finder_uses_local_results_and_preserves_a_draft(cx: &mut TestApp
             Some(true)
         );
         assert!(window.try_find("workspace-top-bar").is_some());
-        assert!(window.try_find("top-bar-conversation-search").is_none());
-        window.click("header-conversation-search", cx);
+        window.click("top-bar-conversation-search", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -6560,6 +6999,9 @@ fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut Tes
         window.click("conversation-details-tab", cx);
         window.render_frame(cx);
         assert!(window.try_find("conversation-details").is_some());
+        window.click("workspace-new-message", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("new-message-heading").is_some());
         open_account_picker(window, cx);
         window.press("down", cx);
         window.press("enter", cx);
@@ -7205,6 +7647,34 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         .get_mut(&first)
         .unwrap()
         .paused_until = Some(external_deadline);
+    cx.simulate_window_resize(window, size(px(360.), px(760.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        let submenu = window.within("submenu");
+        let popup = submenu.find("popup-menu").bounds();
+        let resume =
+            submenu.find_by_label("Resume notifications. Paused until Mon, 7 Dec at 19:57");
+        let action = resume.bounds();
+        assert!(
+            popup.left() >= px(0.) && popup.right() <= px(360.),
+            "notification submenu must fit at 360 px: {popup:?}"
+        );
+        assert!(action.left() >= popup.left() && action.right() <= popup.right());
+        let item = resume.path().last().unwrap().clone();
+        window.within("submenu").hover(item, cx);
+        window
+            .within("submenu")
+            .find_by_label("Resume notifications. Paused until Mon, 7 Dec at 19:57");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("submenu").is_none());
+        assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
+    })
+    .unwrap();
     cx.simulate_window_resize(window, size(px(620.), px(760.)));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);

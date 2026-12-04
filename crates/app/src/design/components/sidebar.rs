@@ -24,6 +24,7 @@ pub(crate) struct SidebarLayout {
     pub(crate) workspace_control: Option<AnyElement>,
     pub(crate) account_control: Option<AnyElement>,
     pub(crate) preferences: Option<AnyElement>,
+    pub(crate) compose: Option<AnyElement>,
     pub(crate) search: Option<AnyElement>,
     pub(crate) dm_filter: Option<SidebarDmFilter>,
     pub(crate) invitations: Vec<AnyElement>,
@@ -51,6 +52,7 @@ pub(crate) fn conversation_sidebar(
         workspace_control,
         account_control,
         preferences,
+        compose,
         search,
         dm_filter,
         invitations,
@@ -148,6 +150,7 @@ pub(crate) fn conversation_sidebar(
                         .items_center()
                         .gap(px(space::SM))
                         .children(preferences)
+                        .children(compose)
                         .children(account_control)
                         .children(back),
                 ),
