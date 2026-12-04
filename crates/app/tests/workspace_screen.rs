@@ -4125,7 +4125,7 @@ fn finds_and_sends_a_bundled_gif_without_losing_the_draft(cx: &mut TestAppContex
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.find_by_label("Thank you");
-        window.find(("gif-result-image", "thank-you.gif"));
+        window.find("gif-preview-thank-you.gif");
         assert!(window.try_find_by_label("Celebrate").is_none());
         window.press("enter", cx);
     })

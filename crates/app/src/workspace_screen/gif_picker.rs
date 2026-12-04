@@ -338,7 +338,7 @@ impl ListDelegate for GifResults {
                         .gap(px(space::MD))
                         .children(preview.map(|image| {
                             img(image)
-                                .id(("gif-result-image", gif.file_name))
+                                .id(format!("gif-preview-{}", gif.file_name))
                                 .w(px(60.))
                                 .h(px(38.))
                                 .rounded_sm()
