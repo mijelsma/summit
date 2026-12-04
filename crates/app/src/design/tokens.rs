@@ -77,19 +77,19 @@ pub mod color {
     };
 
     pub const DARK: Palette = Palette {
-        nav_rail: 0x37274e,
-        nav_sidebar: 0x211c2c,
-        nav_hover: 0x2b2236,
-        nav_border: 0x493b5e,
-        nav_search: 0x57476d,
-        nav_active: 0x8c5eae,
+        nav_rail: 0x341939,
+        nav_sidebar: 0x211725,
+        nav_hover: 0x2b2030,
+        nav_border: 0x46324a,
+        nav_search: 0x61405f,
+        nav_active: 0x9657a2,
         nav_active_text: 0xfffaff,
         nav_active_focus: 0xffe6ff,
         nav_text: 0xfffaff,
         nav_muted: 0xd8ccd9,
-        surface: 0x191c25,
-        surface_subtle: 0x222630,
-        surface_hover: 0x282c38,
+        surface: 0x1b1e22,
+        surface_subtle: 0x24272b,
+        surface_hover: 0x2b2e33,
         border: 0x35383d,
         border_strong: 0x565960,
         text: 0xe8e8e8,
@@ -97,7 +97,7 @@ pub mod color {
         accent: 0xa89cf0,
         accent_soft: 0x302a55,
         focus: 0xa2d9ff,
-        tab_indicator: 0xbba2ff,
+        tab_indicator: 0xe2acee,
         success: 0x73c991,
         warning: 0xf0b95d,
         warning_soft: 0x4a3820,
@@ -143,7 +143,9 @@ pub mod dimension {
     pub(crate) const WORKSPACE_MARK: f32 = 42.;
     pub(crate) const WORKSPACE_PICKER_WIDTH: f32 = 304.;
     pub(crate) const WORKSPACE_SEARCH_MAX_WIDTH: f32 = 560.;
-    pub(crate) const WORKSPACE_TOP_BAR_ACTION: f32 = 26.;
+    pub(crate) const WORKSPACE_TOP_BAR: f32 = 42.;
+    pub(crate) const WORKSPACE_TOP_BAR_ACTION: f32 = 32.;
+    pub(crate) const CONVERSATION_TAB_LABELS_WIDTH: f32 = 520.;
     pub(crate) const PREFERENCES_WIDTH: f32 = 680.;
     pub(crate) const PREFERENCES_NAV_WIDTH: f32 = 168.;
     pub const RAIL_ICON: f32 = 20.;

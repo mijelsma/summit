@@ -210,18 +210,7 @@ impl WorkspaceScreen {
                 .tooltip(label)
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                     for operation in operations {
-                        let screen = screen.clone();
-                        menu = menu.item(PopupMenuItem::new(operation.copy().title).on_click(
-                            move |_, window, cx| {
-                                let screen = screen.clone();
-                                // Dismiss the menu before the dialog takes focus.
-                                window.defer(cx, move |window, cx| {
-                                    let _ = screen.update(cx, |screen, cx| {
-                                        screen.open_conversation_dialog(operation, window, cx);
-                                    });
-                                });
-                            },
-                        ));
+                        menu = menu.item(conversation_operation_item(operation, screen.clone()));
                     }
                     menu.accessibility_label(label)
                 })
@@ -244,6 +233,66 @@ impl WorkspaceScreen {
                     ConversationOperation::CreateGroup,
                 ],
             )),
+        )
+    }
+
+    pub(super) fn can_create_conversation(&self, cx: &App) -> bool {
+        self.current_live_rooms(cx)
+            .is_some_and(|live| live.is_loaded())
+    }
+
+    pub(super) fn open_new_direct_message(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_conversation_dialog(ConversationOperation::DirectMessage, window, cx);
+    }
+
+    pub(super) fn rail_create_menu(
+        &self,
+        style: ButtonCustomVariant,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.can_start_new_message(cx) {
+            return None;
+        }
+        let can_create_room = self.can_create_conversation(cx);
+        let screen = cx.weak_entity();
+        Some(
+            Button::new("workspace-create-menu")
+                .compact()
+                .custom(style)
+                .size(px(crate::design::tokens::dimension::RAIL_DESTINATION_MARK))
+                .rounded_full()
+                .icon(IconName::Plus)
+                .accessibility_label("Create")
+                .tooltip("Create")
+                .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, _| {
+                    let compose = screen.clone();
+                    let mut menu = menu.accessibility_label("Create").item(
+                        PopupMenuItem::new("New message")
+                            .icon(IconName::SquarePen)
+                            .on_click(move |_, window, cx| {
+                                let compose = compose.clone();
+                                window.defer(cx, move |window, cx| {
+                                    let _ = compose.update(cx, |screen, cx| {
+                                        screen.start_new_message(window, cx)
+                                    });
+                                });
+                            }),
+                    );
+                    if can_create_room {
+                        menu = menu.separator();
+                        for operation in [
+                            ConversationOperation::CreateChannel,
+                            ConversationOperation::JoinChannel,
+                            ConversationOperation::DirectMessage,
+                            ConversationOperation::CreateGroup,
+                        ] {
+                            menu =
+                                menu.item(conversation_operation_item(operation, screen.clone()));
+                        }
+                    }
+                    menu
+                })
+                .into_any_element(),
         )
     }
 
@@ -281,6 +330,21 @@ impl WorkspaceScreen {
                 .child(form.clone())
         });
     }
+}
+
+fn conversation_operation_item(
+    operation: ConversationOperation,
+    screen: WeakEntity<WorkspaceScreen>,
+) -> PopupMenuItem {
+    PopupMenuItem::new(operation.copy().title).on_click(move |_, window, cx| {
+        let screen = screen.clone();
+        // Dismiss the menu before the dialog takes focus.
+        window.defer(cx, move |window, cx| {
+            let _ = screen.update(cx, |screen, cx| {
+                screen.open_conversation_dialog(operation, window, cx);
+            });
+        });
+    })
 }
 
 impl ConversationDialog {

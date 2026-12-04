@@ -22,7 +22,7 @@ use super::{AccountSessionState, WorkspaceConnection};
 use crate::{
     design::{
         components::{AvatarStyle, avatar},
-        tokens::{color, dimension, radius, space, typography},
+        tokens::{breakpoint, color, dimension, radius, space, typography},
     },
     homeserver_connection_state::HomeserverConnectionState,
     workspace_screen::OpenPreferences,
@@ -236,16 +236,24 @@ impl WorkspaceConnection {
         let picture = active
             .as_ref()
             .and_then(|account| self.account_picture_image(account));
+        let on_rail = anchor == Anchor::BottomLeft;
         Some(
             Button::new("workspace-account-menu")
                 .compact()
                 .custom(nav_button)
+                .when(on_rail, |trigger| {
+                    trigger.size(px(dimension::WORKSPACE_MARK + 4.)).p_0()
+                })
                 .map(|trigger| {
                     if let Some(account) = &active {
                         trigger.child(avatar(
                             &member_label(account.user_id(), None),
                             picture.clone(),
-                            AvatarStyle::Compact,
+                            if on_rail {
+                                AvatarStyle::Workspace
+                            } else {
+                                AvatarStyle::Compact
+                            },
                             palette,
                         ))
                     } else {
@@ -305,11 +313,17 @@ impl WorkspaceConnection {
         let notification_summary = state.message_alert_summary();
         let has_profile = state.profile.is_some();
         let has_devices = state.devices.is_some();
+        let width = window.viewport_size().width;
+        let edge_clearance = px(space::XL + space::LG);
+        // Keep both levels inside the viewport when the profile trigger
+        // is on the narrow sidebar's trailing edge.
+        let nested_width = (managed.is_some() && width < px(breakpoint::NARROW))
+            .then(|| (width / 2. - px(space::MD)).max(px(0.)));
         let mut menu = menu
             .accessibility_label(title)
             .scrollable(true)
             .action_context(menu_focus.clone())
-            .max_w(window.viewport_size().width - px(space::XL + space::LG));
+            .max_w(nested_width.unwrap_or(width - edge_clearance));
         if let Some(account) = &active {
             menu = menu
                 .item(
@@ -332,7 +346,14 @@ impl WorkspaceConnection {
                     window,
                     cx,
                     move |menu, _, cx| {
-                        WorkspaceConnection::notification_menu(menu, &alerts, &alert_account, cx)
+                        let menu = menu.when_some(nested_width, |menu, width| menu.max_w(width));
+                        WorkspaceConnection::notification_menu(
+                            menu,
+                            &alerts,
+                            &alert_account,
+                            nested_width,
+                            cx,
+                        )
                     },
                 )
                 .separator();
