@@ -808,6 +808,32 @@ fn preferences_keep_the_section_and_keyboard_focus_across_resize(cx: &mut TestAp
         assert_eq!(window.find("open-channel-navigation").focused(), Some(true));
     })
     .unwrap();
+
+    cx.update_window(window, |_, window, cx| {
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("preferences-category-appearance").focused(),
+            Some(true)
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-preferences").focused(), Some(true));
+        window.click("workspace-preferences", cx);
+    })
+    .unwrap();
+    cx.simulate_window_resize(window, size(px(1180.), px(780.)));
+    cx.simulate_window_resize(window, size(px(620.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("close", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("preferences-content").is_none());
+        assert_eq!(window.find("open-channel-navigation").focused(), Some(true));
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

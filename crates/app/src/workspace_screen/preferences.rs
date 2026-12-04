@@ -1,6 +1,6 @@
 use gpui_kit::{
     AnyElement, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
-    Subscription, TestSupportExt as _, Window, actions,
+    Subscription, TestSupportExt as _, WeakEntity, Window, actions,
     assets::IconName,
     component::{
         ActiveTheme as _, Selectable as _, WindowExt as _,
@@ -62,7 +62,7 @@ struct PreferencesDialog {
     appearance_category: FocusHandle,
     notifications_category: FocusHandle,
     back: FocusHandle,
-    compact_return: Option<FocusHandle>,
+    sidebar_workspace: Option<WeakEntity<WorkspaceScreen>>,
     _account: Option<Subscription>,
     _notification_rules: Option<Subscription>,
     _resize: Subscription,
@@ -92,8 +92,10 @@ impl WorkspaceScreen {
         if window.has_active_dialog(cx) {
             return;
         }
-        let compact_return = (!is_compact(window) && self.preferences_focus.is_focused(window))
-            .then(|| self.narrow_navigation.trigger_focus.clone());
+        let sidebar_workspace = self
+            .preferences_focus
+            .is_focused(window)
+            .then(|| cx.weak_entity());
         let dialog = cx.new(|cx| {
             let connection = self.connection.clone();
             let account = connection.as_ref().map(|connection| {
@@ -112,7 +114,7 @@ impl WorkspaceScreen {
                 appearance_category: cx.focus_handle(),
                 notifications_category: cx.focus_handle(),
                 back: cx.focus_handle(),
-                compact_return,
+                sidebar_workspace,
                 _account: account,
                 _notification_rules: notification_rules,
                 _resize: resize,
@@ -153,9 +155,14 @@ impl PreferencesDialog {
 
     fn restore_compact_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         if is_compact(window)
-            && let Some(trigger) = &self.compact_return
+            && let Some(workspace) = self
+                .sidebar_workspace
+                .as_ref()
+                .and_then(WeakEntity::upgrade)
+            && !workspace.read(cx).narrow_navigation.is_open
         {
-            // The desktop sidebar button is hidden behind compact navigation.
+            // Return to the visible entry point when the sidebar is hidden.
+            let trigger = workspace.read(cx).narrow_navigation.trigger_focus.clone();
             trigger.focus(window, cx);
         }
     }
