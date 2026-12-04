@@ -56,6 +56,30 @@ impl AccountSwitcher {
 }
 
 impl WorkspaceConnection {
+    pub(crate) fn sign_in_trigger(&self, connection: Entity<Self>) -> Option<AnyElement> {
+        if !matches!(
+            self.workspace_session(),
+            AccountSessionState::Idle
+                | AccountSessionState::SignedOut(_)
+                | AccountSessionState::RestoreFailed(_)
+        ) {
+            return None;
+        }
+        Some(
+            Button::new("workspace-sign-in")
+                .primary()
+                .label("Sign in")
+                .track_focus(&self.sign_in_focus)
+                .disabled(!self.adding_account() && self.account_transition_in_progress())
+                .on_click(move |_, window, cx| {
+                    connection.update(cx, |view, cx| {
+                        view.begin_add_account(Some(view.sign_in_focus.clone()), window, cx);
+                    });
+                })
+                .into_any_element(),
+        )
+    }
+
     fn account_transition_in_progress(&self) -> bool {
         self.sign_in_request.is_some()
             || self.sign_out_request.is_some()
@@ -290,11 +314,16 @@ impl WorkspaceConnection {
         {
             return;
         }
-        let Some(switcher) = &mut self.account_switcher else {
-            return;
-        };
-        let return_focus = return_focus.unwrap_or_else(|| switcher.focus.clone());
-        switcher.activation_failed = false;
+        let return_focus = return_focus
+            .or_else(|| {
+                self.account_switcher
+                    .as_ref()
+                    .map(|switcher| switcher.focus.clone())
+            })
+            .unwrap_or_else(|| self.sign_in_focus.clone());
+        if let Some(switcher) = &mut self.account_switcher {
+            switcher.activation_failed = false;
+        }
         // Keep the current workspace visible beneath the form until sign-in succeeds.
         self.session_before_add = Some(self.account_session_state.clone());
         self.account_session_state = AccountSessionState::Idle;
@@ -308,11 +337,16 @@ impl WorkspaceConnection {
 
     fn open_add_workspace_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {
         let form = cx.entity();
+        let title = if self.authenticated_account().is_some() {
+            "Add a workspace"
+        } else {
+            "Sign in to Summit"
+        };
         window.open_dialog(cx, move |dialog, _, _| {
             let closing = form.clone();
             let cancelling = form.clone();
             dialog
-                .title("Add a workspace")
+                .title(title)
                 .centered()
                 // This form moves back to the workspace on close. Do not
                 // leave an animated copy of the same GPUI entity in the dialog.
