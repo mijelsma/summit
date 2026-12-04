@@ -366,6 +366,12 @@ fn narrow_channel_list_returns_focus_and_keeps_each_draft(cx: &mut TestAppContex
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("top-bar-conversation-search").focused(),
+            Some(true)
+        );
+        window.press("tab", cx);
         assert_eq!(
             window.find_by_label("Browse channels").focused(),
             Some(true)
@@ -717,10 +723,12 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         let header = window.find("workspace-header").bounds();
-        for control in ["open-channel-navigation", "header-conversation-search"] {
-            let bounds = window.find(control).bounds();
-            assert!(bounds.left() >= header.left() && bounds.right() <= header.right());
-        }
+        let navigation = window.find("open-channel-navigation").bounds();
+        assert!(navigation.left() >= header.left() && navigation.right() <= header.right());
+        let search = window.find("top-bar-conversation-search").bounds();
+        let top_bar = window.find("workspace-top-bar").bounds();
+        assert!(search.left() >= top_bar.left() && search.right() <= top_bar.right());
+        assert!(search.bottom() <= header.top());
         assert_eq!(
             window.find("conversation-details-tab").selected(),
             Some(true)
@@ -6360,8 +6368,7 @@ fn conversation_finder_uses_local_results_and_preserves_a_draft(cx: &mut TestApp
             Some(true)
         );
         assert!(window.try_find("workspace-top-bar").is_some());
-        assert!(window.try_find("top-bar-conversation-search").is_none());
-        window.click("header-conversation-search", cx);
+        window.click("top-bar-conversation-search", cx);
     })
     .unwrap();
     cx.run_until_parked();

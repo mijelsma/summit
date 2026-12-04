@@ -846,14 +846,7 @@ impl Render for WorkspaceScreen {
             .then(|| {
                 self.conversation_finder_trigger(ConversationFinderTrigger::Sidebar, palette, cx)
             });
-        let compact_search = (is_narrow && has_conversations).then(|| {
-            self.conversation_finder_trigger(
-                ConversationFinderTrigger::ConversationHeader,
-                palette,
-                cx,
-            )
-        });
-        let global_search = (!is_narrow && has_conversations).then(|| {
+        let global_search = has_conversations.then(|| {
             self.conversation_finder_trigger(ConversationFinderTrigger::TopBar, palette, cx)
         });
 
@@ -917,7 +910,6 @@ impl Render for WorkspaceScreen {
                                 .and_then(|settings| {
                                     notification_rule_control(settings, is_narrow, cx)
                                 }),
-                            compact_search,
                             selected_room.as_ref().map(|_| self.room_search_trigger(cx)),
                             selected_room
                                 .as_ref()
