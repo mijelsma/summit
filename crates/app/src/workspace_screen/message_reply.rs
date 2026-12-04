@@ -84,7 +84,10 @@ impl WorkspaceScreen {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let target = message.reply_to()?;
-        let original = self.reply_target(target, cx).map(|(_, original)| original);
+        let original = self
+            .conversation_messages(cx)
+            .iter()
+            .find(|message| message.id == target);
         let context = ReplyContext::from_message(original);
         if original.is_none_or(Message::is_redacted) {
             return Some(context.render(palette).into_any_element());
@@ -103,32 +106,10 @@ impl WorkspaceScreen {
                 .px(px(0.))
                 .child(context.render(palette))
                 .on_click(cx.listener(move |screen, _, window, cx| {
-                    if let Some((index, original)) = screen.reply_target(&target, cx)
-                        && !original.is_redacted()
-                    {
-                        screen.scroll_to_message(index);
-                        if screen.live_rooms.is_some() {
-                            screen.timeline_focus.focus(window, cx);
-                        }
-                        cx.notify();
-                    }
+                    screen.reveal_message(target.clone(), window, cx);
                 }))
                 .into_any_element(),
         )
-    }
-
-    fn reply_target<'a>(&'a self, id: &str, cx: &'a Context<Self>) -> Option<(usize, &'a Message)> {
-        let messages = if let Some(live) = self.current_live_rooms(cx) {
-            live.history.messages()
-        } else if self.connection.is_none() {
-            &self.workspace.selected_room()?.messages
-        } else {
-            return None;
-        };
-        messages
-            .iter()
-            .enumerate()
-            .find(|(_, message)| message.id == id)
     }
 
     pub(super) fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {

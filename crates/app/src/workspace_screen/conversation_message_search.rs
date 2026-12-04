@@ -108,17 +108,6 @@ impl WorkspaceScreen {
             .into_any_element()
     }
 
-    fn searchable_messages<'a>(&'a self, cx: &App) -> &'a [Message] {
-        if self.live_rooms.is_some() {
-            self.current_live_rooms(cx)
-                .map_or(&[], |live| live.history.messages())
-        } else {
-            self.workspace
-                .selected_room()
-                .map_or(&[], |room| room.messages.as_slice())
-        }
-    }
-
     fn open_message_search(&self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(room) = self.workspace.selected_room() else {
             return;
@@ -229,18 +218,8 @@ impl MessageSearch {
         let room_id = results.room_id.clone();
         let account = results.account.clone();
         let _ = screen.update(cx, |screen, cx| {
-            if screen.is_selected_conversation(account.as_ref(), &room_id, cx)
-                && let Some(index) = screen
-                    .searchable_messages(cx)
-                    .iter()
-                    .position(|message| message.id == event_id && !message.is_redacted())
-            {
-                screen.set_conversation_view(ConversationView::Messages, window, cx);
-                screen.scroll_to_message(index);
-                if screen.live_rooms.is_some() {
-                    screen.timeline_focus.focus(window, cx);
-                }
-                cx.notify();
+            if screen.is_selected_conversation(account.as_ref(), &room_id, cx) {
+                screen.reveal_message(event_id, window, cx);
             }
         });
     }
@@ -265,7 +244,7 @@ impl MessageResults {
         self.screen.upgrade().map_or(&[], |screen| {
             let screen = screen.read(cx);
             if self.is_current(screen, cx) {
-                screen.searchable_messages(cx)
+                screen.conversation_messages(cx)
             } else {
                 &[]
             }

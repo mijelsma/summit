@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, IntoElement, Pixels, Role, ScrollStrategy, Task,
+    AnyElement, App, ClickEvent, Context, IntoElement, Pixels, Role, ScrollStrategy, Task,
     TestSupportExt as _, Window,
     component::button::{Button, ButtonVariants as _},
     div,
@@ -9,18 +9,24 @@ use gpui_kit::{
     px, rgb,
 };
 use matrix_workspace_core::{
-    ConversationTimeline, MatrixDataSource, Message, MessageEdit, RoomHistoryError,
-    RoomHistoryPage, RoomHistoryRequest, RoomTimeline,
+    AuthenticatedAccount, ConversationTimeline, MatrixDataSource, Message, MessageEdit,
+    RoomHistoryError, RoomHistoryPage, RoomHistoryRequest, RoomTimeline,
 };
 
 use super::{TimelineRowLayout, WorkspaceScreen, conversation_width};
 use crate::{
     WorkspaceStatus,
     design::{
-        components::{WorkspaceEmptyState, status_banner, workspace_empty_state},
+        components::{ConversationView, WorkspaceEmptyState, status_banner, workspace_empty_state},
         tokens::{breakpoint, color::Palette, dimension, typography},
     },
 };
+
+pub(super) struct MessageReveal {
+    account: Option<AuthenticatedAccount>,
+    room_id: String,
+    event_id: String,
+}
 
 #[derive(Default)]
 pub(super) struct RoomHistory {
@@ -366,6 +372,51 @@ impl WorkspaceScreen {
         let mut offset = self.timeline_scroll.offset();
         offset.y = offset.y.min(px(0.)) - inserted_height - boundary_change;
         self.timeline_scroll.set_offset(offset);
+    }
+
+    pub(super) fn conversation_messages<'a>(&'a self, cx: &App) -> &'a [Message] {
+        if self.live_rooms.is_some() {
+            self.current_live_rooms(cx)
+                .map_or(&[], |live| live.history.messages())
+        } else {
+            self.workspace
+                .selected_room()
+                .map_or(&[], |room| room.messages.as_slice())
+        }
+    }
+
+    pub(super) fn reveal_message(
+        &mut self,
+        event_id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(room) = self.workspace.selected_room() else {
+            return;
+        };
+        self.pending_message_reveal = Some(MessageReveal {
+            account: self.active_account(cx).cloned(),
+            room_id: room.id.clone(),
+            event_id,
+        });
+        self.set_conversation_view(ConversationView::Messages, window, cx);
+        if self.live_rooms.is_some() {
+            self.timeline_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn apply_message_reveal(&self, reveal: MessageReveal, cx: &App) {
+        // Resolve the event when building the virtual list. History loaded
+        // since the click may have shifted every row index in the timeline.
+        if self.is_selected_conversation(reveal.account.as_ref(), &reveal.room_id, cx)
+            && let Some(index) = self
+                .conversation_messages(cx)
+                .iter()
+                .position(|message| message.id == reveal.event_id && !message.is_redacted())
+        {
+            self.scroll_to_message(index);
+        }
     }
 
     pub(super) fn scroll_to_message(&self, index: usize) {

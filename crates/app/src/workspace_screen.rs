@@ -98,6 +98,7 @@ pub struct WorkspaceScreen {
     room_search_focus: FocusHandle,
     preferences_focus: FocusHandle,
     timeline_scroll: gpui_kit::base::VirtualListScrollHandle,
+    pending_message_reveal: Option<room_history::MessageReveal>,
     timeline_focus: FocusHandle,
     composer: Entity<TextareaState>,
     composer_reply_to: Option<String>,
@@ -246,6 +247,7 @@ impl WorkspaceScreen {
             room_member_counts,
             status,
             timeline_scroll: gpui_kit::base::VirtualListScrollHandle::new(),
+            pending_message_reveal: None,
             timeline_focus: cx.focus_handle().tab_stop(true),
             sidebar_scroll: ScrollHandle::new(),
             sidebar_destination: SidebarDestination::Home,
@@ -288,6 +290,7 @@ impl WorkspaceScreen {
             cx.notify();
             return;
         }
+        self.pending_message_reveal = None;
         if let Some(live) = &mut self.live_rooms {
             live.history.clear_selection();
             live.mention_picker = None;
@@ -846,6 +849,7 @@ impl Render for WorkspaceScreen {
             self.conversation_finder_trigger(ConversationFinderTrigger::TopBar, palette, cx)
         });
 
+        let reveal = self.pending_message_reveal.take();
         let content = div()
             .flex()
             .flex_1()
@@ -959,8 +963,11 @@ impl Render for WorkspaceScreen {
                                     )
                                     .into_any_element()
                                 }
-                                Some(room) => self
-                                    .render_conversation_messages(
+                                Some(room) => {
+                                    if let Some(reveal) = reveal {
+                                        self.apply_message_reveal(reveal, cx);
+                                    }
+                                    self.render_conversation_messages(
                                         &room,
                                         is_narrow,
                                         timeline_width,
@@ -968,7 +975,8 @@ impl Render for WorkspaceScreen {
                                         window,
                                         cx,
                                     )
-                                    .into_any_element(),
+                                    .into_any_element()
+                                }
                                 None => workspace_empty_state(
                                     match welcome_sign_in {
                                         Some(action) => WorkspaceEmptyState::SignIn { action },
