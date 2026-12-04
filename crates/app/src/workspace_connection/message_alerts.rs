@@ -46,6 +46,10 @@ impl MessageAlerts {
             .current_preferences(self.account.as_ref()?, self.preferences?)
     }
 
+    fn failed_pause_expired(&self) -> bool {
+        matches!(self.failed_change, Some(MessageAlertChange::PauseUntil(Some(deadline))) if deadline <= Local::now().timestamp())
+    }
+
     fn status(&self, permission: MessageAlertPermission) -> (&'static str, &'static str) {
         match (
             self.operation.is_some(),
@@ -54,6 +58,10 @@ impl MessageAlerts {
             permission,
         ) {
             (true, _, _, _) => ("Updating…", "Updating notification settings…"),
+            (_, true, _, _) if self.failed_pause_expired() => (
+                "Pause expired",
+                "The unsaved pause expired. Discard it to manage notifications again.",
+            ),
             (_, true, _, _) => (
                 "Save failed",
                 "Could not save your notification choice. Try again.",
@@ -125,6 +133,32 @@ impl WorkspaceConnection {
 
     pub(super) fn failed_message_alert_change(&self) -> Option<MessageAlertChange> {
         self.active_message_alerts()?.failed_change
+    }
+
+    pub(super) fn failed_pause_expired(&self) -> bool {
+        self.active_message_alerts()
+            .is_some_and(MessageAlerts::failed_pause_expired)
+    }
+
+    pub(super) fn message_alert_change_pending(&self) -> bool {
+        self.active_message_alerts()
+            .is_some_and(|alerts| alerts.operation.is_some())
+    }
+
+    pub(super) fn discard_expired_pause(
+        &mut self,
+        account: &AuthenticatedAccount,
+        cx: &mut Context<Self>,
+    ) {
+        if self.managed_account() == Some(account)
+            && let Some(alerts) = &mut self.message_alerts
+            && alerts.account.as_ref() == Some(account)
+            && alerts.operation.is_none()
+            && alerts.failed_pause_expired()
+        {
+            alerts.failed_change = None;
+            cx.notify();
+        }
     }
 
     pub(super) fn can_edit_working_hours(&self) -> bool {
@@ -207,7 +241,9 @@ impl WorkspaceConnection {
         };
         // A failed write keeps delivery quiet. Retry that exact action before a
         // different setting can clear the failure and allow alerts again.
-        if alerts.failed_change.is_some_and(|failed| failed != change) {
+        if alerts.failed_pause_expired()
+            || alerts.failed_change.is_some_and(|failed| failed != change)
+        {
             return false;
         }
         let Some(mut preferences) = alerts.current_preferences() else {
@@ -254,6 +290,9 @@ impl WorkspaceConnection {
                             alerts.failed_change = None;
                         }
                         Some(false) => alerts.failed_change = Some(change),
+                        // A refused opt-in never changes the stored preferences.
+                        // Reflect the current permission and allow the next action.
+                        None if !permitted => alerts.failed_change = None,
                         None => {}
                     }
                     cx.notify();
@@ -331,6 +370,7 @@ impl WorkspaceConnection {
         let permission = alerts.backend.permission();
         let preferences = alerts.current_preferences();
         let failed_change = alerts.failed_change;
+        let expired = alerts.failed_pause_expired();
         let enabled = preferences.is_some_and(|preferences| preferences.enabled);
         let working = alerts.operation.is_some();
         let (_, status) = alerts.status(permission);
@@ -348,7 +388,9 @@ impl WorkspaceConnection {
         let stop_account = account.clone();
         let button = Button::new("toggle-message-alerts")
             .primary()
-            .label(if retry_load || failed_change.is_some() {
+            .label(if expired {
+                "Discard expired pause"
+            } else if retry_load || failed_change.is_some() {
                 "Try again"
             } else if resume {
                 "Allow notifications"
@@ -365,7 +407,9 @@ impl WorkspaceConnection {
                     if connection.managed_account() != Some(&account) {
                         return;
                     }
-                    if let Some(change) = failed_change {
+                    if expired {
+                        connection.discard_expired_pause(&account, cx);
+                    } else if let Some(change) = failed_change {
                         connection.change_message_alerts(&account, change, cx);
                     } else if retry_load {
                         connection.load_message_alerts(cx);

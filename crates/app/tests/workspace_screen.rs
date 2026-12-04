@@ -6680,8 +6680,12 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
 
         fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission> {
             self.requests.set(self.requests.get() + 1);
-            self.permission.set(MessageAlertPermission::Granted);
-            Box::pin(async { MessageAlertPermission::Granted })
+            let permission = match self.permission.get() {
+                MessageAlertPermission::Requestable => MessageAlertPermission::Granted,
+                permission => permission,
+            };
+            self.permission.set(permission);
+            Box::pin(async move { permission })
         }
 
         fn show(&self) {
@@ -6785,13 +6789,41 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     })
     .unwrap();
     cx.run_until_parked();
+    backend.fail_next_save.set(true);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("toggle-message-alerts", cx);
     })
     .unwrap();
     cx.run_until_parked();
-    assert_eq!(backend.requests.get(), 1);
+    backend.permission.set(MessageAlertPermission::Blocked);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("toggle-message-alerts").label(),
+            Some("Try again")
+        );
+        window.click("toggle-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!backend.preferences.borrow().contains_key(&first));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("message-alert-setting-status").label(),
+            Some("Notifications are blocked in your device or browser settings.")
+        );
+    })
+    .unwrap();
+    backend.permission.set(MessageAlertPermission::Requestable);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("toggle-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(backend.requests.get(), 3);
     assert_eq!(
         backend.preferences.borrow().get(&first).map(|p| p.enabled),
         Some(true)
@@ -6893,6 +6925,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     })
     .unwrap();
     cx.run_until_parked();
+    let before_custom = chrono::Utc::now().timestamp();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.input("0", cx);
@@ -6901,13 +6934,31 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         window.find("notification-schedule-error");
         window.press("backspace", cx);
         window.input("90", cx);
+        backend.fail_next_save.set(true);
         window.click("save-notification-schedule", cx);
     })
     .unwrap();
     cx.run_until_parked();
-    assert!(backend.preferences.borrow()[&first].paused_until.is_some());
+    assert_eq!(
+        backend.preferences.borrow()[&first].paused_until,
+        Some(i64::MAX)
+    );
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        assert_eq!(
+            window.find("notification-schedule-error").label(),
+            Some("Could not save your notification choice. Try again.")
+        );
+        window.click("save-notification-schedule", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let after_custom = chrono::Utc::now().timestamp();
+    let deadline = backend.preferences.borrow()[&first].paused_until.unwrap();
+    assert!((before_custom + 90 * 60..=after_custom + 90 * 60).contains(&deadline));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("notification-schedule").is_none());
         open_account_menu(window, cx);
         choose_alert_menu("Paused", "Notification settings", window, cx);
     })
@@ -6964,7 +7015,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     assert!(!backend.preferences.borrow()[&first].enabled);
     assert!(backend.preferences.borrow()[&second].enabled);
     assert!(backend.preferences.borrow()[&second].paused_until.is_none());
-    assert_eq!(backend.requests.get(), 1);
+    assert_eq!(backend.requests.get(), 3);
 
     backend
         .refreshed_permission

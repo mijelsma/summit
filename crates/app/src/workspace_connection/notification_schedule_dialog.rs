@@ -1,9 +1,9 @@
 use chrono::{Local, NaiveTime, Timelike as _};
 use gpui_kit::{
-    AnyElement, Context, Entity, Focusable, IntoElement, Render, Role, SharedString,
+    AnyElement, Context, Entity, Focusable, IntoElement, Render, Role, SharedString, Subscription,
     TestSupportExt as _, Window,
     component::{
-        ActiveTheme as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
         input::{Input, InputState},
     },
@@ -72,6 +72,8 @@ struct NotificationScheduleDialog {
     account: AuthenticatedAccount,
     inputs: ScheduleInputs,
     error: Option<&'static str>,
+    pending: bool,
+    _alert_updates: Subscription,
 }
 
 impl WorkspaceConnection {
@@ -135,18 +137,47 @@ impl WorkspaceConnection {
         }
         let focus = inputs.first().read(cx).focus_handle(cx);
         let connection = cx.entity();
-        let form = cx.new(|_| NotificationScheduleDialog {
-            connection,
-            account,
-            inputs,
-            error: None,
+        let form = cx.new(|cx| {
+            let alert_updates = cx.observe_in(
+                &connection,
+                window,
+                |form: &mut NotificationScheduleDialog, connection, window, cx| {
+                    let state = connection.read(cx);
+                    if state.managed_account() != Some(&form.account) {
+                        window.close_dialog(cx);
+                    } else if form.pending && !state.message_alert_change_pending() {
+                        form.pending = false;
+                        if state.failed_message_alert_change().is_some() {
+                            form.error =
+                                Some("Could not save your notification choice. Try again.");
+                            cx.notify();
+                        } else {
+                            window.close_dialog(cx);
+                        }
+                    }
+                },
+            );
+            NotificationScheduleDialog {
+                connection,
+                account,
+                inputs,
+                error: None,
+                pending: false,
+                _alert_updates: alert_updates,
+            }
         });
         window.open_dialog(cx, move |dialog, window, _| {
             let confirm = form.clone();
+            let cancel = form.clone();
             dialog
                 .title(title)
+                .overlay_closable(false)
+                .on_cancel(move |_, _, cx| !cancel.read(cx).pending)
                 .max_w(window.viewport_size().width - px(space::XL))
-                .on_ok(move |_, _, cx| confirm.update(cx, |form, cx| form.submit(cx)))
+                .on_ok(move |_, _, cx| {
+                    confirm.update(cx, |form, cx| form.submit(cx));
+                    false
+                })
                 .child(form.clone())
         });
         focus.focus(window, cx);
@@ -154,23 +185,29 @@ impl WorkspaceConnection {
 }
 
 impl NotificationScheduleDialog {
-    fn submit(&mut self, cx: &mut Context<Self>) -> bool {
-        let change = match self.inputs.change(cx) {
-            Ok(change) => change,
-            Err(error) => {
-                self.error = Some(error);
-                cx.notify();
-                return false;
-            }
-        };
-        if self.connection.update(cx, |state, cx| {
-            state.change_message_alerts(&self.account, change, cx)
-        }) {
-            return true;
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        if self.pending {
+            return;
         }
-        self.error = Some("Could not change notifications for this account.");
+        let state = self.connection.read(cx);
+        let change = match state.failed_message_alert_change() {
+            Some(_) if state.failed_pause_expired() => {
+                Err("The unsaved pause expired. Discard it in the Notifications menu.")
+            }
+            Some(change) => Ok(change),
+            None => self.inputs.change(cx),
+        };
+        match change {
+            Ok(change) => {
+                self.pending = self.connection.update(cx, |state, cx| {
+                    state.change_message_alerts(&self.account, change, cx)
+                });
+                self.error =
+                    (!self.pending).then_some("Could not change notifications for this account.");
+            }
+            Err(error) => self.error = Some(error),
+        }
         cx.notify();
-        false
     }
 }
 
@@ -189,6 +226,11 @@ impl Render for NotificationScheduleDialog {
                 "Save hours",
             ),
         };
+        let failed = self
+            .connection
+            .read(cx)
+            .failed_message_alert_change()
+            .is_some();
         div()
             .id("notification-schedule")
             .test_support()
@@ -213,17 +255,21 @@ impl Render for NotificationScheduleDialog {
                     .child(
                         Button::new("cancel-notification-schedule")
                             .label("Cancel")
+                            .disabled(self.pending)
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         Button::new("save-notification-schedule")
                             .primary()
-                            .label(submit)
-                            .on_click(cx.listener(|form, _, window, cx| {
-                                if form.submit(cx) {
-                                    window.close_dialog(cx);
-                                }
-                            })),
+                            .label(if self.pending {
+                                "Saving…"
+                            } else if failed {
+                                "Try again"
+                            } else {
+                                submit
+                            })
+                            .disabled(self.pending)
+                            .on_click(cx.listener(|form, _, _, cx| form.submit(cx))),
                     ),
             )
     }

@@ -70,7 +70,15 @@ impl WorkspaceConnection {
                 });
             })
         };
-        if let Some(failed) = state.failed_message_alert_change() {
+        if state.failed_pause_expired() {
+            let account = account.clone();
+            let connection = connection.clone();
+            menu = menu.item(PopupMenuItem::new("Discard expired pause").on_click(
+                move |_, _, cx| {
+                    connection.update(cx, |state, cx| state.discard_expired_pause(&account, cx));
+                },
+            ));
+        } else if let Some(failed) = state.failed_message_alert_change() {
             menu = menu.item(change_item("Retry notification change", failed));
         } else if paused {
             menu = menu.item(change_item(
