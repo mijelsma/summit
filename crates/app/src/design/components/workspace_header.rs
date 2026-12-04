@@ -25,8 +25,7 @@ pub(crate) fn workspace_header(
     heading: WorkspaceHeading,
     narrow: bool,
     navigation_control: Option<AnyElement>,
-    search_control: Option<AnyElement>,
-    notification_control: Option<AnyElement>,
+    actions: impl IntoIterator<Item = AnyElement>,
     palette: Palette,
 ) -> impl IntoElement {
     let conversation = matches!(heading, WorkspaceHeading::Conversation { .. });
@@ -117,7 +116,6 @@ pub(crate) fn workspace_header(
                         .child(Icon::new(IconName::Users).small())
                         .child(count.to_string())
                 }))
-                .children(notification_control)
-                .children(search_control),
+                .children(actions),
         )
 }

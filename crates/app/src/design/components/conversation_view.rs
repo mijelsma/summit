@@ -28,58 +28,80 @@ impl ConversationView {
 
     pub(crate) fn tabs(
         self,
+        compact: bool,
         palette: Palette,
         select: impl Fn(Self, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
     ) -> impl IntoElement {
+        let tabs = [
+            (
+                Some(Self::Messages),
+                "conversation-messages-tab",
+                "Messages",
+                IconName::MessageSquare,
+            ),
+            (
+                None,
+                "conversation-files-tab",
+                "Files and links",
+                IconName::Files,
+            ),
+            (
+                None,
+                "conversation-bookmarks-tab",
+                "Bookmarks",
+                IconName::Bookmark,
+            ),
+            (None, "conversation-pins-tab", "Pins", IconName::Pin),
+            (
+                Some(Self::Details),
+                "conversation-details-tab",
+                "Details",
+                IconName::FileText,
+            ),
+        ];
         Tabs::new("conversation-views")
             .h(px(dimension::CONVERSATION_TABS))
             .flex()
             .flex_shrink_0()
-            .px(px(space::LG))
+            .px(px(if compact { space::XS } else { space::LG }))
             .gap(px(space::XS))
             .border_b_1()
             .border_color(rgb(palette.border))
             .children(
-                [
-                    (
-                        Self::Messages,
-                        "conversation-messages-tab",
-                        IconName::MessageSquare,
-                    ),
-                    (
-                        Self::Details,
-                        "conversation-details-tab",
-                        IconName::FileText,
-                    ),
-                ]
-                .into_iter()
-                .enumerate()
-                .map(move |(index, (view, id, icon))| {
-                    let select = select.clone();
-                    let selected = self == view;
-                    Tab::new(id)
-                        .accessibility_label(view.label())
-                        .set_position(index + 1, 2)
-                        .selected(selected)
-                        .relative()
-                        .h_full()
-                        .px(px(space::MD))
-                        .gap(px(space::SM))
-                        .border_2()
-                        .border_color(transparent_black())
-                        .rounded_t(px(radius::SM))
-                        .text_size(px(typography::META))
-                        .text_color(rgb(if selected {
-                            palette.text
-                        } else {
-                            palette.text_muted
-                        }))
-                        .when(selected, |tab| tab.font_weight(FontWeight::SEMIBOLD))
-                        .hover(|style| style.bg(rgb(palette.surface_hover)))
-                        .focus_visible(|style| style.border_color(rgb(palette.tab_indicator)))
-                        .child(Icon::new(icon).small())
-                        .child(view.label())
-                        .when(selected, |tab| {
+                tabs.into_iter()
+                    .enumerate()
+                    .map(move |(index, (view, id, label, icon))| {
+                        let select = select.clone();
+                        let selected = view == Some(self);
+                        let tab = Tab::new(id)
+                            .accessibility_label(label)
+                            .set_position(index + 1, tabs.len())
+                            .selected(selected)
+                            .disabled(view.is_none())
+                            .relative()
+                            .h_full()
+                            .px(px(if compact { 0. } else { space::MD }))
+                            .gap(px(space::SM))
+                            .border_2()
+                            .border_color(transparent_black())
+                            .rounded_t(px(radius::SM))
+                            .text_size(px(typography::META))
+                            .text_color(rgb(if selected {
+                                palette.text
+                            } else {
+                                palette.text_muted
+                            }))
+                            .when(selected, |tab| tab.font_weight(FontWeight::SEMIBOLD))
+                            .when_some(view, |tab, view| {
+                                tab.hover(|style| style.bg(rgb(palette.surface_hover)))
+                                    .on_click(move |event, window, cx| {
+                                        select(view, event, window, cx)
+                                    })
+                            })
+                            .focus_visible(|style| style.border_color(rgb(palette.tab_indicator)))
+                            .when(!compact, |tab| tab.child(Icon::new(icon).small()))
+                            .child(label);
+                        tab.when(selected, |tab| {
                             tab.child(
                                 div()
                                     .absolute()
@@ -90,8 +112,7 @@ impl ConversationView {
                                     .bg(rgb(palette.tab_indicator)),
                             )
                         })
-                        .on_click(move |event, window, cx| select(view, event, window, cx))
-                }),
+                    }),
             )
     }
 }
