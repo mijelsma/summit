@@ -72,7 +72,7 @@ pub(crate) struct WorkspaceConnection {
     _verification_scope: Option<Subscription>,
     message_alerts: Option<MessageAlerts>,
     _message_alert_account: Option<Subscription>,
-    suspended_account: Option<AuthenticatedAccount>,
+    session_before_add: Option<AccountSessionState>,
 }
 
 impl WorkspaceConnection {
@@ -162,20 +162,24 @@ impl WorkspaceConnection {
             _verification_scope: verification_scope,
             message_alerts: message_alerts.map(MessageAlerts::new),
             _message_alert_account: message_alert_account,
-            suspended_account: None,
+            session_before_add: None,
         }
     }
 
     pub(crate) fn authenticated_account(&self) -> Option<&AuthenticatedAccount> {
-        match &self.account_session_state {
+        let session = self
+            .session_before_add
+            .as_ref()
+            .unwrap_or(&self.account_session_state);
+        match session {
             AccountSessionState::Authenticated(account)
             | AccountSessionState::SignOutFailed(account, _) => Some(account),
-            _ => self.suspended_account.as_ref(),
+            _ => None,
         }
     }
 
     pub(crate) fn adding_account(&self) -> bool {
-        self.suspended_account.is_some()
+        self.session_before_add.is_some()
     }
 
     fn managed_account(&self) -> Option<&AuthenticatedAccount> {
@@ -332,7 +336,7 @@ impl WorkspaceConnection {
                 let close_add_workspace = if matches!(result, AccountSessionState::Authenticated(_))
                 {
                     connection.refresh_saved_accounts(cx);
-                    connection.suspended_account.take().is_some()
+                    connection.session_before_add.take().is_some()
                 } else {
                     false
                 };
@@ -396,7 +400,7 @@ impl WorkspaceConnection {
     fn password_homeserver(&self) -> Option<&str> {
         // Adding a workspace uses the browser when the homeserver offers SSO.
         // Password-only homeservers still provide their supported sign-in path.
-        if self.suspended_account.is_some() && self.sso_methods().is_some() {
+        if self.adding_account() && self.sso_methods().is_some() {
             return None;
         }
         match &self.homeserver_state {

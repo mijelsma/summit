@@ -296,15 +296,11 @@ impl WorkspaceConnection {
         };
         let return_focus = return_focus.unwrap_or_else(|| switcher.focus.clone());
         switcher.activation_failed = false;
-        if let Some(account) = self.authenticated_account().cloned() {
-            self.suspended_account = Some(account);
-            self.cancel_sign_in();
-            self.homeserver_state = HomeserverConnectionState::Idle;
-            self.homeserver_input
-                .update(cx, |input, cx| input.set_value("", window, cx));
-            return_focus.focus(window, cx);
-            self.open_add_workspace_dialog(window, cx);
-        }
+        // Keep the current workspace visible beneath the form until sign-in succeeds.
+        self.session_before_add = Some(self.account_session_state.clone());
+        self.reset_add_workspace_form(window, cx);
+        return_focus.focus(window, cx);
+        self.open_add_workspace_dialog(window, cx);
         let input_focus = self.homeserver_input.read(cx).focus_handle(cx);
         window.defer(cx, move |window, cx| input_focus.focus(window, cx));
         cx.notify();
@@ -339,19 +335,25 @@ impl WorkspaceConnection {
     }
 
     fn cancel_add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(account) = self.suspended_account.take() else {
+        let Some(previous_session) = self.session_before_add.take() else {
             return;
         };
+        self.reset_add_workspace_form(window, cx);
+        self.account_session_state = previous_session;
+        cx.notify();
+    }
+
+    fn reset_add_workspace_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_sign_in();
         self.homeserver_request = None;
         self.homeserver_request_id = self.homeserver_request_id.wrapping_add(1);
         self.homeserver_state = HomeserverConnectionState::Idle;
+        self.homeserver_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
         self.username_input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.password_input
             .update(cx, |input, cx| input.set_value("", window, cx));
-        self.account_session_state = AccountSessionState::Authenticated(account);
-        cx.notify();
     }
 }
 

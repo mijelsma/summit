@@ -1606,8 +1606,28 @@ fn signs_in_with_a_masked_password_on_desktop_and_narrow_layouts(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContext) {
-    for (width, named) in [(1180., true), (620., false)] {
+    for (width, restored, use_dialog) in [
+        (1180., true, true),
+        (1180., false, true),
+        (620., false, true),
+        (620., false, false),
+    ] {
         cx.update(gpui_kit::init);
+        let narrow = width == 620.;
+        let open_add_dialog = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+            if narrow {
+                window.click("open-channel-navigation", cx);
+                window.render_frame(cx);
+            }
+            open_account_picker(window, cx);
+            let add = window
+                .find_by_label("Add workspace")
+                .path()
+                .last()
+                .unwrap()
+                .clone();
+            window.click(add, cx);
+        };
         let cancelled = Rc::new(Cell::new(false));
         let signal = DropSignal(cancelled.clone());
         let new_account =
@@ -1624,7 +1644,7 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
             attempts: RefCell::new(attempts.into_iter().collect()),
             requests: RefCell::default(),
         });
-        let providers = named
+        let providers = use_dialog
             .then(|| SignInProvider::new("oidc-gitlab".into(), "GitLab".into()))
             .into_iter()
             .collect();
@@ -1632,22 +1652,25 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
             "https://matrix.example.org/".into(),
             vec!["v1.11".into()],
         )
-        .with_sign_in_capabilities(SignInCapabilities::new(named, true, providers, false));
+        .with_sign_in_capabilities(SignInCapabilities::new(use_dialog, true, providers, false));
         let (window, _) = cx.update(|cx| {
             gpui_kit::open_window(window_options(width, 780.), cx, |window, cx| {
                 cx.new(|cx| {
                     let mut services = AccountSessionServices::new(
                         fixed_authenticator(Ok(authenticated_account())),
-                        fixed_session_restorer(Ok(named.then(authenticated_account))),
+                        fixed_session_restorer(Ok(restored.then(authenticated_account))),
                         no_session_sign_out(),
                         no_local_matrix_data(),
                         None,
                         Some(adapter.clone()),
                     );
-                    if named {
+                    if use_dialog {
                         services =
                             services.with_account_directory(Rc::new(FixtureAccountDirectory {
-                                accounts: vec![authenticated_account()],
+                                accounts: restored
+                                    .then(authenticated_account)
+                                    .into_iter()
+                                    .collect(),
                                 fail_next: Cell::new(false),
                             }));
                     }
@@ -1666,30 +1689,31 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
         cx.run_until_parked();
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            if named {
-                assert!(window.try_find("homeserver-check").is_none());
-                open_account_picker(window, cx);
-                let add = window
-                    .find_by_label("Add workspace")
-                    .path()
-                    .last()
-                    .unwrap()
-                    .clone();
-                window.click(add, cx);
+            assert_eq!(window.try_find("homeserver-check").is_none(), restored);
+            if use_dialog {
+                open_add_dialog(window, cx);
             }
         })
-        .expect("open the add workspace dialog when signed in");
+        .expect("open the add workspace dialog from the switcher");
         cx.run_until_parked();
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.try_find("dialog-0").is_some(), named);
+            assert_eq!(window.try_find("dialog-0").is_some(), use_dialog);
+            assert_eq!(window.find_all("homeserver-input").len(), 1);
+            if use_dialog {
+                assert_eq!(
+                    window.find_by_label("Matrix homeserver").focused(),
+                    Some(true)
+                );
+                window.input("matrix.example.org", cx);
+            }
             window.click("homeserver-check", cx);
         })
         .expect("discover SSO methods");
         cx.run_until_parked();
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            let label = if named {
+            let label = if use_dialog {
                 "Continue with GitLab"
             } else {
                 "Continue in browser"
@@ -1708,7 +1732,7 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
         assert!(!cancelled.get());
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            if named {
+            if use_dialog {
                 window.press("escape", cx);
             } else {
                 window.click("matrix-cancel-sso", cx);
@@ -1721,19 +1745,26 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
         assert!(cancelled.get());
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            if named {
+            if use_dialog {
                 assert!(window.try_find("dialog-0").is_none());
-                open_account_picker(window, cx);
-                window.press("down", cx);
-                window.press("down", cx);
-                window.press("enter", cx);
+                let trigger = if narrow {
+                    "open-channel-navigation"
+                } else {
+                    "workspace-switcher"
+                };
+                assert_eq!(window.find(trigger).focused(), Some(true));
+                if !restored {
+                    assert_eq!(window.find_by_label("Matrix homeserver").value(), Some(""));
+                }
+                open_add_dialog(window, cx);
             }
         })
         .unwrap();
         cx.run_until_parked();
-        if named {
+        if use_dialog {
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
+                assert_eq!(window.find_by_label("Matrix homeserver").value(), Some(""));
                 window.click("homeserver-check", cx);
             })
             .unwrap();
@@ -1750,7 +1781,11 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
             assert!(window.try_find("account-session").is_none());
             assert!(window.find_all(("matrix-sso-sign-in", 0usize)).is_empty());
             assert!(window.try_find("dialog-0").is_none());
-            if named {
+            if use_dialog {
+                if narrow {
+                    window.click("open-channel-navigation", cx);
+                    window.render_frame(cx);
+                }
                 open_account_picker(window, cx);
                 window.find_by_label(&format!(
                     "{} · {}",
@@ -1766,7 +1801,7 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
             requests
                 .iter()
                 .all(|(host, provider)| host == "https://matrix.example.org/"
-                    && provider.as_deref() == named.then_some("oidc-gitlab"))
+                    && provider.as_deref() == use_dialog.then_some("oidc-gitlab"))
         );
     }
 }
