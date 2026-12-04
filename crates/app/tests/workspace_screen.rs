@@ -53,9 +53,9 @@ use matrix_workspace_core::{
     SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture, SavedAccountsFuture,
     SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, SessionRestoreError,
     SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt, SignInCapabilities,
-    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInFuture,
-    SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji,
-    WorkspaceSnapshot,
+    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInError,
+    SsoSignInFuture, SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture,
+    VerificationEmoji, WorkspaceSnapshot,
 };
 
 #[gpui_kit::test]
@@ -1614,20 +1614,6 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
     ] {
         cx.update(gpui_kit::init);
         let narrow = width == 620.;
-        let open_add_dialog = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
-            if narrow {
-                window.click("open-channel-navigation", cx);
-                window.render_frame(cx);
-            }
-            open_account_picker(window, cx);
-            let add = window
-                .find_by_label("Add workspace")
-                .path()
-                .last()
-                .unwrap()
-                .clone();
-            window.click(add, cx);
-        };
         let cancelled = Rc::new(Cell::new(false));
         let signal = DropSignal(cancelled.clone());
         let new_account =
@@ -1706,7 +1692,7 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
             window.render_frame(cx);
             assert_eq!(window.try_find("homeserver-check").is_none(), restored);
             if use_dialog {
-                open_add_dialog(window, cx);
+                choose_add_workspace(window, cx);
             }
         })
         .expect("open the add workspace dialog from the switcher");
@@ -1772,7 +1758,7 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
                 if !restored {
                     assert_eq!(window.find_by_label("Matrix homeserver").value(), Some(""));
                 }
-                open_add_dialog(window, cx);
+                choose_add_workspace(window, cx);
             }
         })
         .unwrap();
@@ -1844,6 +1830,101 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
                     && provider.as_deref() == use_dialog.then_some("oidc-gitlab"))
         );
     }
+}
+
+#[gpui_kit::test]
+fn revokes_the_sso_handoff_before_dismissing_the_dialog(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let callback_pending = Rc::new(Cell::new(true));
+    let can_revoke = Rc::new(Cell::new(false));
+    let handoff = {
+        let callback_pending = callback_pending.clone();
+        let can_revoke = can_revoke.clone();
+        SsoSignInOutcome::Redirecting(Box::new(move || {
+            if !can_revoke.get() {
+                return Err(SsoSignInError::CallbackUnavailable);
+            }
+            callback_pending.set(false);
+            Ok(())
+        }))
+    };
+    let redirect = Box::pin(async { Ok(handoff) }) as SsoSignInFuture;
+    let adapter = Rc::new(SsoFixture {
+        attempts: RefCell::new(VecDeque::from([redirect])),
+        requests: RefCell::default(),
+        attempt: RefCell::default(),
+    });
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(window_options(1180., 780.), cx, |window, cx| {
+            cx.new(|cx| {
+                let services = AccountSessionServices::new(
+                    fixed_authenticator(Ok(authenticated_account())),
+                    no_session_restorer(),
+                    no_session_sign_out(),
+                    no_local_matrix_data(),
+                    None,
+                    Some(adapter.clone()),
+                )
+                .with_account_directory(Rc::new(FixtureAccountDirectory {
+                    accounts: Vec::new(),
+                    fail_next: Cell::new(false),
+                }));
+                WorkspaceScreen::new(
+                    demo_presentation(),
+                    fixed_discovery(Ok(discovery_result())),
+                    services,
+                    Rc::new(TestAppearanceStore::default()),
+                    window,
+                    cx,
+                )
+            })
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        choose_add_workspace(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("homeserver-check", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("matrix-sso-sign-in", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(adapter.attempt.borrow().as_ref().unwrap().try_commit());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(callback_pending.get());
+        assert!(window.has_active_dialog(cx));
+        window.find_by_label("Browser sign-in is still active. Try Cancel again.");
+
+        can_revoke.set(true);
+        window.click("cancel-add-account", cx);
+        window.render_frame(cx);
+        assert!(!callback_pending.get());
+        assert!(!window.has_active_dialog(cx));
+        assert_eq!(window.find("workspace-switcher").focused(), Some(true));
+        choose_add_workspace(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.has_active_dialog(cx));
+        assert_eq!(window.find_by_label("Matrix homeserver").value(), Some(""));
+    })
+    .unwrap();
 }
 
 struct SsoFixture {
@@ -6057,6 +6138,21 @@ fn open_account_picker(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
     window.render_frame(cx);
     assert_eq!(window.find_all_by_label("Add workspace").len(), 1);
     assert!(window.find_all_by_label("Sign out").is_empty());
+}
+
+fn choose_add_workspace(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    if window.try_find("workspace-switcher").is_none() {
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+    }
+    open_account_picker(window, cx);
+    let add = window
+        .find_by_label("Add workspace")
+        .path()
+        .last()
+        .unwrap()
+        .clone();
+    window.click(add, cx);
 }
 
 fn open_account_menu(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {

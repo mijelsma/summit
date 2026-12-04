@@ -63,13 +63,25 @@ impl SsoAuthenticator for MatrixAccountSession {
             storage
                 .set_item(PENDING_KEY, &serialized)
                 .map_err(|_| SsoSignInError::CallbackUnavailable)?;
+            // A canceled navigation may leave this page active. Revoke only its
+            // own handoff so an old page cannot clear a newer sign-in.
+            let cancel = move || {
+                let current = storage
+                    .get_item(PENDING_KEY)
+                    .map_err(|_| SsoSignInError::CallbackUnavailable)?
+                    .map(Zeroizing::new);
+                if current.as_deref() == Some(&*serialized) {
+                    storage
+                        .remove_item(PENDING_KEY)
+                        .map_err(|_| SsoSignInError::CallbackUnavailable)?;
+                }
+                Ok(())
+            };
             if window.location().replace(&url).is_err() {
-                storage
-                    .remove_item(PENDING_KEY)
-                    .map_err(|_| SsoSignInError::CallbackUnavailable)?;
+                cancel()?;
                 return Err(SsoSignInError::BrowserUnavailable);
             }
-            Ok(SsoSignInOutcome::Redirecting)
+            Ok(SsoSignInOutcome::Redirecting(Box::new(cancel)))
         };
         run_sdk_operation(operation, SsoSignInError::BrowserUnavailable)
     }

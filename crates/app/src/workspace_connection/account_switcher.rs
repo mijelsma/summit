@@ -340,7 +340,7 @@ impl WorkspaceConnection {
         let Some(previous_session) = self.session_before_add.clone() else {
             return false;
         };
-        if !self.cancel_sign_in() {
+        if !self.cancel_sign_in(cx) {
             return false;
         }
         self.session_before_add = None;

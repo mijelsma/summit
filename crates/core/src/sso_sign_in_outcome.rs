@@ -1,7 +1,9 @@
-use crate::AuthenticatedAccount;
+use crate::{AuthenticatedAccount, SsoSignInError};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// Revokes a browser handoff if the initiating page remains open.
+pub type CancelSsoRedirect = Box<dyn Fn() -> Result<(), SsoSignInError>>;
+
 pub enum SsoSignInOutcome {
     Authenticated(AuthenticatedAccount),
-    Redirecting,
+    Redirecting(CancelSsoRedirect),
 }

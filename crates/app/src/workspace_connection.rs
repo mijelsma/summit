@@ -21,9 +21,10 @@ use gpui_kit::{
     px, rgb,
 };
 use matrix_workspace_core::{
-    AccountDevices, AccountProfile, AuthenticatedAccount, DeviceVerifier, HomeserverDiscovery,
-    LocalMatrixData, PasswordAuthenticator, PasswordSignInError, PasswordSignInRequest,
-    SessionSignOut, SignInAttempt, SignInProvider, SsoAuthenticator, SsoSignInOutcome,
+    AccountDevices, AccountProfile, AuthenticatedAccount, CancelSsoRedirect, DeviceVerifier,
+    HomeserverDiscovery, LocalMatrixData, PasswordAuthenticator, PasswordSignInError,
+    PasswordSignInRequest, SessionSignOut, SignInAttempt, SignInProvider, SsoAuthenticator,
+    SsoSignInOutcome,
 };
 
 use crate::{
@@ -42,9 +43,17 @@ use account_switcher::AccountSwitcher;
 use incoming_verifications::IncomingVerifications;
 use message_alerts::MessageAlerts;
 
-struct PendingSignIn {
-    attempt: SignInAttempt,
-    _task: Task<()>,
+enum PendingSignIn {
+    Authenticating {
+        attempt: SignInAttempt,
+        _task: Task<()>,
+    },
+    BrowserRedirect(CancelSsoRedirect),
+}
+
+enum SignInResult {
+    Session(AccountSessionState),
+    BrowserRedirect(CancelSsoRedirect),
 }
 
 pub(crate) struct WorkspaceConnection {
@@ -201,7 +210,7 @@ impl WorkspaceConnection {
     }
 
     fn connect_homeserver(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.cancel_sign_in() {
+        if !self.cancel_sign_in(cx) {
             return;
         }
         self.username_input
@@ -229,10 +238,20 @@ impl WorkspaceConnection {
         }));
     }
 
-    fn cancel_sign_in(&mut self) -> bool {
-        if let Some(request) = &self.sign_in_request
-            && !request.attempt.try_cancel()
-        {
+    fn cancel_sign_in(&mut self, cx: &mut Context<Self>) -> bool {
+        let cancelled = match &self.sign_in_request {
+            Some(PendingSignIn::Authenticating { attempt, .. }) => attempt.try_cancel(),
+            Some(PendingSignIn::BrowserRedirect(cancel)) => match cancel() {
+                Ok(()) => true,
+                Err(_) => {
+                    self.account_session_state = AccountSessionState::SsoRedirectCancellationFailed;
+                    cx.notify();
+                    false
+                }
+            },
+            None => true,
+        };
+        if !cancelled {
             return false;
         }
         self.sign_in_request_id = self.sign_in_request_id.wrapping_add(1);
@@ -276,10 +295,10 @@ impl WorkspaceConnection {
             AccountSessionState::SigningIn,
             attempt,
             async move {
-                match authenticator.authenticate(request).await {
+                SignInResult::Session(match authenticator.authenticate(request).await {
                     Ok(account) => AccountSessionState::Authenticated(account),
                     Err(error) => AccountSessionState::PasswordFailed(error),
-                }
+                })
             },
             window,
             cx,
@@ -317,16 +336,19 @@ impl WorkspaceConnection {
             AccountSessionState::SigningInWithSso,
             attempt,
             async move {
-                match authenticator
+                let result = match authenticator
                     .authenticate_sso(homeserver, provider_id, browser_attempt)
                     .await
                 {
                     Ok(SsoSignInOutcome::Authenticated(account)) => {
                         AccountSessionState::Authenticated(account)
                     }
-                    Ok(SsoSignInOutcome::Redirecting) => AccountSessionState::SigningInWithSso,
+                    Ok(SsoSignInOutcome::Redirecting(cancel)) => {
+                        return SignInResult::BrowserRedirect(cancel);
+                    }
                     Err(error) => AccountSessionState::SsoFailed(error),
-                }
+                };
+                SignInResult::Session(result)
             },
             window,
             cx,
@@ -337,7 +359,7 @@ impl WorkspaceConnection {
         &mut self,
         pending: AccountSessionState,
         attempt: SignInAttempt,
-        operation: impl Future<Output = AccountSessionState> + 'static,
+        operation: impl Future<Output = SignInResult> + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -351,10 +373,14 @@ impl WorkspaceConnection {
                 if connection.sign_in_request_id != request_id {
                     return;
                 }
-                // A browser redirect still owns sign-in until the document leaves.
-                if result != AccountSessionState::SigningInWithSso {
-                    connection.sign_in_request = None;
-                }
+                let result = match result {
+                    SignInResult::Session(result) => result,
+                    SignInResult::BrowserRedirect(cancel) => {
+                        connection.sign_in_request = Some(PendingSignIn::BrowserRedirect(cancel));
+                        return;
+                    }
+                };
+                connection.sign_in_request = None;
                 let close_add_workspace = if matches!(result, AccountSessionState::Authenticated(_))
                 {
                     connection.refresh_saved_accounts(cx);
@@ -369,7 +395,7 @@ impl WorkspaceConnection {
                 cx.notify();
             });
         });
-        self.sign_in_request = Some(PendingSignIn {
+        self.sign_in_request = Some(PendingSignIn::Authenticating {
             attempt,
             _task: task,
         });
@@ -489,8 +515,8 @@ impl Render for WorkspaceConnection {
         let entity = cx.entity();
         let on_cancel_sso = Rc::new(move |_: &mut Window, cx: &mut gpui_kit::App| {
             entity.update(cx, |connection, cx| {
-                if connection.account_session_state == AccountSessionState::SigningInWithSso
-                    && connection.cancel_sign_in()
+                if connection.account_session_state.has_pending_sso()
+                    && connection.cancel_sign_in(cx)
                 {
                     cx.notify();
                 }

@@ -252,7 +252,7 @@ pub use sign_out_error::SignOutError;
 pub use sign_out_outcome::SignOutOutcome;
 pub use sso_authenticator::{SsoAuthenticator, SsoSignInFuture};
 pub use sso_sign_in_error::SsoSignInError;
-pub use sso_sign_in_outcome::SsoSignInOutcome;
+pub use sso_sign_in_outcome::{CancelSsoRedirect, SsoSignInOutcome};
 pub use typing_notice_error::TypingNoticeError;
 pub use verification_emoji::VerificationEmoji;
 pub use workspace_snapshot::WorkspaceSnapshot;

@@ -9,6 +9,7 @@ pub(crate) enum AccountSessionState {
     Restoring,
     SigningIn,
     SigningInWithSso,
+    SsoRedirectCancellationFailed,
     SigningOut,
     Authenticated(AuthenticatedAccount),
     SignedOut(SignOutOutcome),
@@ -16,4 +17,13 @@ pub(crate) enum AccountSessionState {
     PasswordFailed(PasswordSignInError),
     SsoFailed(SsoSignInError),
     RestoreFailed(SessionRestoreError),
+}
+
+impl AccountSessionState {
+    pub(crate) fn has_pending_sso(&self) -> bool {
+        matches!(
+            self,
+            Self::SigningInWithSso | Self::SsoRedirectCancellationFailed
+        )
+    }
 }

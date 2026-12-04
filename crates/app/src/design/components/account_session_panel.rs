@@ -62,7 +62,7 @@ pub fn account_session_panel(
         open_local_data: on_local_data,
     } = actions;
     let signing_in = state == AccountSessionState::SigningIn;
-    let waiting_for_browser = state == AccountSessionState::SigningInWithSso;
+    let waiting_for_browser = state.has_pending_sso();
     let sign_in_busy = signing_in || waiting_for_browser;
     let restoring = state == AccountSessionState::Restoring;
     let authenticated = matches!(
@@ -245,6 +245,9 @@ fn status_content(
         }
         AccountSessionState::SigningInWithSso => (
             "↻", "Complete sign-in in your browser…".into(), palette.accent,
+        ),
+        AccountSessionState::SsoRedirectCancellationFailed => (
+            "!", "Browser sign-in is still active. Try Cancel again.".into(), palette.danger,
         ),
         AccountSessionState::SigningOut => (
             "↻",

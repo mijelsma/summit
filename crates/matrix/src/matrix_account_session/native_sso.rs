@@ -39,9 +39,9 @@ impl SsoAuthenticator for MatrixAccountSession {
                 |url| open::that_detached(url).map_err(|_| SsoSignInError::BrowserUnavailable),
             )
             .await
-            .map(SsoSignInOutcome::Authenticated)
         };
-        run_sdk_operation(operation, SsoSignInError::SignInFailed)
+        let authenticate = run_sdk_operation(operation, SsoSignInError::SignInFailed);
+        Box::pin(async move { authenticate.await.map(SsoSignInOutcome::Authenticated) })
     }
 }
 
