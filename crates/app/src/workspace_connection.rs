@@ -449,9 +449,14 @@ impl WorkspaceConnection {
     }
 
     fn password_homeserver(&self) -> Option<&str> {
-        // Adding a workspace uses the browser when the homeserver offers SSO.
-        // Password-only homeservers still provide their supported sign-in path.
-        if self.sso_methods().is_some() {
+        let prefer_sso = self.sso_methods().is_some()
+            && !matches!(
+                self.account_session_state,
+                AccountSessionState::SsoFailed(_)
+                    | AccountSessionState::PasswordFailed(_)
+                    | AccountSessionState::SigningIn
+            );
+        if prefer_sso {
             return None;
         }
         match &self.homeserver_state {
@@ -578,16 +583,21 @@ impl Render for WorkspaceConnection {
                     palette,
                 ))
             })
-            .when(adding_account && password_sign_in_available, |pane| {
-                pane.child(
-                    div()
-                        .px(px(space::LG))
-                        .pt(px(space::SM))
-                        .text_size(px(typography::SECTION))
-                        .text_color(rgb(palette.text_muted))
-                        .child("Browser sign-in isn’t available here. Use your Matrix password."),
-                )
-            })
+            .when(
+                password_sign_in_available && sso_methods.is_none(),
+                |pane| {
+                    pane.child(
+                        div()
+                            .px(px(space::LG))
+                            .pt(px(space::SM))
+                            .text_size(px(typography::SECTION))
+                            .text_color(rgb(palette.text_muted))
+                            .child(
+                                "Browser sign-in isn’t available here. Use your Matrix password.",
+                            ),
+                    )
+                },
+            )
             .children(show_account_session.then(|| {
                 account_session_panel(
                     self.username_input.clone(),

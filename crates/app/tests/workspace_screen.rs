@@ -1860,6 +1860,81 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn offers_an_advertised_password_after_browser_sign_in_fails(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (authenticator, calls) = recording_authenticator(Ok(authenticated_account()));
+    let unavailable =
+        Box::pin(async { Err(SsoSignInError::BrowserUnavailable) }) as SsoSignInFuture;
+    let sso = Rc::new(SsoFixture {
+        attempts: RefCell::new(VecDeque::from([unavailable])),
+        requests: RefCell::default(),
+        attempt: RefCell::default(),
+    });
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(window_options(620., 780.), cx, |window, cx| {
+            cx.new(|cx| {
+                WorkspaceScreen::new(
+                    WorkspacePresentation::new(
+                        WorkspaceSnapshot::new("Matrix Workspace", vec![], None).unwrap(),
+                    ),
+                    fixed_discovery(Ok(discovery_result())),
+                    AccountSessionServices::new(
+                        authenticator,
+                        no_session_restorer(),
+                        no_session_sign_out(),
+                        no_local_matrix_data(),
+                        None,
+                        Some(sso),
+                    ),
+                    Rc::new(TestAppearanceStore::default()),
+                    window,
+                    cx,
+                )
+            })
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_workspace_sign_in(window, cx);
+        window.click("homeserver-check", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("matrix-password").is_none());
+        window.click(("matrix-sso-sign-in", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label(
+            "The sign-in page could not open. Check your default browser and try again",
+        );
+        window.click("matrix-username", cx);
+        window.input("alice", cx);
+        window.click("matrix-password", cx);
+        window.input("synthetic-test-password", cx);
+        window.click("matrix-password-sign-in", cx);
+        window.render_frame(cx);
+        window.find("matrix-password");
+        window.find_by_label("Signing in securely…");
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(calls.get(), 1);
+        assert!(!window.has_active_dialog(cx));
+        assert!(window.try_find("workspace-sign-in").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn can_dismiss_the_dialog_when_a_browser_handoff_expires(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let callback_eligible = Rc::new(Cell::new(true));

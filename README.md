@@ -59,8 +59,9 @@ build command.
 
 Select **Sign in** on the welcome screen to open the Matrix sign-in dialog.
 Enter your homeserver and select **Check server**. Summit offers the browser
-providers advertised by the homeserver, with a Matrix password available for
-password-only servers.
+providers advertised by the homeserver. A Matrix password is available on
+password-only servers and as a fallback after browser sign-in fails on servers
+that also support passwords.
 
 After signing in, use the sidebar for joined channels, direct messages, and
 groups. The workspace switcher lists your saved accounts. Its **Add workspace**
