@@ -249,8 +249,7 @@ impl Render for ComponentGallery {
                         },
                         is_narrow,
                         None,
-                        None,
-                        None,
+                        [],
                         palette,
                     ))
                     .child(

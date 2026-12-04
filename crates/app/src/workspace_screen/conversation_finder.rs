@@ -45,7 +45,6 @@ struct ConversationResults {
 
 pub(super) enum ConversationFinderTrigger {
     Sidebar,
-    ConversationHeader,
     TopBar,
 }
 
@@ -106,11 +105,6 @@ impl WorkspaceScreen {
                 scope.title(),
                 &self.conversation_finder_focus,
             ),
-            ConversationHeader => (
-                "header-conversation-search",
-                scope.title(),
-                &self.conversation_finder_focus,
-            ),
             TopBar => (
                 "top-bar-conversation-search",
                 "Search conversations",
@@ -122,38 +116,35 @@ impl WorkspaceScreen {
             .compact()
             .accessibility_label(label)
             .track_focus(focus)
-            .map(|button| match placement {
-                ConversationHeader => button.icon(IconName::Search),
-                Sidebar | TopBar => button
-                    .custom(
-                        ButtonCustomVariant::new(cx)
-                            .color(
-                                rgb(match placement {
-                                    TopBar => palette.nav_search,
-                                    _ => palette.nav_hover,
-                                })
-                                .into(),
-                            )
-                            .foreground(rgb(palette.nav_text).into())
-                            .hover(rgb(palette.nav_search).into())
-                            .active(rgb(palette.nav_hover).into()),
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .color(
+                        rgb(match placement {
+                            TopBar => palette.nav_search,
+                            Sidebar => palette.nav_hover,
+                        })
+                        .into(),
                     )
-                    .h(px(match placement {
-                        TopBar => dimension::WORKSPACE_TOP_BAR_ACTION,
-                        _ => dimension::HEADER_ACTION,
-                    }))
+                    .foreground(rgb(palette.nav_text).into())
+                    .hover(rgb(palette.nav_search).into())
+                    .active(rgb(palette.nav_hover).into()),
+            )
+            .h(px(match placement {
+                TopBar => dimension::WORKSPACE_TOP_BAR_ACTION,
+                Sidebar => dimension::HEADER_ACTION,
+            }))
+            .w_full()
+            .child(
+                div()
                     .w_full()
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(space::SM))
-                            .text_size(px(typography::META))
-                            .child(Icon::new(IconName::Search).size(px(typography::BODY)))
-                            .child(label),
-                    ),
-            })
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::SM))
+                    .text_size(px(typography::META))
+                    .child(Icon::new(IconName::Search).size(px(typography::BODY)))
+                    .child(div().min_w_0().truncate().child(label)),
+            )
             .on_click(cx.listener(move |screen, _, window, cx| {
                 action_focus.focus(window, cx);
                 screen.open_conversation_finder(scope, window, cx);
@@ -360,19 +351,7 @@ impl ListDelegate for ConversationResults {
         cx: &mut Context<ListState<Self>>,
     ) -> Task<()> {
         self.filter(query);
-        let results = cx.weak_entity();
-        window.defer(cx, move |window, cx| {
-            let _ = results.update(cx, |list, cx| {
-                // The list seeds keyboard selection from its previous layout. Apply
-                // the fresh results after that step, including the first match after
-                // a search with no results.
-                let first = list.delegate().first_index();
-                list.set_selected_index(first, window, cx);
-                cx.notify();
-            });
-        });
-        cx.notify();
-        Task::ready(())
+        select_first_search_result(|results| !results.matching.is_empty(), window, cx)
     }
 
     fn items_count(&self, _: usize, _: &App) -> usize {
@@ -437,4 +416,22 @@ impl ListDelegate for ConversationResults {
             .text_color(cx.theme().muted_foreground)
             .child(label)
     }
+}
+
+// Apply the fresh list selection after GPUI seeds it from the previous layout.
+pub(super) fn select_first_search_result<D: ListDelegate>(
+    has_matches: impl Fn(&D) -> bool + 'static,
+    window: &mut Window,
+    cx: &mut Context<ListState<D>>,
+) -> Task<()> {
+    let list = cx.weak_entity();
+    window.defer(cx, move |window, cx| {
+        let _ = list.update(cx, |list, cx| {
+            let first = has_matches(list.delegate()).then_some(IndexPath::default());
+            list.set_selected_index(first, window, cx);
+            cx.notify();
+        });
+    });
+    cx.notify();
+    Task::ready(())
 }

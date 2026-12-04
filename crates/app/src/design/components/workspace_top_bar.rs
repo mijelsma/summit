@@ -38,15 +38,15 @@ pub(crate) fn workspace_top_bar(
         palette.nav_muted
     });
     let background = rgb(palette.nav_rail);
-    let border = rgb(palette.nav_border);
     let surface = div().id("workspace-top-bar").test_support().flex_shrink_0();
 
     #[cfg(target_os = "macos")]
     let surface = surface.child(
         gpui_kit::component::TitleBar::new()
+            .h(px(dimension::WORKSPACE_TOP_BAR))
             .bg(background)
             .text_color(foreground)
-            .border_color(border)
+            .border_color(background)
             .child(contents),
     );
 
@@ -54,13 +54,11 @@ pub(crate) fn workspace_top_bar(
     // navigation on those platforms and in the browser, not a second title bar.
     #[cfg(not(target_os = "macos"))]
     let surface = surface
-        .h(gpui_kit::component::TITLE_BAR_HEIGHT)
+        .h(px(dimension::WORKSPACE_TOP_BAR))
         .flex()
         .items_center()
         .bg(background)
         .text_color(foreground)
-        .border_b_1()
-        .border_color(border)
         .child(contents);
 
     surface
