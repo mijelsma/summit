@@ -6,11 +6,9 @@ use matrix_workspace_core::{AuthenticatedAccount, DraftStorageError};
 use zeroize::Zeroizing;
 
 use crate::{
-    draft_cipher::{SEALED_DRAFT_LIMIT, draft_room_key},
-    session_catalog::SessionCatalog,
+    account_artifact::AccountArtifact, session_catalog::SessionCatalog,
     session_credential_storage::SessionCredentialStorage,
-    session_persistence_error::SessionPersistenceError,
-    session_record::SessionRecord,
+    session_persistence_error::SessionPersistenceError, session_record::SessionRecord,
 };
 
 trait BrowserSessionStorage {
@@ -75,7 +73,9 @@ impl BrowserSessionPersistence {
     pub(crate) async fn accounts(
         &self,
     ) -> Result<Vec<AuthenticatedAccount>, SessionPersistenceError> {
-        SessionCatalog::new(self).accounts()
+        let accounts = SessionCatalog::new(self).accounts()?;
+        let _ = self.remove_orphaned_thumbnails();
+        Ok(accounts)
     }
 
     pub(crate) async fn select(&self, account_id: String) -> Result<(), SessionPersistenceError> {
@@ -118,20 +118,29 @@ impl BrowserSessionPersistence {
         store_id: &str,
         room_id: &str,
     ) -> Result<Option<Vec<u8>>, DraftStorageError> {
-        let key = format!("{}{}", draft_prefix(store_id), draft_room_key(room_id));
-        let Some(value) = self
-            .storage
-            .load(&key)
-            .map_err(|_| DraftStorageError::Unavailable)?
-        else {
+        self.read_account_artifact(store_id, AccountArtifact::Draft(room_id))
+            .await
+            .map_err(|error| match error {
+                SessionPersistenceError::Corrupt => DraftStorageError::Corrupt,
+                _ => DraftStorageError::Unavailable,
+            })
+    }
+
+    pub(crate) async fn read_account_artifact(
+        &self,
+        store_id: &str,
+        artifact: AccountArtifact<'_>,
+    ) -> Result<Option<Vec<u8>>, SessionPersistenceError> {
+        let key = artifact_key(store_id, artifact);
+        let Some(value) = self.storage.load(&key)? else {
             return Ok(None);
         };
-        if value.len() > SEALED_DRAFT_LIMIT * 2 {
-            return Err(DraftStorageError::Corrupt);
+        if value.len() > artifact.byte_limit() * 2 {
+            return Err(SessionPersistenceError::Corrupt);
         }
         hex::decode(value)
             .map(Some)
-            .map_err(|_| DraftStorageError::Corrupt)
+            .map_err(|_| SessionPersistenceError::Corrupt)
     }
 
     pub(crate) async fn write_draft_bytes(
@@ -140,22 +149,41 @@ impl BrowserSessionPersistence {
         room_id: &str,
         bytes: Option<Vec<u8>>,
     ) -> Result<(), DraftStorageError> {
-        let current = self
-            .load_credentials(record.account_id())
-            .map_err(|_| DraftStorageError::Unavailable)?;
-        if current.is_none_or(|current| current.store_id() != record.store_id()) {
-            return Err(DraftStorageError::Unavailable);
+        self.write_account_artifact(record, AccountArtifact::Draft(room_id), bytes, || true)
+            .await
+            .map_err(|_| DraftStorageError::Unavailable)
+    }
+
+    pub(crate) async fn write_account_artifact(
+        &self,
+        record: &SessionRecord,
+        artifact: AccountArtifact<'_>,
+        bytes: Option<Vec<u8>>,
+        is_current: impl FnOnce() -> bool,
+    ) -> Result<(), SessionPersistenceError> {
+        if !is_current() {
+            return Ok(());
         }
-        let key = format!(
-            "{}{}",
-            draft_prefix(record.store_id()),
-            draft_room_key(room_id)
-        );
-        match bytes {
-            Some(bytes) => self.storage.save(&key, &hex::encode(bytes)),
-            None => self.storage.remove(&key),
+        let store_id_still_matches = || {
+            self.load_credentials(record.account_id()).map(|current| {
+                current.is_some_and(|current| current.store_id() == record.store_id())
+            })
+        };
+        if !store_id_still_matches()? {
+            return Err(SessionPersistenceError::Unavailable);
         }
-        .map_err(|_| DraftStorageError::Unavailable)
+        let key = artifact_key(record.store_id(), artifact);
+        let Some(bytes) = bytes else {
+            return self.storage.remove(&key);
+        };
+        self.storage.save(&key, &hex::encode(bytes))?;
+        // Another browser context can remove the account between the credential
+        // check and the synchronous storage write. Reap only the departed store's key.
+        if matches!(artifact, AccountArtifact::WorkspaceThumbnail) && !store_id_still_matches()? {
+            self.storage.remove(&key)?;
+            return Err(SessionPersistenceError::Unavailable);
+        }
+        Ok(())
     }
 }
 
@@ -180,8 +208,14 @@ fn browser_key(key: &str) -> String {
     format!("matrix-workspace-client.{key}")
 }
 
+const ACCOUNT_ARTIFACT_PREFIX: &str = "matrix-workspace-client.draft.v1.";
+
+fn artifact_key(store_id: &str, artifact: AccountArtifact<'_>) -> String {
+    format!("{}{}", draft_prefix(store_id), artifact.file_name())
+}
+
 fn draft_prefix(store_id: &str) -> String {
-    browser_key(&format!("draft.v1.{store_id}."))
+    format!("{ACCOUNT_ARTIFACT_PREFIX}{store_id}.")
 }
 
 #[cfg(target_family = "wasm")]
@@ -614,6 +648,102 @@ mod tests {
             persistence.load().await,
             Err(SessionPersistenceError::Corrupt)
         ));
+    }
+
+    #[tokio::test]
+    async fn restores_a_thumbnail_on_reopen_and_rejects_writes_after_removal() {
+        let storage = Rc::new(MemoryStorage::default());
+        let persistence = BrowserSessionPersistence::new(
+            storage.clone(),
+            Rc::new(MemoryDatabaseDeleter::default()),
+        );
+        let original = SessionRecord::for_account(
+            "https://matrix.example.org/".into(),
+            session("@alice:example.org", "ALICEDEVICE"),
+            None,
+        )
+        .unwrap();
+        let other = SessionRecord::for_account(
+            "https://other.example.org/".into(),
+            session("@alice:example.org", "OTHERDEVICE"),
+            None,
+        )
+        .unwrap();
+        let original = persistence.save(original).await.unwrap();
+        let other = persistence.save(other).await.unwrap();
+        let artifact = AccountArtifact::WorkspaceThumbnail;
+        persistence
+            .write_account_artifact(&original, artifact, Some(vec![1, 2]), || true)
+            .await
+            .unwrap();
+        persistence
+            .write_account_artifact(&other, artifact, Some(vec![3, 4]), || true)
+            .await
+            .unwrap();
+        persistence
+            .write_account_artifact(&original, artifact, None, || false)
+            .await
+            .unwrap();
+        let reopened = BrowserSessionPersistence::new(
+            storage.clone(),
+            Rc::new(MemoryDatabaseDeleter::default()),
+        );
+        assert_eq!(
+            reopened
+                .read_account_artifact(original.store_id(), artifact)
+                .await
+                .unwrap(),
+            Some(vec![1, 2])
+        );
+        reopened.retain_store(&original).unwrap();
+        reopened
+            .remove_credentials(original.account_id().into())
+            .await
+            .unwrap();
+        reopened
+            .remove_local_store(original.account_id().into())
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened
+                .read_account_artifact(original.store_id(), artifact)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            reopened
+                .read_account_artifact(other.store_id(), artifact)
+                .await
+                .unwrap(),
+            Some(vec![3, 4])
+        );
+        assert!(
+            reopened
+                .write_account_artifact(&original, artifact, Some(vec![1, 2]), || true)
+                .await
+                .is_err()
+        );
+        // Simulate interruption after the stale writer's set_item, before its
+        // post-write cleanup could run. Account enumeration reaps that artifact.
+        storage
+            .save(&artifact_key(original.store_id(), artifact), "0102")
+            .unwrap();
+        assert_eq!(reopened.accounts().await.unwrap(), vec![other.account()]);
+        assert_eq!(
+            reopened
+                .read_account_artifact(original.store_id(), artifact)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            reopened
+                .read_account_artifact(other.store_id(), artifact)
+                .await
+                .unwrap(),
+            Some(vec![3, 4])
+        );
     }
 
     #[tokio::test]

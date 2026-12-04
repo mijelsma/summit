@@ -5,7 +5,7 @@ use image::{
     AnimationDecoder as _, Delay, DynamicImage, Frame, ImageDecoder as _, ImageError, ImageFormat,
     ImageReader, Limits, RgbaImage, codecs::gif::GifDecoder,
 };
-use matrix_workspace_core::PROFILE_PICTURE_EDGE;
+use matrix_workspace_core::{PROFILE_PICTURE_EDGE, WorkspaceThumbnail};
 
 pub(crate) const PREVIEW_DIMENSION_LIMIT: u32 = 2048;
 const PREVIEW_DECODER_LIMIT: u64 = 32 * 1024 * 1024;
@@ -153,13 +153,39 @@ pub(crate) async fn decode_avatar(
     background: &BackgroundExecutor,
 ) -> Option<Arc<RenderImage>> {
     background
+        .spawn(async move { avatar_bitmap(&bytes).map(render_raster) })
+        .await
+}
+
+/// Prepare the displayed picture and its smaller persistent picker rendition together.
+pub(crate) async fn decode_workspace_picture(
+    bytes: Vec<u8>,
+    background: &BackgroundExecutor,
+) -> Option<(Arc<RenderImage>, Option<WorkspaceThumbnail>)> {
+    background
         .spawn(async move {
-            let edge = u32::from(PROFILE_PICTURE_EDGE);
-            decode_raster(&bytes)
-                .ok()
-                .map(|bitmap| render_raster(bitmap.thumbnail(edge, edge)))
+            let bitmap = avatar_bitmap(&bytes)?;
+            let thumbnail = workspace_thumbnail(&bitmap);
+            Some((render_raster(bitmap), thumbnail))
         })
         .await
+}
+
+fn avatar_bitmap(bytes: &[u8]) -> Option<DynamicImage> {
+    let edge = u32::from(PROFILE_PICTURE_EDGE);
+    decode_raster(bytes)
+        .ok()
+        .map(|bitmap| bitmap.thumbnail(edge, edge))
+}
+
+pub(crate) fn workspace_thumbnail(bitmap: &DynamicImage) -> Option<WorkspaceThumbnail> {
+    let mut buffer = Cursor::new(Vec::new());
+    let edge = WorkspaceThumbnail::EDGE;
+    bitmap
+        .thumbnail(edge, edge)
+        .write_to(&mut buffer, ImageFormat::Png)
+        .ok()?;
+    WorkspaceThumbnail::from_png(buffer.into_inner())
 }
 
 #[cfg(test)]

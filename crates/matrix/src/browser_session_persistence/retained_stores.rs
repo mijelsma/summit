@@ -1,11 +1,13 @@
 use matrix_workspace_core::RetainedMatrixAccount;
 
-use super::{BrowserSessionPersistence, draft_prefix};
+use super::{ACCOUNT_ARTIFACT_PREFIX, BrowserSessionPersistence, draft_prefix};
 use crate::{
+    account_artifact::AccountArtifact,
     retained_store_locator::{RetainedStoreLocator, removable_locations, retained_accounts},
     session_catalog::SessionCatalog,
     session_persistence_error::SessionPersistenceError,
     session_record::SessionRecord,
+    session_store_identity::{is_sha256_id, is_store_id},
 };
 
 const LEGACY_LOCATOR_KEY: &str = "matrix-workspace-client.retained-store.v1";
@@ -57,6 +59,39 @@ impl BrowserSessionPersistence {
                 self.storage.remove(&key)?;
             }
             self.storage.remove(&key)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn remove_orphaned_thumbnails(&self) -> Result<(), SessionPersistenceError> {
+        let retained = self.retained_locations()?;
+        for key in self.storage.keys_with_prefix(ACCOUNT_ARTIFACT_PREFIX)? {
+            let Some((store_id, suffix)) = key
+                .strip_prefix(ACCOUNT_ARTIFACT_PREFIX)
+                .and_then(|key| key.split_once('.'))
+            else {
+                continue;
+            };
+            if suffix != AccountArtifact::THUMBNAIL_KEY {
+                continue;
+            }
+            let Some(account_id) = store_id
+                .get(..64)
+                .filter(|id| is_sha256_id(id) && is_store_id(store_id, id))
+            else {
+                continue;
+            };
+            // An interrupted cross-window write can leave a thumbnail after both
+            // credentials and a retained locator for its store have been deleted.
+            if !retained
+                .iter()
+                .any(|(_, locator)| locator.store_id() == store_id)
+                && !self
+                    .load_credentials(account_id)?
+                    .is_some_and(|record| record.store_id() == store_id)
+            {
+                self.storage.remove(&key)?;
+            }
         }
         Ok(())
     }
