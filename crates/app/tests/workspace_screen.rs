@@ -191,6 +191,9 @@ fn switches_channels_with_tab_enter_and_space(cx: &mut TestAppContext) {
         assert_eq!(window.find("rail-dms").focused(), Some(true));
         window.press("tab", cx);
         window.render_frame(cx);
+        assert_eq!(window.find("rail-activity").focused(), Some(true));
+        window.press("tab", cx);
+        window.render_frame(cx);
         assert_eq!(window.find("workspace-preferences").focused(), Some(true));
         window.press("tab", cx);
         window.render_frame(cx);
@@ -376,6 +379,8 @@ fn narrow_channel_list_returns_focus_and_keeps_each_draft(cx: &mut TestAppContex
         window.press("tab", cx);
         assert_eq!(window.find("sidebar-nav-dms").focused(), Some(true));
         window.press("tab", cx);
+        assert_eq!(window.find("sidebar-nav-activity").focused(), Some(true));
+        window.press("tab", cx);
         assert_eq!(
             window.find("workspace-conversation-search").focused(),
             Some(true)
@@ -448,7 +453,8 @@ fn narrow_channel_list_scrolls_below_a_fixed_back_control_and_resets_on_resize(
     .unwrap();
     cx.run_until_parked();
 
-    for _ in 0..8 {
+    let tabs_to_last_room = 9;
+    for _ in 0..tabs_to_last_room {
         cx.update_window(window, |_, window, cx| window.press("tab", cx))
             .unwrap();
         cx.run_until_parked();
@@ -463,7 +469,7 @@ fn narrow_channel_list_scrolls_below_a_fixed_back_control_and_resets_on_resize(
             row_bottom <= viewport_bottom,
             "{row_bottom:?} > {viewport_bottom:?}"
         );
-        for _ in 0..8 {
+        for _ in 0..tabs_to_last_room {
             window.press("shift-tab", cx);
         }
     })
@@ -485,6 +491,8 @@ fn narrow_channel_list_scrolls_below_a_fixed_back_control_and_resets_on_resize(
         assert_eq!(window.find("rail-home").focused(), Some(true));
         window.press("tab", cx);
         assert_eq!(window.find("rail-dms").focused(), Some(true));
+        window.press("tab", cx);
+        assert_eq!(window.find("rail-activity").focused(), Some(true));
         window.press("tab", cx);
         assert_eq!(window.find("workspace-preferences").focused(), Some(true));
         window.press("tab", cx);
@@ -8350,6 +8358,127 @@ fn opens_direct_and_group_conversations_from_the_dms_view(cx: &mut TestAppContex
         assert_eq!(
             window.find_by_label("Message #studio").value(),
             Some("Channel draft")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn activity_tracks_unread_rooms_and_invitations_across_desktop_and_narrow(cx: &mut TestAppContext) {
+    let mut studio = joined_channel();
+    studio.read_state = RoomReadState::default();
+    let review = Room::new("!review:example.org", "review", "", 4, Vec::new());
+    let rooms = vec![studio, review];
+    let joined = rooms.clone();
+    let adapter = room_requests([Box::pin(async { Ok(joined) }) as FixtureRoomListFuture]);
+    for room_id in [
+        "!studio:example.org",
+        "!review:example.org",
+        "!studio:example.org",
+    ] {
+        adapter
+            .history
+            .borrow_mut()
+            .push_back((room_id, Box::pin(async { Ok(RoomHistoryPage::default()) })));
+    }
+    let update = Rc::new(Cell::new(None));
+    let waiting = Rc::new(Cell::new(None::<Waker>));
+    adapter.updates.borrow_mut().push_back(Box::pin(poll_fn({
+        let update = update.clone();
+        let waiting = waiting.clone();
+        move |cx| {
+            if let Some(update) = update.take() {
+                Poll::Ready(Ok(update))
+            } else {
+                waiting.set(Some(cx.waker().clone()));
+                Poll::Pending
+            }
+        }
+    })));
+
+    let window = open_restored_workspace(cx, adapter);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let composer = window
+            .find_by_label("Message #studio")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.within("message-composer").click(composer, cx);
+        window.input("Studio draft", cx);
+        window.click("rail-activity", cx);
+        window.render_frame(cx);
+        window.find_by_label("Activity, current view");
+        window.find("unread-conversations-section");
+        window.find_by_label("Open #review");
+        assert!(window.find_all_by_label("Open #studio").is_empty());
+        assert_eq!(
+            window.find_by_label("Message #studio").value(),
+            Some("Studio draft")
+        );
+    })
+    .unwrap();
+
+    cx.simulate_window_resize(window, size(px(620.), px(780.)));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Browse activity");
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        for id in [
+            "sidebar-nav-home",
+            "sidebar-nav-dms",
+            "sidebar-nav-activity",
+        ] {
+            window.press("tab", cx);
+            assert_eq!(window.find(id).focused(), Some(true));
+        }
+        window.press("tab", cx);
+        assert_eq!(window.find_by_label("Open #review").focused(), Some(true));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("conversation-sidebar").is_none());
+        window.find_by_label("Message #review");
+    })
+    .unwrap();
+
+    update.set(Some(RoomSyncBatch {
+        directory: Some(RoomDirectory {
+            joined: rooms,
+            invitations: vec![launch_invitation()],
+            ..RoomDirectory::default()
+        }),
+        read_updates: vec![RoomReadUpdate {
+            room_id: "!review:example.org".into(),
+            state: RoomReadState::default(),
+        }],
+        ..RoomSyncBatch::default()
+    }));
+    waiting.take().expect("sync is waiting").wake();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        window.find("activity-empty");
+        window.find_by_label("Accept invitation to Launch");
+        assert!(window.find_all_by_label("Open #review").is_empty());
+        window.click("sidebar-nav-home", cx);
+        window.render_frame(cx);
+        window.click(("room", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message #studio").value(),
+            Some("Studio draft")
         );
     })
     .unwrap();

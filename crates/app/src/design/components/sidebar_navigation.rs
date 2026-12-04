@@ -4,14 +4,8 @@ use gpui_kit::{
     App, IntoElement, assets::IconName, base::Button, component::Icon, div, prelude::*, px, rgb,
 };
 
+use super::SidebarDestination;
 use crate::design::tokens::{color::Palette, dimension, radius, space, typography};
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum SidebarDestination {
-    #[default]
-    Home,
-    DirectMessages,
-}
 
 type SelectDestination = Rc<dyn Fn(SidebarDestination, &mut App)>;
 
@@ -29,6 +23,7 @@ impl SidebarNavigation {
             .children([
                 self.button(SidebarDestination::Home, rail, palette),
                 self.button(SidebarDestination::DirectMessages, rail, palette),
+                self.button(SidebarDestination::Activity, rail, palette),
             ])
     }
 
@@ -36,6 +31,7 @@ impl SidebarNavigation {
         let (id, icon, label) = match destination {
             SidebarDestination::Home => ("home", IconName::House, "Home"),
             SidebarDestination::DirectMessages => ("dms", IconName::MessagesSquare, "DMs"),
+            SidebarDestination::Activity => ("activity", IconName::Bell, "Activity"),
         };
         let on_select = self.on_select.clone();
         let active = self.destination == destination;
@@ -71,7 +67,11 @@ impl SidebarNavigation {
         .child(Icon::new(icon).size(px(dimension::RAIL_ICON)))
         .child(
             div()
-                .text_size(px(if rail { 9. } else { typography::META }))
+                .text_size(px(if rail {
+                    typography::SECTION
+                } else {
+                    typography::META
+                }))
                 .child(label),
         )
     }

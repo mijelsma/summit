@@ -1,7 +1,4 @@
-use gpui_kit::{
-    AnyElement, FontWeight, IntoElement, assets::IconName, component::Icon, div, prelude::*, px,
-    rgb,
-};
+use gpui_kit::{AnyElement, FontWeight, IntoElement, div, prelude::*, px, rgb};
 
 use super::SidebarNavigation;
 use crate::design::tokens::{color::Palette, dimension, radius, space, typography};
@@ -25,7 +22,6 @@ pub(crate) fn workspace_rail(
         .gap(px(space::SM))
         .child(workspace)
         .children(navigation.map(|navigation| navigation.render(true, palette)))
-        .child(rail_activity(palette))
         .child(div().flex_1())
         .children(account_menu)
 }
@@ -72,19 +68,4 @@ pub(crate) fn workspace_mark(
                     .child(unread_count.to_string()),
             )
         })
-}
-
-fn rail_activity(palette: Palette) -> impl IntoElement {
-    div()
-        .id("rail-activity")
-        .w(px(52.))
-        .py(px(space::XS))
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(2.))
-        .rounded(px(radius::SM))
-        .text_color(rgb(palette.nav_muted))
-        .child(Icon::new(IconName::CircleDot).size(px(dimension::RAIL_ICON)))
-        .child(div().text_size(px(9.)).child("Activity"))
 }
