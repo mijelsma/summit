@@ -181,4 +181,61 @@ mod tests {
             Err(MessageAlertReadError::Unavailable)
         );
     }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn repairs_invalid_native_records_and_preserves_the_legacy_opt_in() {
+        use crate::native_preference_file::{read_value, write_value};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = |suffix: &str| directory.path().join(format!("account{suffix}"));
+        let read = |suffix: &str| read_value(&path(suffix)).map_err(|error| error.kind());
+        let write = |suffix: &str, value: &str| write_value(&path(suffix), value).is_ok();
+        assert!(write(OPT_IN, "enabled"));
+        assert!(write(HOURS, "480-1080"));
+        std::fs::write(path(PAUSE), [0xff]).unwrap();
+
+        let pause = MessageAlertScheduleField::Pause;
+        assert_eq!(
+            load(read),
+            Err(MessageAlertReadError::InvalidSchedule(
+                InvalidMessageAlertSchedule {
+                    pause: true,
+                    working_hours: false,
+                }
+            ))
+        );
+        // A non-directory parent forces an I/O failure even for a privileged test runner.
+        assert!(!repair(pause, read, |suffix, value| {
+            write_value(&path(OPT_IN).join(suffix), value).is_ok()
+        }));
+        assert_eq!(std::fs::read(path(PAUSE)).unwrap(), [0xff]);
+        assert!(repair(pause, read, write));
+        assert_eq!(
+            load(read).unwrap().working_hours,
+            WorkingHours::new(480, 1080)
+        );
+
+        assert!(write(PAUSE, "1800000000"));
+        // The first 32 bytes alone form a valid value. The entire record is invalid.
+        assert!(write(HOURS, &format!("{:030}-1suffix", 0)));
+        assert_eq!(
+            load(read),
+            Err(MessageAlertReadError::InvalidSchedule(
+                InvalidMessageAlertSchedule {
+                    pause: false,
+                    working_hours: true,
+                }
+            ))
+        );
+        assert!(repair(MessageAlertScheduleField::WorkingHours, read, write));
+        assert_eq!(
+            load(read),
+            Ok(MessageAlertPreferences {
+                enabled: true,
+                paused_until: Some(1_800_000_000),
+                working_hours: None,
+            })
+        );
+    }
 }

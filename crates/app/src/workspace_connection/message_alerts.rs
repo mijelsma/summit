@@ -256,6 +256,7 @@ impl WorkspaceConnection {
         };
         let load = alerts.backend.load_preferences(account.clone());
         let refresh_permission = alerts.backend.refresh_permission();
+        alerts.repair_status = None;
         alerts.operation = Some(cx.spawn(async move |connection, cx| {
             let preferences = load.await;
             if let Some(permission) = refresh_permission {
@@ -321,6 +322,7 @@ impl WorkspaceConnection {
         let permission = matches!(change, MessageAlertChange::Enabled(true))
             .then(|| alerts.backend.request_permission());
         let account = account.clone();
+        alerts.repair_status = None;
         alerts.operation = Some(cx.spawn(async move |connection, cx| {
             let permitted = match permission {
                 Some(permission) => permission.await == MessageAlertPermission::Granted,
@@ -655,8 +657,8 @@ mod tests {
         fn load_preferences(
             &self,
             _: AuthenticatedAccount,
-        ) -> MessageAlertFuture<Option<MessageAlertPreferences>> {
-            Box::pin(async { None })
+        ) -> MessageAlertFuture<MessageAlertPreferencesRead> {
+            Box::pin(async { Err(MessageAlertReadError::Unavailable) })
         }
 
         fn save_preference(
@@ -697,7 +699,7 @@ mod tests {
             working_hours: WorkingHours::new(9 * 60, 17 * 60),
             ..MessageAlertPreferences::default()
         };
-        alerts.preferences = Some(preferences);
+        alerts.preferences = Ok(preferences);
         let awaiting_submission = |alerts: &MessageAlerts| {
             alerts.show_if_allowed(&account, clock.get());
         };
@@ -709,14 +711,14 @@ mod tests {
         assert_eq!(backend.0.get(), 1);
 
         clock.set(eligible);
-        alerts.preferences = Some(MessageAlertPreferences {
+        alerts.preferences = Ok(MessageAlertPreferences {
             paused_until: Some(quiet.timestamp()),
             ..preferences
         });
         awaiting_submission(&alerts);
         assert_eq!(backend.0.get(), 1);
 
-        alerts.preferences = Some(preferences);
+        alerts.preferences = Ok(preferences);
         alerts.account = Some(next.clone());
         awaiting_submission(&alerts);
         assert_eq!(backend.0.get(), 1);
