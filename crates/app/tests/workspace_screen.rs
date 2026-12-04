@@ -755,8 +755,8 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find(("message-search-result", 0usize)).is_some());
-        // Unlike TestWindowExt::press, this dispatch leaves the pending
-        // reveal unapplied until after the earlier page is delivered.
+        // Leave rendering to the event loop so paging can complete while
+        // the search reveal is queued.
         window.dispatch_event(
             gpui_kit::KeyDownEvent {
                 keystroke: gpui_kit::Keystroke::parse("enter").unwrap(),
