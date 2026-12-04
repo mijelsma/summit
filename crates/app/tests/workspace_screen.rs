@@ -6611,6 +6611,7 @@ fn conversation_notification_rules_share_header_and_preferences_and_follow_sync(
 
 #[gpui_kit::test]
 fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestAppContext) {
+    use chrono::TimeZone as _;
     use matrix_workspace_core::{
         IncomingMessageAlert, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
         MessageAlertPermission, MessageAlertPreferences, WorkingHours,
@@ -6864,12 +6865,42 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     waiting.take().unwrap().wake();
     cx.run_until_parked();
     assert_eq!(backend.delivered.get(), 1);
+    let external_deadline = chrono::Local
+        .with_ymd_and_hms(2099, 12, 7, 19, 57, 0)
+        .unwrap()
+        .timestamp();
+    backend
+        .preferences
+        .borrow_mut()
+        .get_mut(&first)
+        .unwrap()
+        .paused_until = Some(external_deadline);
+    cx.simulate_window_resize(window, size(px(620.), px(760.)));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         open_account_menu(window, cx);
-        choose_alert_menu("Paused", "Resume notifications", window, cx);
+        window.find_by_label("Notifications · Paused");
+        window.press("down", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        let submenu = window.within("submenu");
+        let resume =
+            submenu.find_by_label("Resume notifications. Paused until Mon, 7 Dec at 19:57");
+        assert!(resume.bounds().left() >= px(0.), "{:?}", resume.bounds());
+        assert!(resume.bounds().right() <= px(620.));
+        for hidden in [
+            "30 minutes",
+            "Custom…",
+            "Edit working hours…",
+            "Notification settings",
+        ] {
+            assert!(submenu.try_find_by_label(hidden).is_none());
+        }
+        window.press("down", cx);
+        window.press("enter", cx);
     })
     .unwrap();
+    cx.simulate_window_resize(window, size(px(1180.), px(780.)));
     cx.run_until_parked();
     assert!(backend.preferences.borrow()[&first].paused_until.is_none());
     released.set(4);
@@ -6877,23 +6908,24 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.run_until_parked();
     assert_eq!(backend.delivered.get(), 2);
 
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("On", "Edit working hours…", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    // Another window can pause while the working-hours dialog is open.
     backend
         .preferences
         .borrow_mut()
         .get_mut(&first)
         .unwrap()
-        .paused_until = Some(i64::MAX);
+        .paused_until = Some(external_deadline);
     released.set(5);
     waiting.take().unwrap().wake();
     cx.run_until_parked();
     assert_eq!(backend.delivered.get(), 2);
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        open_account_menu(window, cx);
-        choose_alert_menu("Paused", "Edit working hours…", window, cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.input("09:00", cx);
@@ -6905,26 +6937,31 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.run_until_parked();
     assert_eq!(
         backend.preferences.borrow()[&first].paused_until,
-        Some(i64::MAX)
+        Some(external_deadline)
     );
     assert_eq!(
         backend.preferences.borrow()[&first].working_hours,
         WorkingHours::new(540, 1050)
     );
+    {
+        let mut stored = backend.preferences.borrow_mut();
+        let preferences = stored.get_mut(&first).unwrap();
+        preferences.working_hours = None;
+        preferences.paused_until = None;
+    }
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("On", "Custom…", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
     backend
         .preferences
         .borrow_mut()
         .get_mut(&first)
         .unwrap()
-        .working_hours = None;
-
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        open_account_menu(window, cx);
-        choose_alert_menu("Paused", "Custom…", window, cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
+        .paused_until = Some(external_deadline);
     let before_custom = chrono::Utc::now().timestamp();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -6941,7 +6978,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.run_until_parked();
     assert_eq!(
         backend.preferences.borrow()[&first].paused_until,
-        Some(i64::MAX)
+        Some(external_deadline)
     );
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -6959,8 +6996,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("notification-schedule").is_none());
-        open_account_menu(window, cx);
-        choose_alert_menu("Paused", "Notification settings", window, cx);
+        open_notification_preferences(window, cx);
     })
     .unwrap();
     cx.run_until_parked();
