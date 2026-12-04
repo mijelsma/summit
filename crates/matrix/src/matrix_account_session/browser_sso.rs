@@ -1,5 +1,6 @@
 use matrix_workspace_core::{
-    AuthenticatedAccount, SsoAuthenticator, SsoSignInError, SsoSignInFuture, SsoSignInOutcome,
+    AuthenticatedAccount, SignInAttempt, SsoAuthenticator, SsoSignInError, SsoSignInFuture,
+    SsoSignInOutcome,
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -23,7 +24,12 @@ struct PendingSignIn {
 }
 
 impl SsoAuthenticator for MatrixAccountSession {
-    fn authenticate_sso(&self, homeserver: String, provider_id: Option<String>) -> SsoSignInFuture {
+    fn authenticate_sso(
+        &self,
+        homeserver: String,
+        provider_id: Option<String>,
+        attempt: SignInAttempt,
+    ) -> SsoSignInFuture {
         let operation = async move {
             let window = web_sys::window().ok_or(SsoSignInError::BrowserUnavailable)?;
             let storage = session_storage(&window)?;
@@ -51,6 +57,9 @@ impl SsoAuthenticator for MatrixAccountSession {
             let serialized = Zeroizing::new(
                 serde_json::to_string(&pending).map_err(|_| SsoSignInError::CallbackUnavailable)?,
             );
+            if !attempt.try_commit() {
+                return Err(SsoSignInError::SignInFailed);
+            }
             storage
                 .set_item(PENDING_KEY, &serialized)
                 .map_err(|_| SsoSignInError::CallbackUnavailable)?;
@@ -107,7 +116,9 @@ impl MatrixAccountSession {
         let client = build_sign_in_client(&pending.homeserver)
             .await
             .map_err(|_| SsoSignInError::SignInFailed)?;
-        exchange_callback(self, client, token).await.map(Some)
+        exchange_callback(self, client, token, &SignInAttempt::default())
+            .await
+            .map(Some)
     }
 }
 

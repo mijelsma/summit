@@ -52,8 +52,8 @@ use matrix_workspace_core::{
     RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate,
     SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture, SavedAccountsFuture,
     SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, SessionRestoreError,
-    SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInCapabilities, SignInProvider,
-    SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInFuture,
+    SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt, SignInCapabilities,
+    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInFuture,
     SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji,
     WorkspaceSnapshot,
 };
@@ -1633,16 +1633,31 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
         let new_account =
             AuthenticatedAccount::new("@bob:second.test".into(), "https://second.test/".into());
         let signed_in = new_account.clone();
+        let save_finished = Rc::new(Cell::new(!use_dialog));
+        let waiting_for_save = Rc::new(Cell::new(None::<Waker>));
+        let finish_sign_in = poll_fn({
+            let save_finished = save_finished.clone();
+            let waiting_for_save = waiting_for_save.clone();
+            move |cx| {
+                if save_finished.get() {
+                    Poll::Ready(Ok(SsoSignInOutcome::Authenticated(signed_in.clone())))
+                } else {
+                    waiting_for_save.set(Some(cx.waker().clone()));
+                    Poll::Pending
+                }
+            }
+        });
         let attempts: [SsoSignInFuture; 2] = [
             Box::pin(async move {
                 let _signal = signal;
                 pending().await
             }),
-            Box::pin(async { Ok(SsoSignInOutcome::Authenticated(signed_in)) }),
+            Box::pin(finish_sign_in),
         ];
         let adapter = Rc::new(SsoFixture {
             attempts: RefCell::new(attempts.into_iter().collect()),
             requests: RefCell::default(),
+            attempt: RefCell::default(),
         });
         let providers = use_dialog
             .then(|| SignInProvider::new("oidc-gitlab".into(), "GitLab".into()))
@@ -1698,7 +1713,7 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
         cx.run_until_parked();
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.try_find("dialog-0").is_some(), use_dialog);
+            assert_eq!(window.has_active_dialog(cx), use_dialog);
             assert_eq!(window.find_all("homeserver-input").len(), 1);
             if use_dialog {
                 assert_eq!(
@@ -1743,10 +1758,11 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
         .expect("cancel the pending attempt");
         cx.run_until_parked();
         assert!(cancelled.get());
+        assert!(!adapter.attempt.borrow().as_ref().unwrap().try_commit());
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             if use_dialog {
-                assert!(window.try_find("dialog-0").is_none());
+                assert!(!window.has_active_dialog(cx));
                 let trigger = if narrow {
                     "open-channel-navigation"
                 } else {
@@ -1776,11 +1792,35 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
         })
         .expect("retry SSO");
         cx.run_until_parked();
+        if use_dialog {
+            assert!(adapter.attempt.borrow().as_ref().unwrap().try_commit());
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.press("escape", cx);
+                for id in [
+                    "close",
+                    "cancel-add-account",
+                    "matrix-cancel-sso",
+                    "homeserver-check",
+                ] {
+                    window.render_frame(cx);
+                    assert!(window.has_active_dialog(cx));
+                    window.click(id, cx);
+                }
+                window.render_frame(cx);
+                assert!(window.has_active_dialog(cx));
+                window.find_by_label("Complete sign-in in your browser…");
+            })
+            .expect("the in-progress save must finish before the dialog can close");
+            save_finished.set(true);
+            waiting_for_save.take().expect("sign-in is saving").wake();
+            cx.run_until_parked();
+        }
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("account-session").is_none());
             assert!(window.find_all(("matrix-sso-sign-in", 0usize)).is_empty());
-            assert!(window.try_find("dialog-0").is_none());
+            assert!(!window.has_active_dialog(cx));
             if use_dialog {
                 if narrow {
                     window.click("open-channel-navigation", cx);
@@ -1809,11 +1849,18 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
 struct SsoFixture {
     attempts: RefCell<VecDeque<SsoSignInFuture>>,
     requests: RefCell<Vec<(String, Option<String>)>>,
+    attempt: RefCell<Option<SignInAttempt>>,
 }
 
 impl SsoAuthenticator for SsoFixture {
-    fn authenticate_sso(&self, homeserver: String, provider_id: Option<String>) -> SsoSignInFuture {
+    fn authenticate_sso(
+        &self,
+        homeserver: String,
+        provider_id: Option<String>,
+        attempt: SignInAttempt,
+    ) -> SsoSignInFuture {
         self.requests.borrow_mut().push((homeserver, provider_id));
+        self.attempt.replace(Some(attempt));
         self.attempts
             .borrow_mut()
             .pop_front()

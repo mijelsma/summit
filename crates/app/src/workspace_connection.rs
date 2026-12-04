@@ -23,7 +23,7 @@ use gpui_kit::{
 use matrix_workspace_core::{
     AccountDevices, AccountProfile, AuthenticatedAccount, DeviceVerifier, HomeserverDiscovery,
     LocalMatrixData, PasswordAuthenticator, PasswordSignInError, PasswordSignInRequest,
-    SessionSignOut, SignInProvider, SsoAuthenticator, SsoSignInOutcome,
+    SessionSignOut, SignInAttempt, SignInProvider, SsoAuthenticator, SsoSignInOutcome,
 };
 
 use crate::{
@@ -42,6 +42,11 @@ use account_switcher::AccountSwitcher;
 use incoming_verifications::IncomingVerifications;
 use message_alerts::MessageAlerts;
 
+struct PendingSignIn {
+    attempt: SignInAttempt,
+    _task: Task<()>,
+}
+
 pub(crate) struct WorkspaceConnection {
     homeserver_discovery: Rc<dyn HomeserverDiscovery>,
     homeserver_input: Entity<InputState>,
@@ -59,7 +64,7 @@ pub(crate) struct WorkspaceConnection {
     session_sign_out: Rc<dyn SessionSignOut>,
     sign_out_request: Option<Task<()>>,
     local_matrix_data: Rc<dyn LocalMatrixData>,
-    sign_in_request: Option<Task<()>>,
+    sign_in_request: Option<PendingSignIn>,
     sign_in_request_id: u64,
     account_switcher: Option<AccountSwitcher>,
     account_menu_focus: FocusHandle,
@@ -196,7 +201,9 @@ impl WorkspaceConnection {
     }
 
     fn connect_homeserver(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_sign_in();
+        if !self.cancel_sign_in() {
+            return;
+        }
         self.username_input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.password_input
@@ -222,10 +229,16 @@ impl WorkspaceConnection {
         }));
     }
 
-    fn cancel_sign_in(&mut self) {
+    fn cancel_sign_in(&mut self) -> bool {
+        if let Some(request) = &self.sign_in_request
+            && !request.attempt.try_cancel()
+        {
+            return false;
+        }
         self.sign_in_request_id = self.sign_in_request_id.wrapping_add(1);
         self.sign_in_request = None;
         self.account_session_state = AccountSessionState::Idle;
+        true
     }
 
     fn sign_in_with_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -258,8 +271,10 @@ impl WorkspaceConnection {
         self.password_input
             .update(cx, |input, cx| input.set_value("", window, cx));
         let authenticator = self.password_authenticator.clone();
+        let attempt = request.attempt().clone();
         self.start_sign_in(
             AccountSessionState::SigningIn,
+            attempt,
             async move {
                 match authenticator.authenticate(request).await {
                     Ok(account) => AccountSessionState::Authenticated(account),
@@ -296,11 +311,14 @@ impl WorkspaceConnection {
         let homeserver = homeserver.to_owned();
         self.password_input
             .update(cx, |input, cx| input.set_value("", window, cx));
+        let attempt = SignInAttempt::default();
+        let browser_attempt = attempt.clone();
         self.start_sign_in(
             AccountSessionState::SigningInWithSso,
+            attempt,
             async move {
                 match authenticator
-                    .authenticate_sso(homeserver, provider_id)
+                    .authenticate_sso(homeserver, provider_id, browser_attempt)
                     .await
                 {
                     Ok(SsoSignInOutcome::Authenticated(account)) => {
@@ -318,6 +336,7 @@ impl WorkspaceConnection {
     fn start_sign_in(
         &mut self,
         pending: AccountSessionState,
+        attempt: SignInAttempt,
         operation: impl Future<Output = AccountSessionState> + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -326,13 +345,16 @@ impl WorkspaceConnection {
         let request_id = self.sign_in_request_id;
         self.account_session_state = pending;
         cx.notify();
-        self.sign_in_request = Some(cx.spawn_in(window, async move |connection, cx| {
+        let task = cx.spawn_in(window, async move |connection, cx| {
             let result = operation.await;
             let _ = connection.update_in(cx, |connection, window, cx| {
                 if connection.sign_in_request_id != request_id {
                     return;
                 }
-                connection.sign_in_request = None;
+                // A browser redirect still owns sign-in until the document leaves.
+                if result != AccountSessionState::SigningInWithSso {
+                    connection.sign_in_request = None;
+                }
                 let close_add_workspace = if matches!(result, AccountSessionState::Authenticated(_))
                 {
                     connection.refresh_saved_accounts(cx);
@@ -346,7 +368,11 @@ impl WorkspaceConnection {
                 }
                 cx.notify();
             });
-        }));
+        });
+        self.sign_in_request = Some(PendingSignIn {
+            attempt,
+            _task: task,
+        });
     }
 
     fn can_start_sign_in(&self) -> bool {
@@ -463,8 +489,9 @@ impl Render for WorkspaceConnection {
         let entity = cx.entity();
         let on_cancel_sso = Rc::new(move |_: &mut Window, cx: &mut gpui_kit::App| {
             entity.update(cx, |connection, cx| {
-                if connection.account_session_state == AccountSessionState::SigningInWithSso {
-                    connection.cancel_sign_in();
+                if connection.account_session_state == AccountSessionState::SigningInWithSso
+                    && connection.cancel_sign_in()
+                {
                     cx.notify();
                 }
             });

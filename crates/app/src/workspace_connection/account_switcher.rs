@@ -270,7 +270,6 @@ impl WorkspaceConnection {
                     switcher.activation_failed = result.is_err();
                 }
                 if let Ok(account) = result {
-                    connection.cancel_sign_in();
                     connection.account_session_state = AccountSessionState::Authenticated(account);
                 }
                 cx.notify();
@@ -298,6 +297,7 @@ impl WorkspaceConnection {
         switcher.activation_failed = false;
         // Keep the current workspace visible beneath the form until sign-in succeeds.
         self.session_before_add = Some(self.account_session_state.clone());
+        self.account_session_state = AccountSessionState::Idle;
         self.reset_add_workspace_form(window, cx);
         return_focus.focus(window, cx);
         self.open_add_workspace_dialog(window, cx);
@@ -319,32 +319,38 @@ impl WorkspaceConnection {
                 .entrance(DialogEntrance::None)
                 .overlay_closable(false)
                 .on_ok(|_, _, _| false)
-                .on_close(move |_, window, cx| {
-                    closing.update(cx, |form, cx| form.cancel_add_account(window, cx));
+                .on_cancel(move |_, window, cx| {
+                    closing.update(cx, |form, cx| form.cancel_add_account(window, cx))
                 })
                 .child(form.clone())
                 .footer(div().flex().justify_end().child(
                     Button::new("cancel-add-account").label("Cancel").on_click(
                         move |_, window, cx| {
-                            cancelling.update(cx, |form, cx| form.cancel_add_account(window, cx));
-                            window.close_dialog(cx);
+                            if cancelling.update(cx, |form, cx| form.cancel_add_account(window, cx))
+                            {
+                                window.close_dialog(cx);
+                            }
                         },
                     ),
                 ))
         });
     }
 
-    fn cancel_add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(previous_session) = self.session_before_add.take() else {
-            return;
+    fn cancel_add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(previous_session) = self.session_before_add.clone() else {
+            return false;
         };
+        if !self.cancel_sign_in() {
+            return false;
+        }
+        self.session_before_add = None;
         self.reset_add_workspace_form(window, cx);
         self.account_session_state = previous_session;
         cx.notify();
+        true
     }
 
     fn reset_add_workspace_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.cancel_sign_in();
         self.homeserver_request = None;
         self.homeserver_request_id = self.homeserver_request_id.wrapping_add(1);
         self.homeserver_state = HomeserverConnectionState::Idle;

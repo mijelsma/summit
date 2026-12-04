@@ -1,4 +1,4 @@
-use crate::PasswordSignInError;
+use crate::{PasswordSignInError, SignInAttempt};
 use zeroize::Zeroizing;
 
 /// Credentials for one password sign-in attempt.
@@ -9,6 +9,7 @@ pub struct PasswordSignInRequest {
     homeserver: String,
     username: String,
     password: Zeroizing<String>,
+    attempt: SignInAttempt,
 }
 
 impl PasswordSignInRequest {
@@ -26,7 +27,12 @@ impl PasswordSignInRequest {
             homeserver,
             username,
             password: Zeroizing::new(password),
+            attempt: SignInAttempt::default(),
         })
+    }
+
+    pub fn attempt(&self) -> &SignInAttempt {
+        &self.attempt
     }
 
     pub fn into_parts(self) -> (String, String, Zeroizing<String>) {

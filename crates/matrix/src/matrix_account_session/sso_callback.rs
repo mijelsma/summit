@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use matrix_sdk::Client;
-use matrix_workspace_core::{AuthenticatedAccount, SsoSignInError};
+use matrix_workspace_core::{AuthenticatedAccount, SignInAttempt, SsoSignInError};
 use url::form_urlencoded;
 use zeroize::Zeroizing;
 
@@ -42,6 +42,7 @@ pub(super) async fn exchange_callback(
     session: &MatrixAccountSession,
     client: Client,
     token: Zeroizing<String>,
+    attempt: &SignInAttempt,
 ) -> Result<AuthenticatedAccount, SsoSignInError> {
     client
         .matrix_auth()
@@ -52,7 +53,7 @@ pub(super) async fn exchange_callback(
         .await
         .map_err(|_| SsoSignInError::SignInFailed)?;
     session
-        .activate_session(client)
+        .activate_session(client, attempt)
         .await
         .map_err(|_| SsoSignInError::SessionUnavailable)
 }
