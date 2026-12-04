@@ -861,7 +861,12 @@ impl Render for WorkspaceScreen {
             self.conversation_finder_trigger(ConversationFinderTrigger::TopBar, palette, cx)
         });
 
-        let composing = self.new_message.is_some();
+        let new_message = self
+            .new_message
+            .as_ref()
+            .filter(|finder| finder.read(cx).matches_workspace(self, cx))
+            .cloned();
+        let composing = new_message.is_some();
         let reveal = self.pending_message_reveal.take();
         let dm_filter = (!is_narrow || (navigation_open && !composing))
             .then(|| self.direct_message_filter(&mut rooms, palette, window, cx))
@@ -910,7 +915,7 @@ impl Render for WorkspaceScreen {
                     },
                 ))
             })
-            .children(self.new_message.iter().cloned().map(|finder| {
+            .children(new_message.map(|finder| {
                 div()
                     .id("new-message-pane")
                     .flex_1()
@@ -1175,12 +1180,12 @@ fn timeline_row_height(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::{Bounds, WindowBounds, WindowOptions, test::TestWindowExt as _};
+    use matrix_workspace_core::{AppearancePreference, AppearanceStorageFuture};
 
-    #[gpui_kit::test]
-    fn resolves_a_queued_message_reveal_after_rows_shift(cx: &mut gpui_kit::TestAppContext) {
-        use gpui_kit::{Bounds, WindowBounds, WindowOptions, test::TestWindowExt as _};
-        use matrix_workspace_core::{AppearancePreference, AppearanceStorageFuture};
-
+    pub(super) fn open_preview(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (gpui_kit::AnyWindowHandle, Entity<WorkspaceScreen>) {
         struct PreviewAppearance;
 
         impl AppearancePreferenceStore for PreviewAppearance {
@@ -1194,7 +1199,7 @@ mod tests {
         }
 
         cx.update(gpui_kit::init);
-        let (handle, screen) = cx.update(|cx| {
+        cx.update(|cx| {
             gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -1209,7 +1214,12 @@ mod tests {
                 },
             )
             .unwrap()
-        });
+        })
+    }
+
+    #[gpui_kit::test]
+    fn resolves_a_queued_message_reveal_after_rows_shift(cx: &mut gpui_kit::TestAppContext) {
+        let (handle, screen) = open_preview(cx);
         let message = |index| {
             Message::new(
                 format!("event-{index}"),
