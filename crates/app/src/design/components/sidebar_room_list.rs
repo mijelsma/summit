@@ -249,6 +249,8 @@ impl SidebarRoomList {
                 .when(empty_direct_view, |sidebar| {
                     sidebar.child(
                         div()
+                            .id("direct-messages-empty")
+                            .test_support()
                             .px(px(space::LG))
                             .text_size(px(typography::META))
                             .text_color(rgb(palette.nav_muted))
