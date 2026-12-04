@@ -3,6 +3,7 @@ mod browser_sso;
 mod drafts;
 #[cfg(not(target_family = "wasm"))]
 mod native_sso;
+mod room_access;
 mod room_notification_rules;
 mod sso_callback;
 
@@ -18,29 +19,19 @@ use matrix_sdk::{Client, ClientBuildError, Error, timeout::timeout};
 use matrix_workspace_core::SsoSignInError;
 use matrix_workspace_core::{
     AccountActivationFuture, AccountDevices, AccountDirectory, AccountProfile,
-    AuthenticatedAccount, ChannelCreationError, ChannelCreationFuture, ChannelJoinError,
-    ChannelJoinFuture, DeviceChangeFuture, DeviceListFuture, DeviceName, DeviceRequestError,
+    AuthenticatedAccount, DeviceChangeFuture, DeviceListFuture, DeviceName, DeviceRequestError,
     DeviceRevocation, DeviceRevocationAuthorization, DeviceRevocationChallenge,
     DeviceRevocationError, DeviceRevocationFuture, DeviceVerificationAttempt,
     DeviceVerificationDecision, DeviceVerificationDecisionFuture, DeviceVerificationError,
     DeviceVerificationNoticeFuture, DeviceVerificationProgress, DeviceVerificationProgressFuture,
-    DeviceVerifier, DirectChatError, DirectChatFuture, DisplayNameEdit, DownloadAttachmentError,
-    DownloadAttachmentFuture, EditMessageError, EditMessageFuture, EncryptionRecovery,
-    GroupCreationError, GroupCreationFuture, HistoryRecoveryError, HistoryRecoveryFuture,
-    HistoryRecoveryRequest, InvitationError, InvitationFuture, InvitationResponse,
-    LoadDisplayNameFuture, LoadProfilePictureFuture, LocalMatrixData, LocalMatrixDataError,
-    LocalMatrixDataFuture, MarkRoomReadError, MarkRoomReadFuture, MemberAvatar, MemberAvatars,
-    OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction,
-    OutgoingText, PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture,
-    PasswordSignInRequest, ProfileError, ProfilePictureEdit, ReactionError, ReactionFuture,
-    RedactMessageError, RedactMessageFuture, RemoteSignOutStatus, RetainedMatrixAccount,
-    RetainedMatrixAccountsFuture, RoomAccess, RoomDirectoryError, RoomDirectoryFuture,
-    RoomHistoryError, RoomHistoryFuture, RoomHistoryRequest, RoomMentionTargetsError,
-    RoomMentionTargetsFuture, RoomSyncError, RoomSyncFuture, SaveDisplayNameFuture,
-    SaveProfilePictureFuture, SavedAccountsFuture, SendAttachmentError, SendAttachmentFuture,
-    SendTextError, SendTextFuture, SessionRestoreError, SessionRestoreFuture, SessionRestorer,
+    DeviceVerifier, DisplayNameEdit, EncryptionRecovery, HistoryRecoveryError,
+    HistoryRecoveryFuture, HistoryRecoveryRequest, LoadDisplayNameFuture, LoadProfilePictureFuture,
+    LocalMatrixData, LocalMatrixDataError, LocalMatrixDataFuture, MemberAvatar, MemberAvatars,
+    PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture, PasswordSignInRequest,
+    ProfileError, ProfilePictureEdit, RemoteSignOutStatus, RetainedMatrixAccount,
+    RetainedMatrixAccountsFuture, SaveDisplayNameFuture, SaveProfilePictureFuture,
+    SavedAccountsFuture, SessionRestoreError, SessionRestoreFuture, SessionRestorer,
     SessionSignOut, SignOutError, SignOutFuture, SignOutOutcome, StartDeviceVerificationFuture,
-    TypingNoticeError, TypingNoticeFuture,
 };
 
 #[cfg(target_family = "wasm")]
@@ -55,32 +46,16 @@ use crate::{
         save_profile_picture,
     },
     active_matrix_client::ActiveMatrixClient,
-    create_channel::create_channel,
-    create_group::create_group,
     device_verification::{
         accept_device_verification, decide_device_verification, device_verification_progress,
         start_device_verification,
     },
-    direct_chat::open_direct_chat,
-    download_attachment::download_attachment,
-    edit_message::edit_message,
     homeserver_input::validate_homeserver_input,
-    join_channel::join_channel,
     matrix_data_source::CACHE_FALLBACK_DEADLINE,
     open_persistent_client,
     recover_account_history::recover_account_history,
-    redact_message::redact_message,
-    room_directory::{joined_room, load_room_directory},
-    room_history::load_room_history,
-    room_invitations::respond_to_invitation,
-    room_mention_targets::load_room_mention_targets,
-    room_read::mark_room_read,
-    room_sync::sync_room_updates,
-    room_typing::set_typing,
+    room_directory::joined_room,
     sdk_operation::run_sdk_operation,
-    send_attachment::send_attachment,
-    send_reaction::send_reaction,
-    send_text::send_text,
     session_persistence_error::SessionPersistenceError,
     session_record::SessionRecord,
     session_refresh::{SessionRefresh, session_was_rejected},
@@ -512,225 +487,6 @@ impl MemberAvatars for MatrixAccountSession {
     }
 }
 
-impl RoomAccess for MatrixAccountSession {
-    fn load_room_directory(&self, account: AuthenticatedAccount) -> RoomDirectoryFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(RoomDirectoryError::SessionChanged)?;
-            load_room_directory(client).await
-        };
-        run_sdk_operation(operation, RoomDirectoryError::Unavailable)
-    }
-
-    fn load_room_history(
-        &self,
-        account: AuthenticatedAccount,
-        room_id: String,
-        request: RoomHistoryRequest,
-    ) -> RoomHistoryFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(RoomHistoryError::RoomUnavailable)?;
-            load_room_history(client, room_id, request).await
-        };
-        run_sdk_operation(operation, RoomHistoryError::RequestFailed)
-    }
-
-    fn load_room_mention_targets(
-        &self,
-        account: AuthenticatedAccount,
-        room_id: String,
-    ) -> RoomMentionTargetsFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(RoomMentionTargetsError::RoomUnavailable)?;
-            load_room_mention_targets(client, &room_id).await
-        };
-        run_sdk_operation(operation, RoomMentionTargetsError::RequestFailed)
-    }
-
-    fn send_text(&self, account: AuthenticatedAccount, request: OutgoingText) -> SendTextFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(SendTextError::RoomUnavailable)?;
-            send_text(client, &account, request).await
-        };
-        run_sdk_operation(operation, SendTextError::RequestFailed)
-    }
-
-    fn send_attachment(
-        &self,
-        account: AuthenticatedAccount,
-        request: OutgoingAttachment,
-    ) -> SendAttachmentFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(SendAttachmentError::RoomUnavailable)?;
-            send_attachment(client, &account, request).await
-        };
-        run_sdk_operation(operation, SendAttachmentError::RequestFailed)
-    }
-
-    fn download_attachment(
-        &self,
-        account: AuthenticatedAccount,
-        room_id: String,
-        event_id: String,
-    ) -> DownloadAttachmentFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(DownloadAttachmentError::Unavailable)?;
-            download_attachment(client, &room_id, &event_id).await
-        };
-        run_sdk_operation(operation, DownloadAttachmentError::RequestFailed)
-    }
-
-    fn edit_message(
-        &self,
-        account: AuthenticatedAccount,
-        request: OutgoingMessageEdit,
-    ) -> EditMessageFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(EditMessageError::RoomUnavailable)?;
-            edit_message(client, request).await
-        };
-        run_sdk_operation(operation, EditMessageError::RequestFailed)
-    }
-
-    fn redact_message(
-        &self,
-        account: AuthenticatedAccount,
-        request: OutgoingMessageRedaction,
-    ) -> RedactMessageFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(RedactMessageError::RoomUnavailable)?;
-            redact_message(client, request).await
-        };
-        run_sdk_operation(operation, RedactMessageError::RequestFailed)
-    }
-
-    fn send_reaction(
-        &self,
-        account: AuthenticatedAccount,
-        request: OutgoingReaction,
-    ) -> ReactionFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(ReactionError::RoomUnavailable)?;
-            send_reaction(client, request).await
-        };
-        run_sdk_operation(operation, ReactionError::RequestFailed)
-    }
-
-    fn sync_room_updates(&self, account: AuthenticatedAccount) -> RoomSyncFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(RoomSyncError::SessionChanged)?;
-            sync_room_updates(client).await
-        };
-        run_sdk_operation(operation, RoomSyncError::Unavailable)
-    }
-
-    fn mark_room_read(
-        &self,
-        account: AuthenticatedAccount,
-        room_id: String,
-        event_id: String,
-    ) -> MarkRoomReadFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(MarkRoomReadError::RoomUnavailable)?;
-            mark_room_read(client, &room_id, &event_id).await
-        };
-        run_sdk_operation(operation, MarkRoomReadError::RequestFailed)
-    }
-
-    fn set_typing(
-        &self,
-        account: AuthenticatedAccount,
-        room_id: String,
-        typing: bool,
-    ) -> TypingNoticeFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(TypingNoticeError::RoomUnavailable)?;
-            set_typing(client, &room_id, typing).await
-        };
-        run_sdk_operation(operation, TypingNoticeError::RequestFailed)
-    }
-
-    fn respond_to_invitation(
-        &self,
-        account: AuthenticatedAccount,
-        room_id: String,
-        response: InvitationResponse,
-    ) -> InvitationFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(InvitationError::Unavailable)?;
-            respond_to_invitation(client, room_id, response).await
-        };
-        run_sdk_operation(operation, InvitationError::RequestFailed)
-    }
-    fn open_direct_chat(&self, account: AuthenticatedAccount, peer: String) -> DirectChatFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(DirectChatError::SessionChanged)?;
-            open_direct_chat(client, peer).await
-        };
-        run_sdk_operation(operation, DirectChatError::RequestFailed)
-    }
-    fn create_channel(&self, account: AuthenticatedAccount, name: String) -> ChannelCreationFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(ChannelCreationError::SessionChanged)?;
-            create_channel(client, name).await
-        };
-        run_sdk_operation(operation, ChannelCreationError::RequestFailed)
-    }
-
-    fn join_channel(&self, account: AuthenticatedAccount, address: String) -> ChannelJoinFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(ChannelJoinError::SessionChanged)?;
-            join_channel(client, address).await
-        };
-        run_sdk_operation(operation, ChannelJoinError::RequestFailed)
-    }
-
-    fn create_group(
-        &self,
-        account: AuthenticatedAccount,
-        peers: Vec<String>,
-    ) -> GroupCreationFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(GroupCreationError::SessionChanged)?;
-            create_group(client, peers).await
-        };
-        run_sdk_operation(operation, GroupCreationError::RequestFailed)
-    }
-}
-
 impl EncryptionRecovery for MatrixAccountSession {
     fn recover_account_history(
         &self,
@@ -956,7 +712,9 @@ fn map_local_data_error(error: SessionPersistenceError) -> LocalMatrixDataError 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use matrix_workspace_core::{
-        ConversationDraft, ConversationDraftStore, DraftStorageError, RoomNotificationError,
+        ChannelCreationError, ChannelJoinError, ConversationDraft, ConversationDraftStore,
+        DirectChatError, DraftStorageError, GroupCreationError, OutgoingText, RoomAccess,
+        RoomDirectoryError, RoomHistoryError, RoomHistoryRequest, RoomNotificationError,
         RoomNotificationMode as NotifyMode, RoomNotificationRules,
     };
     use std::{env, process::Command, sync::Arc};
@@ -1217,12 +975,13 @@ mod tests {
             Err(RoomDirectoryError::SessionChanged)
         );
 
+        let previous_directory_request = session.load_room_directory(second.clone());
         assert_eq!(
             session.activate_account(first.clone()).await.unwrap(),
             *first
         );
         assert_eq!(
-            session.load_room_directory(second.clone()).await,
+            previous_directory_request.await,
             Err(RoomDirectoryError::SessionChanged)
         );
         drop(session);

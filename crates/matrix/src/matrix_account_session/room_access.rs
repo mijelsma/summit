@@ -1,0 +1,254 @@
+use std::{future::Future, pin::Pin};
+
+use matrix_sdk::{Client, SendOutsideWasm};
+use matrix_workspace_core::{
+    AuthenticatedAccount, ChannelCreationError, ChannelCreationFuture, ChannelJoinError,
+    ChannelJoinFuture, DirectChatError, DirectChatFuture, DownloadAttachmentError,
+    DownloadAttachmentFuture, EditMessageError, EditMessageFuture, GroupCreationError,
+    GroupCreationFuture, InvitationError, InvitationFuture, InvitationResponse, MarkRoomReadError,
+    MarkRoomReadFuture, OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction,
+    OutgoingReaction, OutgoingText, ReactionError, ReactionFuture, RedactMessageError,
+    RedactMessageFuture, RoomAccess, RoomDirectoryError, RoomDirectoryFuture, RoomHistoryError,
+    RoomHistoryFuture, RoomHistoryRequest, RoomMentionTargetsError, RoomMentionTargetsFuture,
+    RoomSyncError, RoomSyncFuture, SendAttachmentError, SendAttachmentFuture, SendTextError,
+    SendTextFuture, TypingNoticeError, TypingNoticeFuture,
+};
+
+use super::{MatrixAccountSession, active_client};
+use crate::{
+    create_channel::create_channel, create_group::create_group, direct_chat::open_direct_chat,
+    download_attachment::download_attachment, edit_message::edit_message,
+    join_channel::join_channel, redact_message::redact_message,
+    room_directory::load_room_directory, room_history::load_room_history,
+    room_invitations::respond_to_invitation, room_mention_targets::load_room_mention_targets,
+    room_read::mark_room_read, room_sync::sync_room_updates, room_typing::set_typing,
+    sdk_operation::run_sdk_operation, send_attachment::send_attachment,
+    send_reaction::send_reaction, send_text::send_text,
+};
+
+impl RoomAccess for MatrixAccountSession {
+    fn load_room_directory(&self, account: AuthenticatedAccount) -> RoomDirectoryFuture {
+        self.run_room_operation(
+            account,
+            RoomDirectoryError::SessionChanged,
+            RoomDirectoryError::Unavailable,
+            |client, _| load_room_directory(client),
+        )
+    }
+
+    fn load_room_history(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        request: RoomHistoryRequest,
+    ) -> RoomHistoryFuture {
+        self.run_room_operation(
+            account,
+            RoomHistoryError::RoomUnavailable,
+            RoomHistoryError::RequestFailed,
+            move |client, _| load_room_history(client, room_id, request),
+        )
+    }
+
+    fn load_room_mention_targets(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+    ) -> RoomMentionTargetsFuture {
+        self.run_room_operation(
+            account,
+            RoomMentionTargetsError::RoomUnavailable,
+            RoomMentionTargetsError::RequestFailed,
+            move |client, _| async move { load_room_mention_targets(client, &room_id).await },
+        )
+    }
+
+    fn send_text(&self, account: AuthenticatedAccount, request: OutgoingText) -> SendTextFuture {
+        self.run_room_operation(
+            account,
+            SendTextError::RoomUnavailable,
+            SendTextError::RequestFailed,
+            move |client, account| async move { send_text(client, &account, request).await },
+        )
+    }
+
+    fn send_attachment(
+        &self,
+        account: AuthenticatedAccount,
+        request: OutgoingAttachment,
+    ) -> SendAttachmentFuture {
+        self.run_room_operation(
+            account,
+            SendAttachmentError::RoomUnavailable,
+            SendAttachmentError::RequestFailed,
+            move |client, account| async move { send_attachment(client, &account, request).await },
+        )
+    }
+
+    fn download_attachment(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        event_id: String,
+    ) -> DownloadAttachmentFuture {
+        self.run_room_operation(
+            account,
+            DownloadAttachmentError::Unavailable,
+            DownloadAttachmentError::RequestFailed,
+            move |client, _| async move { download_attachment(client, &room_id, &event_id).await },
+        )
+    }
+
+    fn edit_message(
+        &self,
+        account: AuthenticatedAccount,
+        request: OutgoingMessageEdit,
+    ) -> EditMessageFuture {
+        self.run_room_operation(
+            account,
+            EditMessageError::RoomUnavailable,
+            EditMessageError::RequestFailed,
+            move |client, _| edit_message(client, request),
+        )
+    }
+
+    fn redact_message(
+        &self,
+        account: AuthenticatedAccount,
+        request: OutgoingMessageRedaction,
+    ) -> RedactMessageFuture {
+        self.run_room_operation(
+            account,
+            RedactMessageError::RoomUnavailable,
+            RedactMessageError::RequestFailed,
+            move |client, _| redact_message(client, request),
+        )
+    }
+
+    fn send_reaction(
+        &self,
+        account: AuthenticatedAccount,
+        request: OutgoingReaction,
+    ) -> ReactionFuture {
+        self.run_room_operation(
+            account,
+            ReactionError::RoomUnavailable,
+            ReactionError::RequestFailed,
+            move |client, _| send_reaction(client, request),
+        )
+    }
+
+    fn sync_room_updates(&self, account: AuthenticatedAccount) -> RoomSyncFuture {
+        self.run_room_operation(
+            account,
+            RoomSyncError::SessionChanged,
+            RoomSyncError::Unavailable,
+            |client, _| sync_room_updates(client),
+        )
+    }
+
+    fn mark_room_read(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        event_id: String,
+    ) -> MarkRoomReadFuture {
+        self.run_room_operation(
+            account,
+            MarkRoomReadError::RoomUnavailable,
+            MarkRoomReadError::RequestFailed,
+            move |client, _| async move { mark_room_read(client, &room_id, &event_id).await },
+        )
+    }
+
+    fn set_typing(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        typing: bool,
+    ) -> TypingNoticeFuture {
+        self.run_room_operation(
+            account,
+            TypingNoticeError::RoomUnavailable,
+            TypingNoticeError::RequestFailed,
+            move |client, _| async move { set_typing(client, &room_id, typing).await },
+        )
+    }
+
+    fn respond_to_invitation(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        response: InvitationResponse,
+    ) -> InvitationFuture {
+        self.run_room_operation(
+            account,
+            InvitationError::Unavailable,
+            InvitationError::RequestFailed,
+            move |client, _| respond_to_invitation(client, room_id, response),
+        )
+    }
+
+    fn open_direct_chat(&self, account: AuthenticatedAccount, peer: String) -> DirectChatFuture {
+        self.run_room_operation(
+            account,
+            DirectChatError::SessionChanged,
+            DirectChatError::RequestFailed,
+            move |client, _| open_direct_chat(client, peer),
+        )
+    }
+
+    fn create_channel(&self, account: AuthenticatedAccount, name: String) -> ChannelCreationFuture {
+        self.run_room_operation(
+            account,
+            ChannelCreationError::SessionChanged,
+            ChannelCreationError::RequestFailed,
+            move |client, _| create_channel(client, name),
+        )
+    }
+
+    fn join_channel(&self, account: AuthenticatedAccount, address: String) -> ChannelJoinFuture {
+        self.run_room_operation(
+            account,
+            ChannelJoinError::SessionChanged,
+            ChannelJoinError::RequestFailed,
+            move |client, _| join_channel(client, address),
+        )
+    }
+
+    fn create_group(
+        &self,
+        account: AuthenticatedAccount,
+        peers: Vec<String>,
+    ) -> GroupCreationFuture {
+        self.run_room_operation(
+            account,
+            GroupCreationError::SessionChanged,
+            GroupCreationError::RequestFailed,
+            move |client, _| create_group(client, peers),
+        )
+    }
+}
+
+impl MatrixAccountSession {
+    fn run_room_operation<T, E, F>(
+        &self,
+        account: AuthenticatedAccount,
+        inactive: E,
+        interrupted: E,
+        operation: impl FnOnce(Client, AuthenticatedAccount) -> F + SendOutsideWasm + 'static,
+    ) -> Pin<Box<dyn Future<Output = Result<T, E>>>>
+    where
+        T: SendOutsideWasm + 'static,
+        E: SendOutsideWasm + 'static,
+        F: Future<Output = Result<T, E>> + SendOutsideWasm + 'static,
+    {
+        let authenticated_client = self.authenticated_client.clone();
+        let scoped_operation = async move {
+            // Resolve the account inside the SDK task so a queued request cannot use an old client.
+            let client = active_client(&authenticated_client, &account).ok_or(inactive)?;
+            operation(client, account).await
+        };
+        run_sdk_operation(scoped_operation, interrupted)
+    }
+}
