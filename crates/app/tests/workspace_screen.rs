@@ -1840,11 +1840,7 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
                     window.render_frame(cx);
                 }
                 open_account_picker(window, cx);
-                window.find_by_label(&format!(
-                    "{} · {}",
-                    new_account.user_id(),
-                    new_account.homeserver(),
-                ));
+                window.find_by_label("second.test · @bob:second.test");
             }
         })
         .expect("render the authenticated account");
@@ -6153,8 +6149,16 @@ fn opens_and_cancels_adding_an_account_from_narrow_navigation(cx: &mut TestAppCo
         "!studio:example.org",
         Box::pin(async { Ok(RoomHistoryPage::default()) }),
     ));
+    let accounts = std::iter::once(authenticated_account())
+        .chain((0..12).map(|number| {
+            AuthenticatedAccount::new(
+                format!("@alice:workspace-{number}.test"),
+                format!("https://workspace-{number}.test/"),
+            )
+        }))
+        .collect();
     let directory = Rc::new(FixtureAccountDirectory {
-        accounts: vec![authenticated_account()],
+        accounts,
         fail_next: Cell::new(false),
     });
     let window = open_restored_workspace_with_services(cx, rooms, |services| {
@@ -6183,8 +6187,7 @@ fn opens_and_cancels_adding_an_account_from_narrow_navigation(cx: &mut TestAppCo
         window.click("open-channel-navigation", cx);
         window.render_frame(cx);
         open_account_picker(window, cx);
-        window.press("down", cx);
-        window.press("down", cx);
+        window.press("up", cx);
         window.press("enter", cx);
     })
     .unwrap();
@@ -6221,8 +6224,7 @@ fn opens_and_cancels_adding_an_account_from_narrow_navigation(cx: &mut TestAppCo
         window.click("open-channel-navigation", cx);
         window.render_frame(cx);
         open_account_picker(window, cx);
-        window.press("down", cx);
-        window.press("down", cx);
+        window.press("up", cx);
         window.press("enter", cx);
     })
     .unwrap();
@@ -7741,10 +7743,12 @@ fn profile_picture_keeps_the_staged_image_on_failure_and_can_clear_it(cx: &mut T
 }
 
 #[gpui_kit::test]
-fn the_account_photo_is_not_shared_with_a_different_workspace(cx: &mut TestAppContext) {
+fn workspace_picker_keeps_photos_and_selection_scoped_to_the_account(cx: &mut TestAppContext) {
     let first = authenticated_account();
     let second =
-        AuthenticatedAccount::new("@bob:second.test".into(), "https://second.test/".into());
+        AuthenticatedAccount::new("@alice:second.test".into(), "https://second.test/".into());
+    let first_label = "matrix.example.org · @alice:example.org";
+    let second_label = "second.test · @alice:second.test";
     let mut png = std::io::Cursor::new(Vec::new());
     image::RgbImage::from_pixel(32, 32, image::Rgb([13, 117, 200]))
         .write_to(&mut png, image::ImageFormat::Png)
@@ -7785,12 +7789,14 @@ fn the_account_photo_is_not_shared_with_a_different_workspace(cx: &mut TestAppCo
             window.render_frame(cx);
             assert_eq!(
                 window.find_all("avatar-photo").len(),
-                usize::from(display_photo)
+                usize::from(display_photo) * 2
             );
             open_account_picker(window, cx);
+            assert_eq!(window.find_by_label(first_label).checked(), Some(true));
+            assert_ne!(window.find_by_label(second_label).checked(), Some(true));
             assert_eq!(
                 window.find_all("avatar-photo").len(),
-                usize::from(display_photo) * 2
+                usize::from(display_photo) * 3
             );
             window.press("down", cx);
             window.press("down", cx);
@@ -7799,11 +7805,34 @@ fn the_account_photo_is_not_shared_with_a_different_workspace(cx: &mut TestAppCo
         .unwrap();
         cx.run_until_parked();
         assert_eq!(cancelled.get(), loading);
+        cx.simulate_window_resize(window, size(px(620.), px(780.)));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("avatar-photo").is_none());
+            window.click("open-channel-navigation", cx);
+            window.render_frame(cx);
             open_account_picker(window, cx);
-            assert!(window.try_find("avatar-photo").is_none());
+            let first_row = window.find_by_label(first_label);
+            let second_row = window.find_by_label(second_label);
+            assert_ne!(first_row.checked(), Some(true));
+            assert_eq!(second_row.checked(), Some(true));
+            let picker = window.find_by_label("Workspaces");
+            assert!(picker.bounds().left() >= px(0.));
+            assert!(picker.bounds().right() <= px(620.));
+            let photos = window.find_all("avatar-photo");
+            assert_eq!(photos.len(), usize::from(display_photo));
+            if let Some(photo) = photos.first() {
+                assert!(photo.path().starts_with(first_row.path()));
+            }
+            window.press("escape", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let menus = window.find_all_by_label("Workspaces");
+            assert!(menus.is_empty(), "{menus:?}");
+            assert_eq!(window.find("workspace-switcher").focused(), Some(true));
         })
         .unwrap();
         assert_eq!(

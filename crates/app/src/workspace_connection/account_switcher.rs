@@ -1,18 +1,18 @@
 use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, RenderImage,
-    Task, Window,
+    Anchor, AnyElement, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
+    RenderImage, Task, Window,
     assets::IconName,
     component::{
-        ActiveTheme as _, Disableable as _, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Icon, Side, WindowExt as _,
         button::{Button, ButtonCustomVariant, ButtonVariants as _},
         dialog::DialogEntrance,
         menu::{DropdownMenu as _, PopupMenuItem},
     },
     div,
     prelude::*,
-    px,
+    px, rgb,
 };
 use matrix_workspace_core::{
     AccountDirectory, AuthenticatedAccount, SessionRestoreError, member_label,
@@ -22,7 +22,7 @@ use super::{AccountSessionState, WorkspaceConnection};
 use crate::{
     design::{
         components::{AvatarStyle, avatar},
-        tokens::{color, space, typography},
+        tokens::{color, dimension, radius, space, typography},
     },
     homeserver_connection_state::HomeserverConnectionState,
 };
@@ -56,6 +56,13 @@ impl AccountSwitcher {
 }
 
 impl WorkspaceConnection {
+    pub(crate) fn workspace_name(account: &AuthenticatedAccount) -> &str {
+        account
+            .homeserver()
+            .trim_start_matches("https://")
+            .trim_end_matches('/')
+    }
+
     pub(crate) fn sign_in_trigger(&self, connection: Entity<Self>) -> Option<AnyElement> {
         if !matches!(
             self.workspace_session(),
@@ -97,11 +104,6 @@ impl WorkspaceConnection {
         add_account: OpenAccountSignIn,
     ) -> Option<AnyElement> {
         let switcher = self.account_switcher.as_ref()?;
-        let active = self.authenticated_account().cloned();
-        let picture = active
-            .as_ref()
-            .and_then(|account| self.account_picture_image(account));
-        let choices = switcher.choices.clone();
         let menu_focus = switcher.focus.clone();
         let busy = self.account_transition_in_progress() || self.adding_account();
         Some(
@@ -114,25 +116,42 @@ impl WorkspaceConnection {
                 })
                 .tooltip("Switch workspace")
                 .disabled(busy)
-                .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, window, _| {
+                .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, window, cx| {
+                    let state = connection.read(cx);
+                    let active = state.authenticated_account();
+                    let choices = state
+                        .account_switcher
+                        .as_ref()
+                        .and_then(|switcher| switcher.choices.as_ref());
+                    let width = (window.viewport_size().width - px(space::XL + space::LG))
+                        .clamp(px(1.), px(dimension::WORKSPACE_PICKER_WIDTH));
+                    let workspace_item = |account: &AuthenticatedAccount| {
+                        account_choice(
+                            Self::workspace_name(account),
+                            account.user_id(),
+                            state.workspace_picture(account),
+                            AvatarStyle::Workspace,
+                        )
+                        .checked(active == Some(account))
+                    };
                     let mut menu = menu
                         .accessibility_label("Workspaces")
                         .action_context(menu_focus.clone())
-                        .max_w(window.viewport_size().width - px(space::XL + space::LG));
-                    if let Some(account) = &active
-                        && !matches!(&choices, Some(Ok(accounts)) if accounts.contains(account))
+                        .check_side(Side::Right)
+                        .scrollable(true)
+                        .min_w(width)
+                        .max_w(width);
+                    if let Some(account) = active
+                        && !matches!(choices, Some(Ok(accounts)) if accounts.contains(account))
                     {
                         menu = menu
-                            .item(account_choice(account, picture.clone()).checked(true))
+                            .item(workspace_item(account).disabled(true))
                             .separator();
                     }
-                    match &choices {
+                    match choices {
                         Some(Ok(accounts)) => {
                             for account in accounts {
-                                let selected = active.as_ref() == Some(account);
-                                let item =
-                                    account_choice(account, picture.clone().filter(|_| selected))
-                                        .checked(selected);
+                                let item = workspace_item(account);
                                 let account = account.clone();
                                 let connection = connection.clone();
                                 menu = menu.item(item.on_click(move |_, _, cx| {
@@ -163,11 +182,24 @@ impl WorkspaceConnection {
                     }
                     let add_account = add_account.clone();
                     menu.item(
-                        PopupMenuItem::new("Add workspace")
-                            .icon(IconName::Plus)
-                            .on_click(move |_, window: &mut Window, cx: &mut App| {
-                                add_account(window, cx)
-                            }),
+                        PopupMenuItem::element(|_, cx| {
+                            let palette = color::for_dark_mode(cx.theme().is_dark());
+                            let icon = div()
+                                .size(px(dimension::WORKSPACE_MARK))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(radius::MD))
+                                .bg(rgb(palette.accent_soft))
+                                .text_color(rgb(palette.accent))
+                                .child(Icon::new(IconName::Plus).size(px(dimension::RAIL_ICON)));
+                            account_menu_row(icon, "Add workspace", None, cx)
+                        })
+                        .accessibility_label("Add workspace")
+                        .on_click(
+                            move |_, window: &mut Window, cx: &mut App| add_account(window, cx),
+                        ),
                     )
                 })
                 .into_any_element(),
@@ -218,7 +250,15 @@ impl WorkspaceConnection {
                         .max_w(window.viewport_size().width - px(space::XL + space::LG));
                     if let Some(account) = &active {
                         menu = menu
-                            .item(account_choice(account, picture.clone()).disabled(true))
+                            .item(
+                                account_choice(
+                                    account.user_id(),
+                                    account.homeserver(),
+                                    picture.clone(),
+                                    AvatarStyle::Compact,
+                                )
+                                .disabled(true),
+                            )
                             .separator();
                     }
                     if has_profile {
@@ -266,6 +306,9 @@ impl WorkspaceConnection {
             let result = get_accounts.await;
             let _ = connection.update(cx, |connection, cx| {
                 if let Some(switcher) = &mut connection.account_switcher {
+                    if let Ok(accounts) = &result {
+                        connection.account_picture.retain_saved(accounts, cx);
+                    }
                     switcher.choices = Some(result);
                     switcher.loading = None;
                     cx.notify();
@@ -413,42 +456,59 @@ fn account_dialog_item(
 }
 
 fn account_choice(
-    account: &AuthenticatedAccount,
+    title: &str,
+    subtitle: &str,
     picture: Option<Arc<RenderImage>>,
+    style: AvatarStyle<'static>,
 ) -> PopupMenuItem {
-    let user_id = account.user_id().to_owned();
-    let homeserver = account.homeserver().to_owned();
-    let label = format!("{user_id} · {homeserver}");
-    let name = member_label(&user_id, None);
+    let title = title.to_owned();
+    let subtitle = subtitle.to_owned();
+    let label = format!("{title} · {subtitle}");
     PopupMenuItem::element(move |_, cx| {
-        div()
-            .flex_1()
-            .min_w(px(0.))
-            .flex()
-            .items_center()
-            .gap(px(space::SM))
-            .py(px(space::XS))
-            .child(avatar(
-                &name,
+        account_menu_row(
+            avatar(
+                &title,
                 picture.clone(),
-                AvatarStyle::Compact,
+                style,
                 color::for_dark_mode(cx.theme().is_dark()),
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .flex()
-                    .flex_col()
-                    .child(div().truncate().child(user_id.clone()))
-                    .child(
+            ),
+            &title,
+            Some(&subtitle),
+            cx,
+        )
+    })
+    .accessibility_label(label)
+}
+
+fn account_menu_row(mark: Div, title: &str, subtitle: Option<&str>, cx: &App) -> Div {
+    div()
+        .flex_1()
+        .min_w(px(0.))
+        .flex()
+        .items_center()
+        .gap(px(space::SM))
+        .py(px(space::XS))
+        .child(mark)
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title.to_owned()),
+                )
+                .when_some(subtitle, |text, subtitle| {
+                    text.child(
                         div()
                             .truncate()
                             .text_size(px(typography::SECTION))
                             .text_color(cx.theme().muted_foreground)
-                            .child(homeserver.clone()),
-                    ),
-            )
-    })
-    .accessibility_label(label)
+                            .child(subtitle.to_owned()),
+                    )
+                }),
+        )
 }
