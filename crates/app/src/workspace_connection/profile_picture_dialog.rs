@@ -14,7 +14,7 @@ use gpui_kit::{
 use image::ImageFormat;
 use matrix_workspace_core::{
     AccountProfile, AuthenticatedAccount, PROFILE_PICTURE_EDGE, PROFILE_PICTURE_FILE_LIMIT,
-    ProfileError, ProfilePictureEdit,
+    ProfileError, ProfilePictureEdit, WorkspaceThumbnail,
 };
 
 use super::{WorkspaceConnection, account_picture::AccountPicturePreview};
@@ -24,7 +24,10 @@ use crate::{
         tokens::{color, space, typography},
     },
     local_file_picker::{PickerError, pick_local_file},
-    raster_image::{PREVIEW_DIMENSION_LIMIT, RasterImageError, decode_raster, render_raster},
+    raster_image::{
+        PREVIEW_DIMENSION_LIMIT, RasterImageError, decode_raster, render_raster,
+        workspace_thumbnail,
+    },
 };
 
 enum PictureChange {
@@ -32,6 +35,7 @@ enum PictureChange {
     Replace {
         png: Vec<u8>,
         preview: Arc<RenderImage>,
+        thumbnail: Option<WorkspaceThumbnail>,
     },
 }
 
@@ -174,23 +178,28 @@ impl ProfilePictureDialog {
         let Some(change) = &self.change else {
             return;
         };
-        let edit = match change {
-            PictureChange::Remove => ProfilePictureEdit::Clear,
-            PictureChange::Replace { png, .. } => ProfilePictureEdit::ReplacePng(png.clone()),
+        let (edit, thumbnail) = match change {
+            PictureChange::Remove => (ProfilePictureEdit::Clear, None),
+            PictureChange::Replace { png, thumbnail, .. } => (
+                ProfilePictureEdit::ReplacePng(png.clone()),
+                thumbnail.clone(),
+            ),
         };
         self.error = None;
-        let request = self
+        let save = self
             .service
-            .save_profile_picture(self.account.clone(), edit);
+            .save_profile_picture(self.account.clone(), edit, thumbnail);
         let task = cx.spawn_in(window, async move |form, cx| {
-            let result = request.await;
+            let result = save.await.map_err(|error| {
+                picture_error(
+                    error,
+                    "Couldn’t save your picture. Your change is still here.",
+                )
+            });
             let _ = form.update_in(cx, |form, window, cx| {
                 form.pending = None;
                 if let Err(error) = result {
-                    form.error = Some(picture_error(
-                        error,
-                        "Couldn’t save your picture. Your change is still here.",
-                    ));
+                    form.error = Some(error);
                     cx.notify();
                 } else {
                     // Transfer the saved raster to the account; the editor only
@@ -429,12 +438,16 @@ fn prepare_picture(bytes: &[u8]) -> Result<PictureChange, &'static str> {
         .map_err(|_| "Couldn’t prepare this picture.")?;
     Ok(PictureChange::Replace {
         png: buffer.into_inner(),
+        thumbnail: workspace_thumbnail(&resized),
         preview: render_raster(resized),
     })
 }
 
 fn picture_error(error: ProfileError, fallback: &'static str) -> &'static str {
     match error {
+        ProfileError::CachedPictureUnavailable => {
+            "Couldn’t clear the saved workspace photo. Try again."
+        }
         ProfileError::AccountUnavailable => "Sign in again to manage your profile picture.",
         ProfileError::PermissionDenied => "Your homeserver didn’t allow this profile change.",
         _ => fallback,

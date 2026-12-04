@@ -76,6 +76,7 @@ mod password_sign_in_request;
 mod profile_error;
 mod profile_picture;
 mod profile_picture_edit;
+mod profile_picture_operation;
 mod public_read_receipt;
 mod reaction_error;
 mod reaction_summary;
@@ -122,6 +123,7 @@ mod typing_notice_error;
 mod verification_emoji;
 mod working_hours;
 mod workspace_snapshot;
+mod workspace_thumbnail;
 
 pub use account_device::AccountDevice;
 pub use account_devices::{
@@ -129,8 +131,8 @@ pub use account_devices::{
 };
 pub use account_directory::{AccountActivationFuture, AccountDirectory, SavedAccountsFuture};
 pub use account_profile::{
-    AccountProfile, LoadDisplayNameFuture, LoadProfilePictureFuture, SaveDisplayNameFuture,
-    SaveProfilePictureFuture,
+    AccountProfile, LoadDisplayNameFuture, LoadProfilePictureFuture, LoadWorkspaceThumbnailFuture,
+    SaveDisplayNameFuture, SaveProfilePictureFuture,
 };
 pub use appearance_preference::AppearancePreference;
 pub use appearance_preference_store::{AppearancePreferenceStore, AppearanceStorageFuture};
@@ -210,6 +212,7 @@ pub use password_sign_in_request::PasswordSignInRequest;
 pub use profile_error::ProfileError;
 pub use profile_picture::{PROFILE_PICTURE_EDGE, PROFILE_PICTURE_FILE_LIMIT, ProfilePicture};
 pub use profile_picture_edit::ProfilePictureEdit;
+pub use profile_picture_operation::{ProfilePictureOperation, WorkspaceThumbnailWriter};
 pub use public_read_receipt::PublicReadReceipt;
 pub use reaction_error::ReactionError;
 pub use reaction_summary::ReactionSummary;
@@ -262,3 +265,4 @@ pub use typing_notice_error::TypingNoticeError;
 pub use verification_emoji::VerificationEmoji;
 pub use working_hours::WorkingHours;
 pub use workspace_snapshot::WorkspaceSnapshot;
+pub use workspace_thumbnail::WorkspaceThumbnail;

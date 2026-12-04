@@ -1,3 +1,4 @@
+mod account_artifact;
 mod account_devices;
 mod account_profile;
 mod active_matrix_client;
@@ -51,6 +52,7 @@ mod space_directory;
 #[cfg(all(test, not(target_family = "wasm")))]
 mod test_secret_store;
 mod verification_inbox;
+mod workspace_thumbnail_record;
 
 #[cfg(target_family = "wasm")]
 pub(crate) use browser_session_persistence::BrowserSessionPersistence;

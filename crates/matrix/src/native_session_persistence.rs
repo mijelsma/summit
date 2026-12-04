@@ -13,7 +13,7 @@ use matrix_workspace_core::{AuthenticatedAccount, DraftStorageError};
 use zeroize::Zeroizing;
 
 use crate::{
-    draft_cipher::{SEALED_DRAFT_LIMIT, draft_room_key},
+    account_artifact::AccountArtifact,
     session_catalog::SessionCatalog,
     session_credential_storage::{LEGACY_SESSION_KEY, SESSION_INDEX_KEY, SessionCredentialStorage},
     session_persistence_error::SessionPersistenceError,
@@ -161,22 +161,37 @@ impl NativeSessionPersistence {
         store_id: &str,
         room_id: &str,
     ) -> Result<Option<Vec<u8>>, DraftStorageError> {
-        let path = draft_directory(&self.data_root, store_id).join(draft_room_key(room_id));
-        let bytes = run_blocking(move || {
+        self.read_account_artifact(store_id, AccountArtifact::Draft(room_id))
+            .await
+            .map_err(|error| match error {
+                SessionPersistenceError::Corrupt => DraftStorageError::Corrupt,
+                _ => DraftStorageError::Unavailable,
+            })
+    }
+
+    pub(crate) async fn read_account_artifact(
+        &self,
+        store_id: &str,
+        artifact: AccountArtifact<'_>,
+    ) -> Result<Option<Vec<u8>>, SessionPersistenceError> {
+        let path = draft_directory(&self.data_root, store_id).join(artifact.file_name());
+        let byte_limit = artifact.byte_limit();
+        run_blocking(move || {
             let file = match fs::File::open(path) {
                 Ok(file) => file,
                 Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
                 Err(_) => return Err(SessionPersistenceError::Unavailable),
             };
             let mut bytes = Vec::new();
-            file.take(SEALED_DRAFT_LIMIT as u64 + 1)
+            file.take(byte_limit as u64 + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|_| SessionPersistenceError::Unavailable)?;
+            if bytes.len() > byte_limit {
+                return Err(SessionPersistenceError::Corrupt);
+            }
             Ok(Some(bytes))
         })
         .await
-        .map_err(|_| DraftStorageError::Unavailable)?;
-        Ok(bytes)
     }
 
     pub(crate) async fn write_draft_bytes(
@@ -185,15 +200,30 @@ impl NativeSessionPersistence {
         room_id: &str,
         bytes: Option<Vec<u8>>,
     ) -> Result<(), DraftStorageError> {
+        self.write_account_artifact(record, AccountArtifact::Draft(room_id), bytes, || true)
+            .await
+            .map_err(|_| DraftStorageError::Unavailable)
+    }
+
+    pub(crate) async fn write_account_artifact(
+        &self,
+        record: &SessionRecord,
+        artifact: AccountArtifact<'_>,
+        bytes: Option<Vec<u8>>,
+        is_current: impl FnOnce() -> bool + Send + 'static,
+    ) -> Result<(), SessionPersistenceError> {
         let persistence = self.clone();
         let account_id = record.account_id().to_owned();
         let store_id = record.store_id().to_owned();
         let directory = draft_directory(&self.data_root, &store_id);
-        let name = draft_room_key(room_id);
+        let name = artifact.file_name();
         run_blocking(move || {
             persistence.with_catalog(|catalog| {
-                // Serialize with sign-out so an old checkpoint cannot recreate
-                // files after the user removes that account's retained local data.
+                if !is_current() {
+                    return Ok(());
+                }
+                // Serialize with sign-out so an old write cannot recreate files
+                // after the user removes that account's retained local data.
                 if catalog
                     .find(&account_id)?
                     .is_none_or(|current| current.store_id() != store_id)
@@ -213,7 +243,6 @@ impl NativeSessionPersistence {
             })
         })
         .await
-        .map_err(|_| DraftStorageError::Unavailable)
     }
 }
 
