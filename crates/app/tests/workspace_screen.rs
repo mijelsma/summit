@@ -3687,6 +3687,9 @@ fn composer_emoji_replaces_a_selection_and_preserves_a_saved_reply(cx: &mut Test
         window.press("tab", cx);
         window.press("tab", cx);
         window.render_frame(cx);
+        assert_eq!(window.find("composer-gif-picker").focused(), Some(true));
+        window.press("tab", cx);
+        window.render_frame(cx);
         assert_eq!(window.find("composer-emoji").focused(), Some(true));
         window.press("enter", cx);
         window.render_frame(cx);
