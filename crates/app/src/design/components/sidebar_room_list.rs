@@ -1,0 +1,324 @@
+use std::rc::Rc;
+
+use gpui_kit::{
+    AnyElement, FontWeight, IntoElement, Pixels, ScrollHandle, TestSupportExt as _, div,
+    prelude::*, px, rgb,
+};
+use matrix_workspace_core::{Room, RoomKind};
+
+use super::{
+    SidebarChannelRow, SidebarDestination, SidebarSpaces, avatar::sidebar_avatar,
+    sidebar::SelectRoom, sidebar_room_row::SidebarRoomRow, sidebar_space_row::SidebarSpaceRow,
+};
+use crate::{
+    DirectMessageItem,
+    conversation_avatars::ConversationAvatars,
+    design::tokens::{color::Palette, dimension, radius, space, typography},
+};
+
+pub(super) struct SidebarRoomList {
+    pub(super) avatars: Option<Rc<ConversationAvatars>>,
+    pub(super) selected_room_id: Option<String>,
+    pub(super) on_select: SelectRoom,
+    pub(super) palette: Palette,
+    pub(super) scroll: ScrollHandle,
+    pub(super) row_height: Pixels,
+}
+
+impl SidebarRoomList {
+    pub(super) fn render(
+        self,
+        destination: SidebarDestination,
+        rooms: Vec<Room>,
+        direct_messages: Vec<DirectMessageItem>,
+        spaces: Option<SidebarSpaces>,
+        channel_actions: Option<AnyElement>,
+        start_direct_message: Option<AnyElement>,
+    ) -> impl IntoElement {
+        let palette = self.palette;
+        let scroll = self.scroll.clone();
+        let list = div()
+            .id("conversation-sidebar-list")
+            .test_support()
+            .min_h(px(0.))
+            .flex_1()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&scroll);
+        match destination {
+            SidebarDestination::Activity => {
+                let mut unread = rooms
+                    .into_iter()
+                    .filter(|room| room.read_state.unread_count > 0)
+                    .peekable();
+                let empty = unread.peek().is_none();
+                list.child(
+                    conversation_section_heading(
+                        "unread-conversations-section",
+                        "Unread conversations",
+                        palette,
+                        None,
+                    )
+                    .mt(px(space::MD)),
+                )
+                .when(empty, |list| {
+                    list.child(
+                        div()
+                            .id("activity-empty")
+                            .test_support()
+                            .px(px(space::LG))
+                            .text_size(px(typography::META))
+                            .text_color(rgb(palette.nav_muted))
+                            .child("No unread conversations"),
+                    )
+                })
+                .children(
+                    unread.enumerate().map(|(index, room)| {
+                        self.row(index, index + 1, room, 0, "activity".into())
+                    }),
+                )
+            }
+            SidebarDestination::Home | SidebarDestination::DirectMessages => {
+                let show_channels = destination == SidebarDestination::Home;
+                let (channels, conversations): (Vec<_>, Vec<_>) = rooms
+                    .into_iter()
+                    .partition(|room| room.kind == RoomKind::Channel);
+                let (direct_rooms, groups): (Vec<_>, Vec<_>) = conversations
+                    .into_iter()
+                    .partition(|room| room.kind == RoomKind::Direct);
+                let (channels, on_toggle) = match spaces {
+                    Some(spaces) => (spaces.rows, Some(spaces.on_toggle)),
+                    None if show_channels => (
+                        channels
+                            .into_iter()
+                            .map(SidebarChannelRow::ungrouped_channel)
+                            .collect(),
+                        None,
+                    ),
+                    None => (Vec::new(), None),
+                };
+                let channel_header_count = usize::from(show_channels);
+                let channel_row_count = channel_header_count + channels.len();
+                let channel_count = channels
+                    .iter()
+                    .filter(|row| matches!(row, SidebarChannelRow::Channel { .. }))
+                    .count();
+                let show_direct_section = !show_channels
+                    || !direct_rooms.is_empty()
+                    || !direct_messages.is_empty()
+                    || start_direct_message.is_some();
+                let empty_direct_view = !show_channels
+                    && direct_rooms.is_empty()
+                    && direct_messages.is_empty()
+                    && groups.is_empty();
+                let group_index = channel_count + direct_rooms.len();
+                let group_scroll_index = channel_row_count
+                    + usize::from(show_direct_section)
+                    + direct_rooms.len()
+                    + direct_messages.len()
+                    + 1;
+                list.when(show_channels, |list| {
+                    list.child(
+                        conversation_section_heading(
+                            "channels-section",
+                            "Channels",
+                            palette,
+                            channel_actions,
+                        )
+                        .mt(px(space::MD)),
+                    )
+                })
+                .children({
+                    let mut room_index = 0;
+                    channels
+                        .into_iter()
+                        .enumerate()
+                        .filter_map(|(index, item)| {
+                            let index = index + channel_header_count;
+                            match item {
+                                SidebarChannelRow::Channel {
+                                    room,
+                                    depth,
+                                    focus_scope,
+                                } => {
+                                    let channel =
+                                        self.row(room_index, index, room, depth, focus_scope);
+                                    room_index += 1;
+                                    Some(channel.into_any_element())
+                                }
+                                SidebarChannelRow::Space {
+                                    id,
+                                    name,
+                                    depth,
+                                    expanded,
+                                } => on_toggle.as_ref().map(|on_toggle| {
+                                    SidebarSpaceRow {
+                                        id,
+                                        name,
+                                        depth,
+                                        expanded,
+                                        index,
+                                        on_toggle: on_toggle.clone(),
+                                        palette,
+                                        scroll: scroll.clone(),
+                                        height: self.row_height,
+                                    }
+                                    .into_any_element()
+                                }),
+                                SidebarChannelRow::EmptySpace { depth } => Some(
+                                    div()
+                                        .pl(px(space::LG + dimension::space_indent(depth)))
+                                        .py(px(space::SM))
+                                        .flex_shrink_0()
+                                        .text_size(px(typography::META))
+                                        .text_color(rgb(palette.nav_muted))
+                                        .child("No joined channels")
+                                        .into_any_element(),
+                                ),
+                                SidebarChannelRow::UngroupedHeading => Some(
+                                    div()
+                                        .id("ungrouped-channel-heading")
+                                        .test_support()
+                                        .px(px(space::LG))
+                                        .pt(px(space::SM))
+                                        .pb(px(space::XS))
+                                        .flex_shrink_0()
+                                        .text_size(px(typography::SECTION))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(palette.nav_muted))
+                                        .child("Ungrouped")
+                                        .into_any_element(),
+                                ),
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .when(show_direct_section, |sidebar| {
+                    sidebar
+                        .child(
+                            conversation_section_heading(
+                                "direct-messages-section",
+                                "Direct messages",
+                                palette,
+                                start_direct_message,
+                            )
+                            .mt(px(if show_channels {
+                                space::XL
+                            } else {
+                                space::MD
+                            })),
+                        )
+                        .children(direct_rooms.into_iter().enumerate().map(|(index, room)| {
+                            // The section heading is also a child of the scroll container.
+                            self.row(
+                                channel_count + index,
+                                channel_row_count + index + 1,
+                                room,
+                                0,
+                                String::new(),
+                            )
+                        }))
+                        .children(
+                            direct_messages
+                                .into_iter()
+                                .map(|item| direct_message(item, self.row_height, palette)),
+                        )
+                })
+                .when(!groups.is_empty(), |sidebar| {
+                    sidebar
+                        .child(
+                            conversation_section_heading(
+                                "group-conversations-section",
+                                "Group conversations",
+                                palette,
+                                None,
+                            )
+                            .mt(px(space::MD)),
+                        )
+                        .children(groups.into_iter().enumerate().map(|(index, room)| {
+                            self.row(
+                                group_index + index,
+                                group_scroll_index + index,
+                                room,
+                                0,
+                                String::new(),
+                            )
+                        }))
+                })
+                .when(empty_direct_view, |sidebar| {
+                    sidebar.child(
+                        div()
+                            .px(px(space::LG))
+                            .text_size(px(typography::META))
+                            .text_color(rgb(palette.nav_muted))
+                            .child("No direct messages or groups yet"),
+                    )
+                })
+            }
+        }
+    }
+
+    fn row(
+        &self,
+        index: usize,
+        scroll_index: usize,
+        room: Room,
+        depth: usize,
+        focus_scope: String,
+    ) -> SidebarRoomRow {
+        SidebarRoomRow {
+            index,
+            scroll_index,
+            depth,
+            focus_scope,
+            is_selected: self.selected_room_id.as_deref() == Some(room.id.as_str()),
+            avatars: room
+                .direct_peer_avatar()
+                .and(self.avatars.as_ref())
+                .cloned(),
+            room,
+            on_select: self.on_select.clone(),
+            palette: self.palette,
+            scroll: self.scroll.clone(),
+            height: self.row_height,
+        }
+    }
+}
+
+fn conversation_section_heading(
+    id: &'static str,
+    label: &'static str,
+    palette: Palette,
+    action: Option<AnyElement>,
+) -> impl IntoElement + Styled {
+    div()
+        .id(id)
+        .test_support()
+        .px(px(space::LG))
+        .pb(px(space::SM))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_between()
+        .text_size(px(typography::SECTION))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(palette.nav_muted))
+        .child(label)
+        .children(action)
+}
+
+fn direct_message(item: DirectMessageItem, height: Pixels, palette: Palette) -> impl IntoElement {
+    div()
+        .mx(px(space::SM))
+        .h(height)
+        .flex_shrink_0()
+        .px(px(space::SM))
+        .flex()
+        .items_center()
+        .gap(px(space::SM))
+        .rounded(px(radius::SM))
+        .hover(|style| style.bg(rgb(palette.nav_hover)))
+        .child(sidebar_avatar(item.initial, None, item.online, palette))
+        .child(item.name)
+}

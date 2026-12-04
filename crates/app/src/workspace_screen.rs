@@ -724,10 +724,10 @@ impl Render for WorkspaceScreen {
             Button::new("open-channel-navigation")
                 .compact()
                 .icon(IconName::Menu)
-                .accessibility_label(if destination == SidebarDestination::Home {
-                    "Browse channels"
-                } else {
-                    "Browse direct messages"
+                .accessibility_label(match destination {
+                    SidebarDestination::Home => "Browse channels",
+                    SidebarDestination::DirectMessages => "Browse direct messages",
+                    SidebarDestination::Activity => "Browse activity",
                 })
                 .track_focus(&self.narrow_navigation.trigger_focus)
                 .on_click(cx.listener(|screen, _: &ClickEvent, window, cx| {
@@ -762,9 +762,10 @@ impl Render for WorkspaceScreen {
         let on_select: SelectRoom = Rc::new(move |room_id, window, cx| {
             entity.update(cx, |screen, cx| screen.select_room(room_id, window, cx));
         });
-        let sidebar_search = has_conversations.then(|| {
-            self.conversation_finder_trigger(ConversationFinderTrigger::Sidebar, palette, cx)
-        });
+        let sidebar_search = (has_conversations && destination != SidebarDestination::Activity)
+            .then(|| {
+                self.conversation_finder_trigger(ConversationFinderTrigger::Sidebar, palette, cx)
+            });
         let compact_search = (is_narrow && has_conversations).then(|| {
             self.conversation_finder_trigger(
                 ConversationFinderTrigger::ConversationHeader,
