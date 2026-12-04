@@ -1,7 +1,8 @@
 use matrix_workspace_core::RetainedMatrixAccount;
 
-use super::{BrowserSessionPersistence, draft_prefix};
+use super::{BrowserSessionPersistence, artifact_key, draft_prefix};
 use crate::{
+    account_artifact::AccountArtifact,
     retained_store_locator::{RetainedStoreLocator, removable_locations, retained_accounts},
     session_catalog::SessionCatalog,
     session_persistence_error::SessionPersistenceError,
@@ -56,6 +57,10 @@ impl BrowserSessionPersistence {
             {
                 self.storage.remove(&key)?;
             }
+            self.storage.remove(&artifact_key(
+                locator.store_id(),
+                AccountArtifact::WorkspaceThumbnail,
+            ))?;
             self.storage.remove(&key)?;
         }
         Ok(())

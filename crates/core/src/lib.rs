@@ -122,6 +122,7 @@ mod typing_notice_error;
 mod verification_emoji;
 mod working_hours;
 mod workspace_snapshot;
+mod workspace_thumbnail;
 
 pub use account_device::AccountDevice;
 pub use account_devices::{
@@ -129,8 +130,8 @@ pub use account_devices::{
 };
 pub use account_directory::{AccountActivationFuture, AccountDirectory, SavedAccountsFuture};
 pub use account_profile::{
-    AccountProfile, LoadDisplayNameFuture, LoadProfilePictureFuture, SaveDisplayNameFuture,
-    SaveProfilePictureFuture,
+    AccountProfile, LoadDisplayNameFuture, LoadProfilePictureFuture, LoadWorkspaceThumbnailFuture,
+    SaveDisplayNameFuture, SaveProfilePictureFuture,
 };
 pub use appearance_preference::AppearancePreference;
 pub use appearance_preference_store::{AppearancePreferenceStore, AppearanceStorageFuture};
@@ -262,3 +263,4 @@ pub use typing_notice_error::TypingNoticeError;
 pub use verification_emoji::VerificationEmoji;
 pub use working_hours::WorkingHours;
 pub use workspace_snapshot::WorkspaceSnapshot;
+pub use workspace_thumbnail::WorkspaceThumbnail;

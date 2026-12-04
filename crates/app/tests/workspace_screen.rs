@@ -8440,6 +8440,14 @@ struct FixtureProfile {
     picture_loads: RefCell<Vec<AuthenticatedAccount>>,
     next_picture_request: RefCell<Option<LoadProfilePictureFuture>>,
     picture_attempts: RefCell<Vec<AuthenticatedAccount>>,
+    workspace_thumbnails:
+        RefCell<HashMap<AuthenticatedAccount, matrix_workspace_core::WorkspaceThumbnail>>,
+    next_workspace_thumbnail: RefCell<
+        Option<(
+            AuthenticatedAccount,
+            matrix_workspace_core::LoadWorkspaceThumbnailFuture,
+        )>,
+    >,
 }
 
 impl AccountProfile for FixtureProfile {
@@ -8511,6 +8519,36 @@ impl AccountProfile for FixtureProfile {
                 Ok(())
             }
         })
+    }
+
+    fn load_workspace_thumbnail(
+        &self,
+        account: AuthenticatedAccount,
+    ) -> matrix_workspace_core::LoadWorkspaceThumbnailFuture {
+        if self
+            .next_workspace_thumbnail
+            .borrow()
+            .as_ref()
+            .is_some_and(|(id, _)| id == &account)
+        {
+            return self.next_workspace_thumbnail.borrow_mut().take().unwrap().1;
+        }
+        let saved = self.workspace_thumbnails.borrow().get(&account).cloned();
+        Box::pin(async move { saved })
+    }
+
+    fn cache_workspace_thumbnail(
+        &self,
+        account: AuthenticatedAccount,
+        thumbnail: Option<matrix_workspace_core::WorkspaceThumbnail>,
+    ) -> SaveProfilePictureFuture {
+        let mut saved = self.workspace_thumbnails.borrow_mut();
+        if let Some(thumbnail) = thumbnail {
+            saved.insert(account, thumbnail);
+        } else {
+            saved.remove(&account);
+        }
+        Box::pin(async { Ok(()) })
     }
 }
 
@@ -8615,6 +8653,81 @@ fn profile_picture_keeps_the_staged_image_on_failure_and_can_clear_it(cx: &mut T
             authenticated_account()
         ]
     );
+}
+
+#[gpui_kit::test]
+fn workspace_picker_restores_the_inactive_accounts_thumbnail(cx: &mut TestAppContext) {
+    let first = authenticated_account();
+    let saved =
+        AuthenticatedAccount::new("@alice:second.test".into(), "https://second.test/".into());
+    let invalid =
+        AuthenticatedAccount::new("@alice:third.test".into(), "https://third.test/".into());
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(32, 32, image::Rgb([13, 117, 200]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let profile = Rc::new(FixtureProfile::default());
+    let thumbnail = matrix_workspace_core::WorkspaceThumbnail::from_png(png.into_inner()).unwrap();
+    profile.workspace_thumbnails.borrow_mut().insert(
+        invalid.clone(),
+        matrix_workspace_core::WorkspaceThumbnail::from_png(b"\x89PNG\r\n\x1a\ncorrupt".to_vec())
+            .unwrap(),
+    );
+    let ready = Rc::new(Cell::new(false));
+    let waiting = Rc::new(RefCell::new(None::<Waker>));
+    let delayed = poll_fn({
+        let ready = ready.clone();
+        let waiting = waiting.clone();
+        move |cx| {
+            if ready.get() {
+                Poll::Ready(Some(thumbnail.clone()))
+            } else {
+                *waiting.borrow_mut() = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    });
+    profile
+        .next_workspace_thumbnail
+        .replace(Some((saved.clone(), Box::pin(delayed))));
+    let rooms = room_requests([
+        Box::pin(async { Ok(Vec::new()) }) as FixtureRoomListFuture,
+        Box::pin(async { Ok(Vec::new()) }),
+    ]);
+    rooms.expected_accounts.borrow_mut().push(saved.clone());
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services
+            .with_profile(profile.clone())
+            .with_account_directory(Rc::new(FixtureAccountDirectory {
+                accounts: vec![first.clone(), saved.clone(), invalid],
+                fail_next: Cell::new(false),
+            }))
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_picker(window, cx);
+        window.find_by_label("second.test · @alice:second.test");
+        assert!(window.find_all("avatar-photo").is_empty());
+        window.press("down", cx);
+        window.press("down", cx);
+    })
+    .unwrap();
+    ready.set(true);
+    waiting.borrow_mut().take().unwrap().wake();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let second = window.find_by_label("second.test · @alice:second.test");
+        let photos = window.find_all("avatar-photo");
+        assert_eq!(photos.len(), 1);
+        assert!(photos[0].path().starts_with(second.path()));
+        assert_eq!(profile.picture_loads.borrow().as_slice(), [first.clone()]);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(&*profile.picture_loads.borrow(), &[first, saved]);
 }
 
 #[gpui_kit::test]

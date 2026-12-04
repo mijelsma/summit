@@ -118,6 +118,9 @@ impl WorkspaceConnection {
                 .tooltip("Switch workspace")
                 .disabled(busy)
                 .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, window, cx| {
+                    // Photo updates only redraw the existing rows, preserving the
+                    // menu's selected item and keyboard focus.
+                    cx.observe(&connection, |_, _, cx| cx.notify()).detach();
                     let state = connection.read(cx);
                     let active = state.authenticated_account();
                     let choices = state
@@ -127,10 +130,12 @@ impl WorkspaceConnection {
                     let width = (window.viewport_size().width - px(space::XL + space::LG))
                         .clamp(px(1.), px(dimension::WORKSPACE_PICKER_WIDTH));
                     let workspace_item = |account: &AuthenticatedAccount| {
+                        let connection = connection.clone();
+                        let identity = account.clone();
                         account_choice(
                             Self::workspace_name(account),
                             account.user_id(),
-                            state.workspace_picture(account),
+                            move |cx| connection.read(cx).workspace_picture(&identity),
                             AvatarStyle::Workspace,
                         )
                         .checked(active == Some(account))
@@ -311,7 +316,7 @@ impl WorkspaceConnection {
                     account_choice(
                         account.user_id(),
                         account.homeserver(),
-                        picture.clone(),
+                        move |_| picture.clone(),
                         AvatarStyle::Compact,
                     )
                     .disabled(true),
@@ -389,10 +394,10 @@ impl WorkspaceConnection {
         switcher.loading = Some(cx.spawn(async move |connection, cx| {
             let result = get_accounts.await;
             let _ = connection.update(cx, |connection, cx| {
+                if let Ok(accounts) = &result {
+                    connection.restore_workspace_pictures(accounts, cx);
+                }
                 if let Some(switcher) = &mut connection.account_switcher {
-                    if let Ok(accounts) = &result {
-                        connection.account_picture.retain_saved(accounts, cx);
-                    }
                     switcher.choices = Some(result);
                     switcher.loading = None;
                     cx.notify();
@@ -553,7 +558,7 @@ pub(super) fn account_dialog_item(
 fn account_choice(
     title: &str,
     subtitle: &str,
-    picture: Option<Arc<RenderImage>>,
+    picture: impl Fn(&App) -> Option<Arc<RenderImage>> + 'static,
     style: AvatarStyle<'static>,
 ) -> PopupMenuItem {
     let title = title.to_owned();
@@ -563,7 +568,7 @@ fn account_choice(
         account_menu_row(
             avatar(
                 &title,
-                picture.clone(),
+                picture(cx),
                 style,
                 color::for_dark_mode(cx.theme().is_dark()),
             ),

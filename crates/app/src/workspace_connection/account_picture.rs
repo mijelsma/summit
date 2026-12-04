@@ -1,16 +1,17 @@
 use std::{collections::VecDeque, sync::Arc};
 
-use gpui_kit::{Context, RenderImage, Task, Window};
-use matrix_workspace_core::{AuthenticatedAccount, ProfileError, ProfilePicture};
+use gpui_kit::{BackgroundExecutor, Context, RenderImage, Task, Window};
+use matrix_workspace_core::{AccountProfile, AuthenticatedAccount, ProfileError, ProfilePicture};
 
 use super::WorkspaceConnection;
-use crate::raster_image::decode_avatar;
+use crate::raster_image::{decode_avatar, decode_workspace_picture};
 
 const RECENT_WORKSPACE_PICTURES: usize = 16;
 
 #[derive(Default)]
 pub(super) struct AccountPictures {
     active: Option<ActiveAccountPicture>,
+    restore: Option<Task<()>>,
     recent: VecDeque<(AuthenticatedAccount, Arc<RenderImage>)>,
 }
 
@@ -35,6 +36,7 @@ impl AccountPictures {
         image: Arc<RenderImage>,
         cx: &mut Context<WorkspaceConnection>,
     ) {
+        self.forget(&account, cx);
         self.recent.push_back((account, image));
         if self.recent.len() > RECENT_WORKSPACE_PICTURES
             && let Some((_, image)) = self.recent.pop_front()
@@ -49,6 +51,32 @@ impl AccountPictures {
         {
             cx.drop_image(image, None);
         }
+    }
+
+    fn recent_image(&self, account: &AuthenticatedAccount) -> Option<Arc<RenderImage>> {
+        self.recent
+            .iter()
+            .find(|(id, _)| id == account)
+            .map(|(_, image)| image.clone())
+    }
+
+    async fn load_saved(
+        service: &dyn AccountProfile,
+        candidates: impl Iterator<Item = &AuthenticatedAccount>,
+        background: &BackgroundExecutor,
+    ) -> Vec<(AuthenticatedAccount, Arc<RenderImage>)> {
+        let mut pictures = Vec::new();
+        for account in candidates {
+            if let Some(thumbnail) = service.load_workspace_thumbnail(account.clone()).await
+                && let Some(image) = decode_avatar(thumbnail.into_bytes(), background).await
+            {
+                pictures.push((account.clone(), image));
+                if pictures.len() == RECENT_WORKSPACE_PICTURES {
+                    break;
+                }
+            }
+        }
+        pictures
     }
 
     pub(super) fn retain_saved(
@@ -105,7 +133,6 @@ impl WorkspaceConnection {
         }
         let Some(account) = account else { return };
         // The active profile always refreshes with its own client.
-        self.account_picture.forget(&account, cx);
         self.account_picture.active = Some(ActiveAccountPicture {
             account,
             preview: AccountPicturePreview::Loading,
@@ -125,19 +152,29 @@ impl WorkspaceConnection {
         let account = picture.account.clone();
         picture.replace(AccountPicturePreview::Loading, None, cx);
         let request = service.load_profile_picture(account.clone());
+        let service = service.clone();
         let background = cx.background_executor().clone();
         picture.request = Some(cx.spawn(async move |connection, cx| {
-            let preview = match request.await {
-                Ok(ProfilePicture::Unset) => AccountPicturePreview::Unset,
-                Ok(ProfilePicture::PreviewUnavailable) => AccountPicturePreview::Unpreviewable,
-                Ok(ProfilePicture::Thumbnail(bytes)) => {
-                    decode_avatar(bytes, &background).await.map_or(
-                        AccountPicturePreview::Unpreviewable,
-                        AccountPicturePreview::Image,
-                    )
+            let (preview, cache) = match request.await {
+                Ok(ProfilePicture::Unset) => (AccountPicturePreview::Unset, Some(None)),
+                Ok(ProfilePicture::PreviewUnavailable) => {
+                    (AccountPicturePreview::Unpreviewable, None)
                 }
-                Err(error) => AccountPicturePreview::Failed(error),
+                Ok(ProfilePicture::Thumbnail(bytes)) => {
+                    match decode_workspace_picture(bytes, &background).await {
+                        Some((image, thumbnail)) => {
+                            (AccountPicturePreview::Image(image), Some(thumbnail))
+                        }
+                        None => (AccountPicturePreview::Unpreviewable, Some(None)),
+                    }
+                }
+                Err(error) => (AccountPicturePreview::Failed(error), None),
             };
+            if let Some(cache) = cache {
+                let _ = service
+                    .cache_workspace_thumbnail(account.clone(), cache)
+                    .await;
+            }
             let _ = connection.update(cx, |connection, cx| {
                 connection.set_account_picture(&account, preview, None, cx);
             });
@@ -159,6 +196,7 @@ impl WorkspaceConnection {
         account: &AuthenticatedAccount,
     ) -> Option<Arc<RenderImage>> {
         match self.account_picture(account)? {
+            AccountPicturePreview::Loading => self.account_picture.recent_image(account),
             AccountPicturePreview::Image(image) => Some(image.clone()),
             _ => None,
         }
@@ -171,11 +209,49 @@ impl WorkspaceConnection {
         if self.authenticated_account() == Some(account) {
             return self.account_picture_image(account);
         }
-        self.account_picture
-            .recent
+        self.account_picture.recent_image(account)
+    }
+
+    pub(super) fn restore_workspace_pictures(
+        &mut self,
+        accounts: &[AuthenticatedAccount],
+        cx: &mut Context<Self>,
+    ) {
+        self.account_picture.retain_saved(accounts, cx);
+        self.account_picture.restore = None;
+        let Some(profile) = self.profile.clone() else {
+            return;
+        };
+        let candidates: Vec<_> = accounts
             .iter()
-            .find(|(id, _)| id == account)
-            .map(|(_, image)| image.clone())
+            .filter(|account| self.can_restore_workspace_picture(account))
+            .cloned()
+            .collect();
+        if candidates.is_empty() {
+            return;
+        }
+        let background = cx.background_executor().clone();
+        self.account_picture.restore = Some(cx.spawn(async move |connection, cx| {
+            let pictures =
+                AccountPictures::load_saved(profile.as_ref(), candidates.iter(), &background).await;
+            let _ = connection.update(cx, |connection, cx| {
+                connection.account_picture.restore = None;
+                for (account, image) in pictures {
+                    if connection.can_restore_workspace_picture(&account) {
+                        connection.account_picture.remember(account, image, cx);
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn can_restore_workspace_picture(&self, account: &AuthenticatedAccount) -> bool {
+        self.account_picture.recent_image(account).is_none()
+            && matches!(
+                self.account_picture(account),
+                None | Some(AccountPicturePreview::Loading)
+            )
     }
 
     pub(super) fn set_account_picture(
@@ -191,6 +267,7 @@ impl WorkspaceConnection {
         {
             picture.request = None;
             picture.replace(preview, window, cx);
+            self.account_picture.forget(account, cx);
             cx.notify();
         } else if let AccountPicturePreview::Image(previous) = preview {
             cx.drop_image(previous, window);

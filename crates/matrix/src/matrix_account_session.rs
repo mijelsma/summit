@@ -3,6 +3,7 @@ mod browser_sso;
 mod drafts;
 #[cfg(not(target_family = "wasm"))]
 mod native_sso;
+mod profile;
 mod room_access;
 mod room_notification_rules;
 mod sso_callback;
@@ -18,20 +19,18 @@ use matrix_sdk::{Client, ClientBuildError, Error, timeout::timeout};
 #[cfg(target_family = "wasm")]
 use matrix_workspace_core::SsoSignInError;
 use matrix_workspace_core::{
-    AccountActivationFuture, AccountDevices, AccountDirectory, AccountProfile,
-    AuthenticatedAccount, DeviceChangeFuture, DeviceListFuture, DeviceName, DeviceRequestError,
-    DeviceRevocation, DeviceRevocationAuthorization, DeviceRevocationChallenge,
-    DeviceRevocationError, DeviceRevocationFuture, DeviceVerificationAttempt,
-    DeviceVerificationDecision, DeviceVerificationDecisionFuture, DeviceVerificationError,
-    DeviceVerificationNoticeFuture, DeviceVerificationProgress, DeviceVerificationProgressFuture,
-    DeviceVerifier, DisplayNameEdit, EncryptionRecovery, HistoryRecoveryError,
-    HistoryRecoveryFuture, HistoryRecoveryRequest, LoadDisplayNameFuture, LoadProfilePictureFuture,
-    LocalMatrixData, LocalMatrixDataError, LocalMatrixDataFuture, MemberAvatar, MemberAvatars,
-    PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture, PasswordSignInRequest,
-    ProfileError, ProfilePictureEdit, RemoteSignOutStatus, RetainedMatrixAccount,
-    RetainedMatrixAccountsFuture, SaveDisplayNameFuture, SaveProfilePictureFuture,
-    SavedAccountsFuture, SessionRestoreError, SessionRestoreFuture, SessionRestorer,
-    SessionSignOut, SignInAttempt, SignOutError, SignOutFuture, SignOutOutcome,
+    AccountActivationFuture, AccountDevices, AccountDirectory, AuthenticatedAccount,
+    DeviceChangeFuture, DeviceListFuture, DeviceName, DeviceRequestError, DeviceRevocation,
+    DeviceRevocationAuthorization, DeviceRevocationChallenge, DeviceRevocationError,
+    DeviceRevocationFuture, DeviceVerificationAttempt, DeviceVerificationDecision,
+    DeviceVerificationDecisionFuture, DeviceVerificationError, DeviceVerificationNoticeFuture,
+    DeviceVerificationProgress, DeviceVerificationProgressFuture, DeviceVerifier,
+    EncryptionRecovery, HistoryRecoveryError, HistoryRecoveryFuture, HistoryRecoveryRequest,
+    LoadProfilePictureFuture, LocalMatrixData, LocalMatrixDataError, LocalMatrixDataFuture,
+    MemberAvatar, MemberAvatars, PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture,
+    PasswordSignInRequest, ProfileError, RemoteSignOutStatus, RetainedMatrixAccount,
+    RetainedMatrixAccountsFuture, SavedAccountsFuture, SessionRestoreError, SessionRestoreFuture,
+    SessionRestorer, SessionSignOut, SignInAttempt, SignOutError, SignOutFuture, SignOutOutcome,
     StartDeviceVerificationFuture,
 };
 
@@ -42,10 +41,7 @@ use crate::NativeSessionPersistence as PlatformSessionPersistence;
 use crate::{
     PersistentClientError, PersistentMatrixClient,
     account_devices::{list_devices, rename_current_device, revoke_device},
-    account_profile::{
-        download_profile_thumbnail, load_display_name, load_profile_picture, save_display_name,
-        save_profile_picture,
-    },
+    account_profile::download_profile_thumbnail,
     active_matrix_client::ActiveMatrixClient,
     device_verification::{
         accept_device_verification, decide_device_verification, device_verification_progress,
@@ -425,56 +421,6 @@ impl DeviceVerifier for MatrixAccountSession {
     }
 }
 
-impl AccountProfile for MatrixAccountSession {
-    fn load_display_name(&self, account: AuthenticatedAccount) -> LoadDisplayNameFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(ProfileError::AccountUnavailable)?;
-            load_display_name(client).await
-        };
-        run_sdk_operation(operation, ProfileError::RequestFailed)
-    }
-
-    fn save_display_name(
-        &self,
-        account: AuthenticatedAccount,
-        update: DisplayNameEdit,
-    ) -> SaveDisplayNameFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(ProfileError::AccountUnavailable)?;
-            save_display_name(client, update).await
-        };
-        run_sdk_operation(operation, ProfileError::RequestFailed)
-    }
-
-    fn load_profile_picture(&self, account: AuthenticatedAccount) -> LoadProfilePictureFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(ProfileError::AccountUnavailable)?;
-            load_profile_picture(client).await
-        };
-        run_sdk_operation(operation, ProfileError::RequestFailed)
-    }
-
-    fn save_profile_picture(
-        &self,
-        account: AuthenticatedAccount,
-        update: ProfilePictureEdit,
-    ) -> SaveProfilePictureFuture {
-        let authenticated_client = self.authenticated_client.clone();
-        let operation = async move {
-            let client = active_client(&authenticated_client, &account)
-                .ok_or(ProfileError::AccountUnavailable)?;
-            save_profile_picture(client, update).await
-        };
-        run_sdk_operation(operation, ProfileError::RequestFailed)
-    }
-}
-
 impl MemberAvatars for MatrixAccountSession {
     fn load_member_avatar(
         &self,
@@ -720,10 +666,11 @@ fn map_local_data_error(error: SessionPersistenceError) -> LocalMatrixDataError 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use matrix_workspace_core::{
-        ChannelCreationError, ChannelJoinError, ConversationDraft, ConversationDraftStore,
-        DirectChatError, DraftStorageError, GroupCreationError, OutgoingText, RoomAccess,
-        RoomDirectoryError, RoomHistoryError, RoomHistoryRequest, RoomNotificationError,
-        RoomNotificationMode as NotifyMode, RoomNotificationRules,
+        AccountProfile, ChannelCreationError, ChannelJoinError, ConversationDraft,
+        ConversationDraftStore, DirectChatError, DisplayNameEdit, DraftStorageError,
+        GroupCreationError, OutgoingText, ProfilePictureEdit, RoomAccess, RoomDirectoryError,
+        RoomHistoryError, RoomHistoryRequest, RoomNotificationError,
+        RoomNotificationMode as NotifyMode, RoomNotificationRules, WorkspaceThumbnail,
     };
     use std::{env, process::Command, sync::Arc};
 
@@ -736,6 +683,7 @@ mod tests {
     use super::*;
     use crate::{
         NativeSessionPersistence,
+        account_artifact::AccountArtifact,
         native_session_persistence::NativeSessionSecretStore,
         session_credential_storage::{LEGACY_SESSION_KEY, SESSION_INDEX_KEY},
         test_secret_store::MemorySecretStore,
@@ -3705,6 +3653,90 @@ mod tests {
             Some(&corrupt_record),
         );
         assert!(!directory.path().join("matrix-sdk").exists());
+    }
+
+    #[tokio::test]
+    async fn restores_only_the_saved_accounts_thumbnail_and_purges_its_old_store() {
+        let directory = TempDir::new().expect("create isolated app data");
+        let secrets = Arc::new(MemorySecretStore::default());
+        let persistence = NativeSessionPersistence::new(directory.path().into(), secrets.clone());
+        let saved_account = |homeserver: &str, device_id: &str| {
+            SessionRecord::for_account(
+                homeserver.into(),
+                matrix_sdk::authentication::matrix::MatrixSession {
+                    meta: matrix_sdk::SessionMeta {
+                        user_id: "@alice:example.org".try_into().unwrap(),
+                        device_id: device_id.into(),
+                    },
+                    tokens: matrix_sdk::SessionTokens {
+                        access_token: "synthetic-thumbnail-session".into(),
+                        refresh_token: None,
+                    },
+                },
+                None,
+            )
+            .unwrap()
+        };
+        let original = saved_account("https://first.example.org/", "FIRST");
+        let other = saved_account("https://second.example.org/", "SECOND");
+        let original = persistence.save(original).await.unwrap();
+        let other = persistence.save(other).await.unwrap();
+        let profile = MatrixAccountSession::with_native_persistence(persistence.clone());
+        let picture =
+            WorkspaceThumbnail::from_png(b"\x89PNG\r\n\x1a\nsynthetic png".to_vec()).unwrap();
+        profile
+            .cache_workspace_thumbnail(original.account(), Some(picture.clone()))
+            .await
+            .unwrap();
+
+        let reopened = NativeSessionPersistence::new(directory.path().into(), secrets);
+        let reopened_profile = MatrixAccountSession::with_native_persistence(reopened.clone());
+        assert_eq!(
+            reopened_profile
+                .load_workspace_thumbnail(original.account())
+                .await,
+            Some(picture)
+        );
+        assert_eq!(
+            reopened_profile
+                .load_workspace_thumbnail(other.account())
+                .await,
+            None
+        );
+        let artifact = AccountArtifact::WorkspaceThumbnail;
+        let old_bytes = reopened
+            .read_account_artifact(original.store_id(), artifact)
+            .await
+            .unwrap()
+            .unwrap();
+        reopened.retain_store(&original).await.unwrap();
+        reopened
+            .remove_credentials(original.account_id().into())
+            .await
+            .unwrap();
+        reopened
+            .remove_local_store(original.account_id().into())
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened
+                .read_account_artifact(original.store_id(), artifact)
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(
+            reopened
+                .write_account_artifact(&original, artifact, Some(old_bytes))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            reopened_profile
+                .load_workspace_thumbnail(original.account())
+                .await,
+            None
+        );
     }
 
     #[tokio::test]

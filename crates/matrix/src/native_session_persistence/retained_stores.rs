@@ -8,6 +8,7 @@ use matrix_workspace_core::RetainedMatrixAccount;
 
 use super::{NativeSessionPersistence, draft_directory, run_blocking, write_private_file};
 use crate::{
+    account_artifact::AccountArtifact,
     retained_store_locator::{RetainedStoreLocator, removable_locations, retained_accounts},
     session_persistence_error::SessionPersistenceError,
     session_record::SessionRecord,
@@ -77,6 +78,12 @@ impl NativeSessionPersistence {
                         &persistence.data_root,
                         locator.store_id(),
                     ))?;
+                    remove_owned_directory(
+                        &persistence
+                            .data_root
+                            .join(AccountArtifact::THUMBNAIL_DIRECTORY)
+                            .join(locator.store_id()),
+                    )?;
                     if let Err(error) = fs::remove_file(file)
                         && error.kind() != ErrorKind::NotFound
                     {
