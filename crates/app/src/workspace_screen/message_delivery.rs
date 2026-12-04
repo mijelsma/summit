@@ -80,6 +80,7 @@ impl WorkspaceScreen {
             draft_error: self.draft_storage_error(cx),
             actions: vec![
                 attach,
+                self.gif_picker_trigger(account, room_id, live.attachments.can_choose(), cx),
                 self.composer_emoji_picker(account, room_id, cx),
                 self.composer_mention_trigger(account, room_id, live, cx),
             ],

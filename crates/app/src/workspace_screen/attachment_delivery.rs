@@ -38,6 +38,17 @@ pub(super) enum AttachmentDelivery {
 }
 
 impl AttachmentDelivery {
+    pub(super) fn can_choose(&self) -> bool {
+        matches!(self, Self::Idle | Self::SelectionFailed(_))
+    }
+
+    fn stage(room_id: String, name: &str, bytes: Vec<u8>) -> Self {
+        OutgoingAttachment::new(room_id, name, bytes)
+            .map_or(Self::SelectionFailed(PickerError::TooLarge), |file| {
+                Self::Staged(file, None)
+            })
+    }
+
     pub(super) fn button_label(&self) -> Option<&'static str> {
         match self {
             Self::Staged(_, Some(SendAttachmentError::RequestFailed)) => Some("Retry file"),
@@ -95,7 +106,7 @@ impl WorkspaceScreen {
             .icon(IconName::Plus)
             .tooltip("Attach a file")
             .accessibility_label("Attach a file")
-            .disabled(file.is_some() || matches!(state, AttachmentDelivery::Picking { .. }))
+            .disabled(!state.can_choose())
             .on_click(cx.listener(|screen, _, window, cx| screen.choose_attachment(window, cx)));
         let pending = file.map(|file| {
             div()
@@ -140,10 +151,7 @@ impl WorkspaceScreen {
         let Some(live) = &mut self.live_rooms else {
             return;
         };
-        if !matches!(
-            live.attachments,
-            AttachmentDelivery::Idle | AttachmentDelivery::SelectionFailed(_)
-        ) {
+        if !live.attachments.can_choose() {
             return;
         }
         let room_id = room.id.clone();
@@ -159,11 +167,9 @@ impl WorkspaceScreen {
                 }
                 if let Some(live) = &mut screen.live_rooms {
                     live.attachments = match result {
-                        Ok(Some(file)) => OutgoingAttachment::new(room_id, &file.name, file.bytes)
-                            .map_or(
-                                AttachmentDelivery::SelectionFailed(PickerError::TooLarge),
-                                |file| AttachmentDelivery::Staged(file, None),
-                            ),
+                        Ok(Some(file)) => {
+                            AttachmentDelivery::stage(room_id, &file.name, file.bytes)
+                        }
                         Ok(None) => AttachmentDelivery::Idle,
                         Err(error) => AttachmentDelivery::SelectionFailed(error),
                     };
@@ -173,6 +179,29 @@ impl WorkspaceScreen {
         });
         live.attachments = AttachmentDelivery::Picking { _task: task };
         cx.notify();
+    }
+
+    pub(super) fn stage_composer_attachment(
+        &mut self,
+        account: &AuthenticatedAccount,
+        room_id: &str,
+        file_name: &str,
+        bytes: Vec<u8>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.is_selected_conversation(account, room_id, cx)
+            || !self
+                .current_live_rooms(cx)
+                .is_some_and(|live| live.attachments.can_choose())
+        {
+            return false;
+        }
+        self.retain_timeline_bottom(cx);
+        if let Some(live) = &mut self.live_rooms {
+            live.attachments = AttachmentDelivery::stage(room_id.to_owned(), file_name, bytes);
+        }
+        cx.notify();
+        true
     }
 
     pub(super) fn submit_attachment(&mut self, window: &mut Window, cx: &mut Context<Self>) {

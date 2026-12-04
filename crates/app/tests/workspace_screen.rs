@@ -4049,6 +4049,124 @@ fn attaches_a_file_only_after_confirmation_and_retries_without_losing_the_draft(
 }
 
 #[gpui_kit::test]
+fn finds_and_sends_a_bundled_gif_without_losing_the_draft(cx: &mut TestAppContext) {
+    let adapter =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    adapter.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(async { Ok(RoomHistoryPage::default()) }),
+    ));
+    adapter.uploads.borrow_mut().extend([
+        Box::pin(async { Err(SendAttachmentError::RequestFailed) }) as SendAttachmentFuture,
+        Box::pin(async {
+            Ok(
+                Message::new("$gif", "@alice:example.org", "09:12", "thank-you.gif")
+                    .with_attachment(AttachmentInfo::new("thank-you.gif", None)),
+            )
+        }),
+    ]);
+    let window = open_restored_workspace(cx, adapter.clone());
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("room", 0usize), cx);
+        window.render_frame(cx);
+        let input = window
+            .find_by_label("Message #studio")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.within("message-composer").click(input, cx);
+        window.input("Keep this draft", cx);
+        window.click("composer-gif-picker", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find_by_label("Search GIFs").focused(), Some(true));
+        window.input("no match", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("No matching GIFs");
+        window.click("gif-picker-clear-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Celebrate");
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.simulate_window_resize(window, size(px(620.), px(760.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("gif-picker").is_none());
+        let composer = window.find_by_label("Message #studio");
+        assert_eq!(composer.focused(), Some(true));
+        assert_eq!(composer.value(), Some("Keep this draft"));
+        window.click("composer-gif-picker", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("gratitude", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Thank you");
+        window.find(("gif-result-image", "thank-you.gif"));
+        assert!(window.try_find_by_label("Celebrate").is_none());
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("gif-picker").is_none());
+        assert!(adapter.uploaded.borrow().is_empty());
+        window.find("composer-remove-attachment");
+        window.click("composer-send", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("composer-send-failed");
+        window.click("composer-send", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("composer-send-failed").is_none());
+        assert_eq!(
+            window.find_by_label("Message #studio").value(),
+            Some("Keep this draft")
+        );
+    })
+    .unwrap();
+    let requests = adapter.uploaded.borrow();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].transaction_id(), requests[1].transaction_id());
+    assert!(requests.iter().all(|request| {
+        request.room_id() == "!studio:example.org"
+            && request.info().name() == "thank-you.gif"
+            && request.bytes().starts_with(b"GIF89a")
+    }));
+}
+
+#[gpui_kit::test]
 fn typing_is_ephemeral_and_scoped_to_the_focused_conversation(cx: &mut TestAppContext) {
     let adapter = room_requests([Box::pin(async {
         Ok(vec![

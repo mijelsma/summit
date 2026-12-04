@@ -299,7 +299,7 @@ impl ListDelegate for MessageResults {
     ) -> Task<()> {
         self.query = query.trim().to_lowercase();
         self.refresh_matches(cx);
-        super::conversation_finder::select_first_search_result(
+        crate::design::components::select_first_search_result(
             |results| !results.matches.is_empty(),
             window,
             cx,
