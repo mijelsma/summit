@@ -7,6 +7,7 @@ mod profile;
 mod room_access;
 mod room_notification_rules;
 mod sso_callback;
+mod workspace_thumbnail;
 
 #[cfg(target_family = "wasm")]
 use std::rc::Rc as Shared;
@@ -67,6 +68,7 @@ use crate::{
 pub struct MatrixAccountSession {
     authenticated_client: Shared<Mutex<Option<ActiveMatrixClient>>>,
     persistence: Option<PlatformSessionPersistence>,
+    thumbnail_edits: Shared<workspace_thumbnail::ThumbnailEdits>,
 }
 
 const DEVICE_DISPLAY_NAME: &str = "Summit";
@@ -75,6 +77,7 @@ impl Default for MatrixAccountSession {
     fn default() -> Self {
         Self {
             authenticated_client: Shared::default(),
+            thumbnail_edits: Shared::default(),
             #[cfg(target_family = "wasm")]
             persistence: PlatformSessionPersistence::system().ok(),
             #[cfg(not(target_family = "wasm"))]
@@ -556,6 +559,7 @@ impl MatrixAccountSession {
         Self {
             authenticated_client: Shared::default(),
             persistence: Some(persistence),
+            thumbnail_edits: Shared::default(),
         }
     }
 }
@@ -1800,8 +1804,7 @@ mod tests {
         ));
         assert_eq!(
             session
-                .save_profile_picture(inactive, ProfilePictureEdit::Clear)
-                .request
+                .save_profile_picture(inactive, ProfilePictureEdit::Clear, None)
                 .await,
             Err(ProfileError::AccountUnavailable)
         );
@@ -1879,8 +1882,7 @@ mod tests {
             matches!(session.load_profile_picture(account.clone()).request.await.unwrap(), ProfilePicture::Thumbnail(bytes) if bytes == png)
         );
         let result = session
-            .save_profile_picture(account, ProfilePictureEdit::ReplacePng(png))
-            .request
+            .save_profile_picture(account, ProfilePictureEdit::ReplacePng(png), None)
             .await;
         assert!(
             result.is_ok(),
@@ -3695,9 +3697,13 @@ mod tests {
         let picture =
             WorkspaceThumbnail::from_png(b"\x89PNG\r\n\x1a\nsynthetic png".to_vec()).unwrap();
         let old_writer = profile
-            .thumbnail_writer(original.account_id().into(), original.store_id().into())
+            .saved_thumbnail(original.account_id().into(), original.store_id().into())
             .unwrap();
-        old_writer(Some(picture.clone())).await.unwrap();
+        let version = old_writer.refresh_version().unwrap();
+        old_writer
+            .write(Some(picture.clone()), version)
+            .await
+            .unwrap();
 
         let reopened = NativeSessionPersistence::new(directory.path().into(), secrets);
         let reopened_profile = MatrixAccountSession::with_native_persistence(reopened.clone());
@@ -3713,6 +3719,31 @@ mod tests {
                 .await,
             None
         );
+        {
+            let editor = profile
+                .saved_thumbnail(original.account_id().into(), original.store_id().into())
+                .unwrap();
+            let (_edit, edit_version) = editor.begin_edit().await;
+            assert!(old_writer.refresh_version().is_none());
+            editor.invalidate(edit_version).await.unwrap();
+            old_writer
+                .write(Some(picture.clone()), version)
+                .await
+                .unwrap();
+            assert_eq!(
+                profile.load_workspace_thumbnail(original.account()).await,
+                None
+            );
+            editor
+                .write(Some(picture.clone()), edit_version)
+                .await
+                .unwrap();
+            old_writer.write(None, version).await.unwrap();
+            assert_eq!(
+                profile.load_workspace_thumbnail(original.account()).await,
+                Some(picture.clone())
+            );
+        }
         let artifact = AccountArtifact::WorkspaceThumbnail;
         let old_bytes = reopened
             .read_account_artifact(original.store_id(), artifact)
@@ -3737,7 +3768,7 @@ mod tests {
         );
         assert!(
             reopened
-                .write_account_artifact(&original, artifact, Some(old_bytes))
+                .write_account_artifact(&original, artifact, Some(old_bytes), || true)
                 .await
                 .is_err()
         );
@@ -3752,7 +3783,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(replacement.account(), original.account());
-        assert!(old_writer(Some(picture)).await.is_err());
+        assert!(old_writer.write(Some(picture), version).await.is_err());
         assert_eq!(
             reopened_profile
                 .load_workspace_thumbnail(replacement.account())

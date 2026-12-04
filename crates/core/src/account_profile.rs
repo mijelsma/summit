@@ -23,16 +23,14 @@ pub trait AccountProfile {
         update: DisplayNameEdit,
     ) -> SaveDisplayNameFuture;
 
-    fn load_profile_picture(
-        &self,
-        account: AuthenticatedAccount,
-    ) -> ProfilePictureOperation<LoadProfilePictureFuture>;
+    fn load_profile_picture(&self, account: AuthenticatedAccount) -> ProfilePictureOperation;
 
     fn save_profile_picture(
         &self,
         account: AuthenticatedAccount,
         update: ProfilePictureEdit,
-    ) -> ProfilePictureOperation<SaveProfilePictureFuture>;
+        thumbnail: Option<WorkspaceThumbnail>,
+    ) -> SaveProfilePictureFuture;
 
     fn load_workspace_thumbnail(&self, _: AuthenticatedAccount) -> LoadWorkspaceThumbnailFuture {
         Box::pin(async { None })

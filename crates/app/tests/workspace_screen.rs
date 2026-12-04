@@ -8960,7 +8960,7 @@ impl AccountProfile for FixtureProfile {
     fn load_profile_picture(
         &self,
         account: AuthenticatedAccount,
-    ) -> matrix_workspace_core::ProfilePictureOperation<LoadProfilePictureFuture> {
+    ) -> matrix_workspace_core::ProfilePictureOperation {
         self.picture_loads.borrow_mut().push(account.clone());
         if let Some(request) = self.next_picture_request.borrow_mut().take() {
             return matrix_workspace_core::ProfilePictureOperation::uncached(request);
@@ -8978,11 +8978,15 @@ impl AccountProfile for FixtureProfile {
         &self,
         account: AuthenticatedAccount,
         update: ProfilePictureEdit,
-    ) -> matrix_workspace_core::ProfilePictureOperation<SaveProfilePictureFuture> {
+        _: Option<matrix_workspace_core::WorkspaceThumbnail>,
+    ) -> SaveProfilePictureFuture {
         let attempts = self.picture_attempts.clone();
         let picture = self.picture.clone();
         let fail_thumbnail = self.fail_next_thumbnail.clone();
-        let request: SaveProfilePictureFuture = Box::pin(async move {
+        Box::pin(async move {
+            if fail_thumbnail.replace(false) {
+                return Err(ProfileError::CachedPictureUnavailable);
+            }
             let mut attempts = attempts.borrow_mut();
             let failed = attempts.is_empty();
             attempts.push(account);
@@ -8994,20 +8998,7 @@ impl AccountProfile for FixtureProfile {
                 ProfilePictureEdit::Clear => None,
             };
             Ok(())
-        });
-        matrix_workspace_core::ProfilePictureOperation {
-            request,
-            thumbnail: Some(Box::new(move |_| {
-                let failed = fail_thumbnail.replace(false);
-                Box::pin(async move {
-                    if failed {
-                        Err(ProfileError::RequestFailed)
-                    } else {
-                        Ok(())
-                    }
-                })
-            })),
-        }
+        })
     }
 
     fn load_workspace_thumbnail(

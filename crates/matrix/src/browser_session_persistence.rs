@@ -149,7 +149,7 @@ impl BrowserSessionPersistence {
         room_id: &str,
         bytes: Option<Vec<u8>>,
     ) -> Result<(), DraftStorageError> {
-        self.write_account_artifact(record, AccountArtifact::Draft(room_id), bytes)
+        self.write_account_artifact(record, AccountArtifact::Draft(room_id), bytes, || true)
             .await
             .map_err(|_| DraftStorageError::Unavailable)
     }
@@ -159,7 +159,11 @@ impl BrowserSessionPersistence {
         record: &SessionRecord,
         artifact: AccountArtifact<'_>,
         bytes: Option<Vec<u8>>,
+        is_current: impl FnOnce() -> bool,
     ) -> Result<(), SessionPersistenceError> {
+        if !is_current() {
+            return Ok(());
+        }
         let store_id_still_matches = || {
             self.load_credentials(record.account_id()).map(|current| {
                 current.is_some_and(|current| current.store_id() == record.store_id())
@@ -669,11 +673,15 @@ mod tests {
         let other = persistence.save(other).await.unwrap();
         let artifact = AccountArtifact::WorkspaceThumbnail;
         persistence
-            .write_account_artifact(&original, artifact, Some(vec![1, 2]))
+            .write_account_artifact(&original, artifact, Some(vec![1, 2]), || true)
             .await
             .unwrap();
         persistence
-            .write_account_artifact(&other, artifact, Some(vec![3, 4]))
+            .write_account_artifact(&other, artifact, Some(vec![3, 4]), || true)
+            .await
+            .unwrap();
+        persistence
+            .write_account_artifact(&original, artifact, None, || false)
             .await
             .unwrap();
         let reopened = BrowserSessionPersistence::new(
@@ -712,7 +720,7 @@ mod tests {
         );
         assert!(
             reopened
-                .write_account_artifact(&original, artifact, Some(vec![1, 2]))
+                .write_account_artifact(&original, artifact, Some(vec![1, 2]), || true)
                 .await
                 .is_err()
         );

@@ -186,30 +186,16 @@ impl ProfilePictureDialog {
             ),
         };
         self.error = None;
-        let operation = self
+        let save = self
             .service
-            .save_profile_picture(self.account.clone(), edit);
+            .save_profile_picture(self.account.clone(), edit, thumbnail);
         let task = cx.spawn_in(window, async move |form, cx| {
-            let result = async {
-                // Invalidate the saved photo first. A failed local delete must
-                // leave the Matrix profile editable without restoring stale artwork.
-                if let Some(write) = &operation.thumbnail {
-                    write(None)
-                        .await
-                        .map_err(|_| "Couldn’t clear the saved workspace photo. Try again.")?;
-                }
-                operation.request.await.map_err(|error| {
-                    picture_error(
-                        error,
-                        "Couldn’t save your picture. Your change is still here.",
-                    )
-                })?;
-                if let (Some(write), Some(thumbnail)) = (operation.thumbnail, thumbnail) {
-                    let _ = write(Some(thumbnail)).await;
-                }
-                Ok::<_, &'static str>(())
-            }
-            .await;
+            let result = save.await.map_err(|error| {
+                picture_error(
+                    error,
+                    "Couldn’t save your picture. Your change is still here.",
+                )
+            });
             let _ = form.update_in(cx, |form, window, cx| {
                 form.pending = None;
                 if let Err(error) = result {
@@ -459,6 +445,9 @@ fn prepare_picture(bytes: &[u8]) -> Result<PictureChange, &'static str> {
 
 fn picture_error(error: ProfileError, fallback: &'static str) -> &'static str {
     match error {
+        ProfileError::CachedPictureUnavailable => {
+            "Couldn’t clear the saved workspace photo. Try again."
+        }
         ProfileError::AccountUnavailable => "Sign in again to manage your profile picture.",
         ProfileError::PermissionDenied => "Your homeserver didn’t allow this profile change.",
         _ => fallback,

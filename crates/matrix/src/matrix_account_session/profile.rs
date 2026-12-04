@@ -1,11 +1,13 @@
 use matrix_workspace_core::{
     AccountProfile, AuthenticatedAccount, DisplayNameEdit, LoadDisplayNameFuture,
-    LoadProfilePictureFuture, LoadWorkspaceThumbnailFuture, ProfileError, ProfilePictureEdit,
-    ProfilePictureOperation, SaveDisplayNameFuture, SaveProfilePictureFuture,
-    WorkspaceThumbnailWriter,
+    LoadWorkspaceThumbnailFuture, ProfileError, ProfilePictureEdit, ProfilePictureOperation,
+    SaveDisplayNameFuture, SaveProfilePictureFuture, WorkspaceThumbnail, WorkspaceThumbnailWriter,
 };
 
-use super::{MatrixAccountSession, active_client, select_active_client};
+use super::{
+    MatrixAccountSession, active_client, select_active_client,
+    workspace_thumbnail::SavedWorkspaceThumbnail,
+};
 use crate::{
     account_artifact::AccountArtifact,
     account_profile::{
@@ -42,11 +44,23 @@ impl AccountProfile for MatrixAccountSession {
         run_sdk_operation(operation, ProfileError::RequestFailed)
     }
 
-    fn load_profile_picture(
-        &self,
-        account: AuthenticatedAccount,
-    ) -> ProfilePictureOperation<LoadProfilePictureFuture> {
+    fn load_profile_picture(&self, account: AuthenticatedAccount) -> ProfilePictureOperation {
         let (client, thumbnail) = self.picture_context(account);
+        let thumbnail: Option<WorkspaceThumbnailWriter> = thumbnail.and_then(|cache| {
+            let version = cache.refresh_version()?;
+            Some(Box::new(move |thumbnail| {
+                let cache = cache.clone();
+                run_sdk_operation(
+                    async move {
+                        cache
+                            .write(thumbnail, version)
+                            .await
+                            .map_err(|_| ProfileError::RequestFailed)
+                    },
+                    ProfileError::RequestFailed,
+                )
+            }) as WorkspaceThumbnailWriter)
+        });
         let request = run_sdk_operation(
             async move {
                 let client = client.ok_or(ProfileError::AccountUnavailable)?;
@@ -61,16 +75,30 @@ impl AccountProfile for MatrixAccountSession {
         &self,
         account: AuthenticatedAccount,
         update: ProfilePictureEdit,
-    ) -> ProfilePictureOperation<SaveProfilePictureFuture> {
-        let (client, thumbnail) = self.picture_context(account);
-        let request = run_sdk_operation(
+        thumbnail: Option<WorkspaceThumbnail>,
+    ) -> SaveProfilePictureFuture {
+        let (client, cache) = self.picture_context(account);
+        run_sdk_operation(
             async move {
                 let client = client.ok_or(ProfileError::AccountUnavailable)?;
-                save_profile_picture(client, update).await
+                let Some(cache) = cache else {
+                    return save_profile_picture(client, update).await;
+                };
+                let (_edit, version) = cache.begin_edit().await;
+                cache
+                    .invalidate(version)
+                    .await
+                    .map_err(|_| ProfileError::CachedPictureUnavailable)?;
+                save_profile_picture(client, update).await?;
+                if let Some(thumbnail) = thumbnail {
+                    // Invalidation already succeeded. Cache warming cannot
+                    // turn a confirmed Matrix edit into a failed operation.
+                    let _ = cache.write(Some(thumbnail), version).await;
+                }
+                Ok(())
             },
             ProfileError::RequestFailed,
-        );
-        ProfilePictureOperation { request, thumbnail }
+        )
     }
 
     fn load_workspace_thumbnail(
@@ -107,7 +135,7 @@ impl MatrixAccountSession {
     fn picture_context(
         &self,
         account: AuthenticatedAccount,
-    ) -> (Option<matrix_sdk::Client>, Option<WorkspaceThumbnailWriter>) {
+    ) -> (Option<matrix_sdk::Client>, Option<SavedWorkspaceThumbnail>) {
         let Some((client, store_id)) =
             select_active_client(&self.authenticated_client, &account, |active| {
                 (active.client().clone(), active.store_id.clone())
@@ -116,39 +144,17 @@ impl MatrixAccountSession {
             return (None, None);
         };
         let account_id = account_id(account.homeserver(), account.user_id());
-        (Some(client), self.thumbnail_writer(account_id, store_id))
+        (Some(client), self.saved_thumbnail(account_id, store_id))
     }
 
-    pub(super) fn thumbnail_writer(
+    pub(super) fn saved_thumbnail(
         &self,
         account_id: String,
         store_id: String,
-    ) -> Option<WorkspaceThumbnailWriter> {
-        let persistence = self.persistence.clone()?;
-        Some(Box::new(move |thumbnail| {
-            let persistence = persistence.clone();
-            let account_id = account_id.clone();
-            let store_id = store_id.clone();
-            let operation = async move {
-                let persist = async {
-                    let record = persistence
-                        .find(account_id)
-                        .await?
-                        .filter(|record| record.store_id() == store_id)
-                        .ok_or(SessionPersistenceError::Unavailable)?;
-                    let bytes = thumbnail.map(|thumb| {
-                        workspace_thumbnail_record::store(
-                            thumb,
-                            workspace_thumbnail_record::unix_seconds(),
-                        )
-                    });
-                    persistence
-                        .write_account_artifact(&record, AccountArtifact::WorkspaceThumbnail, bytes)
-                        .await
-                };
-                persist.await.map_err(|_| ProfileError::RequestFailed)
-            };
-            run_sdk_operation(operation, ProfileError::RequestFailed)
-        }))
+    ) -> Option<SavedWorkspaceThumbnail> {
+        Some(
+            self.thumbnail_edits
+                .for_store(self.persistence.clone()?, account_id, store_id),
+        )
     }
 }

@@ -200,7 +200,7 @@ impl NativeSessionPersistence {
         room_id: &str,
         bytes: Option<Vec<u8>>,
     ) -> Result<(), DraftStorageError> {
-        self.write_account_artifact(record, AccountArtifact::Draft(room_id), bytes)
+        self.write_account_artifact(record, AccountArtifact::Draft(room_id), bytes, || true)
             .await
             .map_err(|_| DraftStorageError::Unavailable)
     }
@@ -210,6 +210,7 @@ impl NativeSessionPersistence {
         record: &SessionRecord,
         artifact: AccountArtifact<'_>,
         bytes: Option<Vec<u8>>,
+        is_current: impl FnOnce() -> bool + Send + 'static,
     ) -> Result<(), SessionPersistenceError> {
         let persistence = self.clone();
         let account_id = record.account_id().to_owned();
@@ -218,6 +219,9 @@ impl NativeSessionPersistence {
         let name = artifact.file_name();
         run_blocking(move || {
             persistence.with_catalog(|catalog| {
+                if !is_current() {
+                    return Ok(());
+                }
                 // Serialize with sign-out so an old write cannot recreate files
                 // after the user removes that account's retained local data.
                 if catalog
