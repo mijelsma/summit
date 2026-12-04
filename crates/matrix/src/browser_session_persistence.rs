@@ -73,7 +73,9 @@ impl BrowserSessionPersistence {
     pub(crate) async fn accounts(
         &self,
     ) -> Result<Vec<AuthenticatedAccount>, SessionPersistenceError> {
-        SessionCatalog::new(self).accounts()
+        let accounts = SessionCatalog::new(self).accounts()?;
+        let _ = self.remove_orphaned_thumbnails();
+        Ok(accounts)
     }
 
     pub(crate) async fn select(&self, account_id: String) -> Result<(), SessionPersistenceError> {
@@ -202,20 +204,14 @@ fn browser_key(key: &str) -> String {
     format!("matrix-workspace-client.{key}")
 }
 
-fn artifact_key(store_id: &str, artifact: AccountArtifact<'_>) -> String {
-    format!(
-        "{}{}",
-        artifact_prefix(store_id, artifact),
-        artifact.file_name()
-    )
-}
+const ACCOUNT_ARTIFACT_PREFIX: &str = "matrix-workspace-client.draft.v1.";
 
-fn artifact_prefix(store_id: &str, artifact: AccountArtifact<'_>) -> String {
-    browser_key(&format!("{}.{store_id}.", artifact.browser_namespace()))
+fn artifact_key(store_id: &str, artifact: AccountArtifact<'_>) -> String {
+    format!("{}{}", draft_prefix(store_id), artifact.file_name())
 }
 
 fn draft_prefix(store_id: &str) -> String {
-    artifact_prefix(store_id, AccountArtifact::Draft(""))
+    format!("{ACCOUNT_ARTIFACT_PREFIX}{store_id}.")
 }
 
 #[cfg(target_family = "wasm")]
@@ -680,8 +676,10 @@ mod tests {
             .write_account_artifact(&other, artifact, Some(vec![3, 4]))
             .await
             .unwrap();
-        let reopened =
-            BrowserSessionPersistence::new(storage, Rc::new(MemoryDatabaseDeleter::default()));
+        let reopened = BrowserSessionPersistence::new(
+            storage.clone(),
+            Rc::new(MemoryDatabaseDeleter::default()),
+        );
         assert_eq!(
             reopened
                 .read_account_artifact(original.store_id(), artifact)
@@ -717,6 +715,26 @@ mod tests {
                 .write_account_artifact(&original, artifact, Some(vec![1, 2]))
                 .await
                 .is_err()
+        );
+        // Simulate interruption after the stale writer's set_item, before its
+        // post-write cleanup could run. Account enumeration reaps that artifact.
+        storage
+            .save(&artifact_key(original.store_id(), artifact), "0102")
+            .unwrap();
+        assert_eq!(reopened.accounts().await.unwrap(), vec![other.account()]);
+        assert_eq!(
+            reopened
+                .read_account_artifact(original.store_id(), artifact)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            reopened
+                .read_account_artifact(other.store_id(), artifact)
+                .await
+                .unwrap(),
+            Some(vec![3, 4])
         );
     }
 

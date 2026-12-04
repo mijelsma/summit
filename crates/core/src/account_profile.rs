@@ -2,7 +2,7 @@ use std::{future::Future, pin::Pin};
 
 use crate::{
     AuthenticatedAccount, DisplayNameEdit, ProfileError, ProfilePicture, ProfilePictureEdit,
-    WorkspaceThumbnail,
+    ProfilePictureOperation, WorkspaceThumbnail,
 };
 
 pub type LoadDisplayNameFuture =
@@ -23,23 +23,18 @@ pub trait AccountProfile {
         update: DisplayNameEdit,
     ) -> SaveDisplayNameFuture;
 
-    fn load_profile_picture(&self, account: AuthenticatedAccount) -> LoadProfilePictureFuture;
+    fn load_profile_picture(
+        &self,
+        account: AuthenticatedAccount,
+    ) -> ProfilePictureOperation<LoadProfilePictureFuture>;
 
     fn save_profile_picture(
         &self,
         account: AuthenticatedAccount,
         update: ProfilePictureEdit,
-    ) -> SaveProfilePictureFuture;
+    ) -> ProfilePictureOperation<SaveProfilePictureFuture>;
 
     fn load_workspace_thumbnail(&self, _: AuthenticatedAccount) -> LoadWorkspaceThumbnailFuture {
         Box::pin(async { None })
-    }
-
-    fn cache_workspace_thumbnail(
-        &self,
-        _: AuthenticatedAccount,
-        _: Option<WorkspaceThumbnail>,
-    ) -> SaveProfilePictureFuture {
-        Box::pin(async { Ok(()) })
     }
 }

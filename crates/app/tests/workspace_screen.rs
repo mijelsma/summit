@@ -8436,10 +8436,11 @@ fn profile_keeps_edits_on_failure_and_loads_each_accounts_display_name(cx: &mut 
 struct FixtureProfile {
     loads: RefCell<Vec<AuthenticatedAccount>>,
     saves: RefCell<Vec<(AuthenticatedAccount, Option<String>)>>,
-    picture: RefCell<Option<Vec<u8>>>,
+    picture: Rc<RefCell<Option<Vec<u8>>>>,
     picture_loads: RefCell<Vec<AuthenticatedAccount>>,
     next_picture_request: RefCell<Option<LoadProfilePictureFuture>>,
-    picture_attempts: RefCell<Vec<AuthenticatedAccount>>,
+    picture_attempts: Rc<RefCell<Vec<AuthenticatedAccount>>>,
+    fail_next_thumbnail: Rc<Cell<bool>>,
     workspace_thumbnails:
         RefCell<HashMap<AuthenticatedAccount, matrix_workspace_core::WorkspaceThumbnail>>,
     next_workspace_thumbnail: RefCell<
@@ -8486,39 +8487,57 @@ impl AccountProfile for FixtureProfile {
         })
     }
 
-    fn load_profile_picture(&self, account: AuthenticatedAccount) -> LoadProfilePictureFuture {
+    fn load_profile_picture(
+        &self,
+        account: AuthenticatedAccount,
+    ) -> matrix_workspace_core::ProfilePictureOperation<LoadProfilePictureFuture> {
         self.picture_loads.borrow_mut().push(account.clone());
         if let Some(request) = self.next_picture_request.borrow_mut().take() {
-            return request;
+            return matrix_workspace_core::ProfilePictureOperation::uncached(request);
         }
         let picture = (account == authenticated_account())
             .then(|| self.picture.borrow().clone())
             .flatten()
             .map_or(ProfilePicture::Unset, ProfilePicture::Thumbnail);
-        Box::pin(async move { Ok(picture) })
+        matrix_workspace_core::ProfilePictureOperation::uncached(Box::pin(
+            async move { Ok(picture) },
+        ))
     }
 
     fn save_profile_picture(
         &self,
         account: AuthenticatedAccount,
         update: ProfilePictureEdit,
-    ) -> SaveProfilePictureFuture {
-        let mut attempts = self.picture_attempts.borrow_mut();
-        let failed = attempts.is_empty();
-        attempts.push(account);
-        if !failed {
-            *self.picture.borrow_mut() = match update {
+    ) -> matrix_workspace_core::ProfilePictureOperation<SaveProfilePictureFuture> {
+        let attempts = self.picture_attempts.clone();
+        let picture = self.picture.clone();
+        let fail_thumbnail = self.fail_next_thumbnail.clone();
+        let request: SaveProfilePictureFuture = Box::pin(async move {
+            let mut attempts = attempts.borrow_mut();
+            let failed = attempts.is_empty();
+            attempts.push(account);
+            if failed {
+                return Err(ProfileError::RequestFailed);
+            }
+            *picture.borrow_mut() = match update {
                 ProfilePictureEdit::ReplacePng(bytes) => Some(bytes),
                 ProfilePictureEdit::Clear => None,
             };
+            Ok(())
+        });
+        matrix_workspace_core::ProfilePictureOperation {
+            request,
+            thumbnail: Some(Box::new(move |_| {
+                let failed = fail_thumbnail.replace(false);
+                Box::pin(async move {
+                    if failed {
+                        Err(ProfileError::RequestFailed)
+                    } else {
+                        Ok(())
+                    }
+                })
+            })),
         }
-        Box::pin(async move {
-            if failed {
-                Err(ProfileError::RequestFailed)
-            } else {
-                Ok(())
-            }
-        })
     }
 
     fn load_workspace_thumbnail(
@@ -8535,20 +8554,6 @@ impl AccountProfile for FixtureProfile {
         }
         let saved = self.workspace_thumbnails.borrow().get(&account).cloned();
         Box::pin(async move { saved })
-    }
-
-    fn cache_workspace_thumbnail(
-        &self,
-        account: AuthenticatedAccount,
-        thumbnail: Option<matrix_workspace_core::WorkspaceThumbnail>,
-    ) -> SaveProfilePictureFuture {
-        let mut saved = self.workspace_thumbnails.borrow_mut();
-        if let Some(thumbnail) = thumbnail {
-            saved.insert(account, thumbnail);
-        } else {
-            saved.remove(&account);
-        }
-        Box::pin(async { Ok(()) })
     }
 }
 
@@ -8633,6 +8638,19 @@ fn profile_picture_keeps_the_staged_image_on_failure_and_can_clear_it(cx: &mut T
         assert_eq!(
             window.find("profile-picture-status").label(),
             Some("The picture will be removed when you save.")
+        );
+        profile.fail_next_thumbnail.set(true);
+        window.click("save-profile-picture", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(profile.picture.borrow().is_some());
+    assert_eq!(profile.picture_attempts.borrow().len(), 2);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("profile-picture-error").label(),
+            Some("Couldn’t clear the saved workspace photo. Try again.")
         );
         window.click("save-profile-picture", cx);
     })
@@ -8722,7 +8740,10 @@ fn workspace_picker_restores_the_inactive_accounts_thumbnail(cx: &mut TestAppCon
         let photos = window.find_all("avatar-photo");
         assert_eq!(photos.len(), 1);
         assert!(photos[0].path().starts_with(second.path()));
-        assert_eq!(profile.picture_loads.borrow().as_slice(), [first.clone()]);
+        assert_eq!(
+            profile.picture_loads.borrow().as_slice(),
+            std::slice::from_ref(&first)
+        );
         window.press("enter", cx);
     })
     .unwrap();

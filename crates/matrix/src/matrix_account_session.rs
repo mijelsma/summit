@@ -164,12 +164,12 @@ impl MatrixAccountSession {
         SessionRefresh::install(client, persistence, &record)
             .map_err(|_| PasswordSignInError::Unexpected)?;
 
-        self.set_active_client(persistent);
+        self.set_active_client(persistent, &record);
         Ok(account)
     }
 
-    fn set_active_client(&self, client: PersistentMatrixClient) {
-        let active = ActiveMatrixClient::new(client);
+    fn set_active_client(&self, client: PersistentMatrixClient, record: &SessionRecord) {
+        let active = ActiveMatrixClient::new(client, record.store_id().to_owned());
         *self.authenticated_client.lock().expect("active client") = Some(active);
     }
 }
@@ -236,7 +236,7 @@ impl SessionRestorer for MatrixAccountSession {
             let client = restore_record(persistence, &record).await?;
             let account =
                 authenticated_account(client.client()).ok_or(SessionRestoreError::RestoreFailed)?;
-            session.set_active_client(client);
+            session.set_active_client(client, &record);
             Ok(Some(account))
         };
         run_sdk_operation(operation, SessionRestoreError::RestoreFailed)
@@ -276,7 +276,7 @@ impl AccountDirectory for MatrixAccountSession {
             let account =
                 authenticated_account(client.client()).ok_or(SessionRestoreError::RestoreFailed)?;
             persistence.select(key).await.map_err(map_restore_error)?;
-            session.set_active_client(client);
+            session.set_active_client(client, &record);
             Ok(account)
         };
         run_sdk_operation(operation, SessionRestoreError::RestoreFailed)
@@ -1795,12 +1795,13 @@ mod tests {
             "https://different.example.org".into(),
         );
         assert!(matches!(
-            session.load_profile_picture(inactive.clone()).await,
+            session.load_profile_picture(inactive.clone()).request.await,
             Err(ProfileError::AccountUnavailable)
         ));
         assert_eq!(
             session
                 .save_profile_picture(inactive, ProfilePictureEdit::Clear)
+                .request
                 .await,
             Err(ProfileError::AccountUnavailable)
         );
@@ -1859,18 +1860,27 @@ mod tests {
             .mount(&server)
             .await;
         assert!(matches!(
-            session.load_profile_picture(account.clone()).await.unwrap(),
+            session
+                .load_profile_picture(account.clone())
+                .request
+                .await
+                .unwrap(),
             ProfilePicture::Unset
         ));
         assert!(matches!(
-            session.load_profile_picture(account.clone()).await.unwrap(),
+            session
+                .load_profile_picture(account.clone())
+                .request
+                .await
+                .unwrap(),
             ProfilePicture::PreviewUnavailable
         ));
         assert!(
-            matches!(session.load_profile_picture(account.clone()).await.unwrap(), ProfilePicture::Thumbnail(bytes) if bytes == png)
+            matches!(session.load_profile_picture(account.clone()).request.await.unwrap(), ProfilePicture::Thumbnail(bytes) if bytes == png)
         );
         let result = session
             .save_profile_picture(account, ProfilePictureEdit::ReplacePng(png))
+            .request
             .await;
         assert!(
             result.is_ok(),
@@ -3684,10 +3694,10 @@ mod tests {
         let profile = MatrixAccountSession::with_native_persistence(persistence.clone());
         let picture =
             WorkspaceThumbnail::from_png(b"\x89PNG\r\n\x1a\nsynthetic png".to_vec()).unwrap();
-        profile
-            .cache_workspace_thumbnail(original.account(), Some(picture.clone()))
-            .await
+        let old_writer = profile
+            .thumbnail_writer(original.account_id().into(), original.store_id().into())
             .unwrap();
+        old_writer(Some(picture.clone())).await.unwrap();
 
         let reopened = NativeSessionPersistence::new(directory.path().into(), secrets);
         let reopened_profile = MatrixAccountSession::with_native_persistence(reopened.clone());
@@ -3695,7 +3705,7 @@ mod tests {
             reopened_profile
                 .load_workspace_thumbnail(original.account())
                 .await,
-            Some(picture)
+            Some(picture.clone())
         );
         assert_eq!(
             reopened_profile
@@ -3734,6 +3744,18 @@ mod tests {
         assert_eq!(
             reopened_profile
                 .load_workspace_thumbnail(original.account())
+                .await,
+            None
+        );
+        let replacement = reopened
+            .save(saved_account("https://first.example.org/", "REPLACEMENT"))
+            .await
+            .unwrap();
+        assert_eq!(replacement.account(), original.account());
+        assert!(old_writer(Some(picture)).await.is_err());
+        assert_eq!(
+            reopened_profile
+                .load_workspace_thumbnail(replacement.account())
                 .await,
             None
         );

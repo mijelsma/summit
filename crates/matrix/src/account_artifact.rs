@@ -2,7 +2,8 @@ use crate::draft_cipher::{SEALED_DRAFT_LIMIT, draft_room_key};
 use crate::workspace_thumbnail_record::THUMBNAIL_RECORD_LIMIT;
 
 /// Application-owned records scoped to the session's unique local store ID.
-/// The namespaces are stable across app upgrades and independent of the SDK.
+/// The record names do not overlap. Both share the app-owned directory/prefix
+/// retired by account deletion, including in versions that predate thumbnails.
 #[derive(Clone, Copy)]
 pub(crate) enum AccountArtifact<'a> {
     Draft(&'a str),
@@ -13,7 +14,7 @@ impl AccountArtifact<'_> {
     pub(crate) fn file_name(self) -> String {
         match self {
             Self::Draft(room) => draft_room_key(room),
-            Self::WorkspaceThumbnail => "picture".into(),
+            Self::WorkspaceThumbnail => Self::THUMBNAIL_KEY.into(),
         }
     }
 
@@ -24,22 +25,5 @@ impl AccountArtifact<'_> {
         }
     }
 
-    #[cfg(not(target_family = "wasm"))]
-    pub(crate) const THUMBNAIL_DIRECTORY: &'static str = "workspace-thumbnails";
-
-    #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn directory(self) -> &'static str {
-        match self {
-            Self::Draft(_) => "drafts",
-            Self::WorkspaceThumbnail => Self::THUMBNAIL_DIRECTORY,
-        }
-    }
-
-    #[cfg(any(target_family = "wasm", test))]
-    pub(crate) fn browser_namespace(self) -> &'static str {
-        match self {
-            Self::Draft(_) => "draft.v1",
-            Self::WorkspaceThumbnail => "workspace-thumbnail.v1",
-        }
-    }
+    pub(crate) const THUMBNAIL_KEY: &'static str = "workspace-thumbnail.v1";
 }

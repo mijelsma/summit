@@ -1,4 +1,9 @@
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{HashSet, VecDeque},
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui_kit::{BackgroundExecutor, Context, RenderImage, Task, Window};
 use matrix_workspace_core::{AccountProfile, AuthenticatedAccount, ProfileError, ProfilePicture};
@@ -11,8 +16,13 @@ const RECENT_WORKSPACE_PICTURES: usize = 16;
 #[derive(Default)]
 pub(super) struct AccountPictures {
     active: Option<ActiveAccountPicture>,
-    restore: Option<Task<()>>,
+    restore: Option<RestoringWorkspacePictures>,
     recent: VecDeque<(AuthenticatedAccount, Arc<RenderImage>)>,
+}
+
+struct RestoringWorkspacePictures {
+    updated_accounts: Rc<RefCell<HashSet<AuthenticatedAccount>>>,
+    _task: Task<()>,
 }
 
 struct ActiveAccountPicture {
@@ -151,11 +161,10 @@ impl WorkspaceConnection {
         }
         let account = picture.account.clone();
         picture.replace(AccountPicturePreview::Loading, None, cx);
-        let request = service.load_profile_picture(account.clone());
-        let service = service.clone();
+        let operation = service.load_profile_picture(account.clone());
         let background = cx.background_executor().clone();
         picture.request = Some(cx.spawn(async move |connection, cx| {
-            let (preview, cache) = match request.await {
+            let (preview, cache) = match operation.request.await {
                 Ok(ProfilePicture::Unset) => (AccountPicturePreview::Unset, Some(None)),
                 Ok(ProfilePicture::PreviewUnavailable) => {
                     (AccountPicturePreview::Unpreviewable, None)
@@ -170,10 +179,8 @@ impl WorkspaceConnection {
                 }
                 Err(error) => (AccountPicturePreview::Failed(error), None),
             };
-            if let Some(cache) = cache {
-                let _ = service
-                    .cache_workspace_thumbnail(account.clone(), cache)
-                    .await;
+            if let (Some(write), Some(cache)) = (operation.thumbnail, cache) {
+                let _ = write(cache).await;
             }
             let _ = connection.update(cx, |connection, cx| {
                 connection.set_account_picture(&account, preview, None, cx);
@@ -231,19 +238,27 @@ impl WorkspaceConnection {
             return;
         }
         let background = cx.background_executor().clone();
-        self.account_picture.restore = Some(cx.spawn(async move |connection, cx| {
+        let updated_accounts = Rc::new(RefCell::new(HashSet::new()));
+        let ignored = updated_accounts.clone();
+        let task = cx.spawn(async move |connection, cx| {
             let pictures =
                 AccountPictures::load_saved(profile.as_ref(), candidates.iter(), &background).await;
             let _ = connection.update(cx, |connection, cx| {
                 connection.account_picture.restore = None;
                 for (account, image) in pictures {
-                    if connection.can_restore_workspace_picture(&account) {
+                    if !ignored.borrow().contains(&account)
+                        && connection.can_restore_workspace_picture(&account)
+                    {
                         connection.account_picture.remember(account, image, cx);
                     }
                 }
                 cx.notify();
             });
-        }));
+        });
+        self.account_picture.restore = Some(RestoringWorkspacePictures {
+            updated_accounts,
+            _task: task,
+        });
     }
 
     fn can_restore_workspace_picture(&self, account: &AuthenticatedAccount) -> bool {
@@ -267,6 +282,13 @@ impl WorkspaceConnection {
         {
             picture.request = None;
             picture.replace(preview, window, cx);
+            if let Some(restoring) = &self.account_picture.restore {
+                // A stored photo read earlier in this task may still be decoding.
+                restoring
+                    .updated_accounts
+                    .borrow_mut()
+                    .insert(account.clone());
+            }
             self.account_picture.forget(account, cx);
             cx.notify();
         } else if let AccountPicturePreview::Image(previous) = preview {

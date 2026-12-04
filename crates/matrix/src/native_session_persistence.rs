@@ -174,11 +174,7 @@ impl NativeSessionPersistence {
         store_id: &str,
         artifact: AccountArtifact<'_>,
     ) -> Result<Option<Vec<u8>>, SessionPersistenceError> {
-        let path = self
-            .data_root
-            .join(artifact.directory())
-            .join(store_id)
-            .join(artifact.file_name());
+        let path = draft_directory(&self.data_root, store_id).join(artifact.file_name());
         let byte_limit = artifact.byte_limit();
         run_blocking(move || {
             let file = match fs::File::open(path) {
@@ -218,7 +214,7 @@ impl NativeSessionPersistence {
         let persistence = self.clone();
         let account_id = record.account_id().to_owned();
         let store_id = record.store_id().to_owned();
-        let directory = self.data_root.join(artifact.directory()).join(&store_id);
+        let directory = draft_directory(&self.data_root, &store_id);
         let name = artifact.file_name();
         run_blocking(move || {
             persistence.with_catalog(|catalog| {

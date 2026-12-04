@@ -186,23 +186,34 @@ impl ProfilePictureDialog {
             ),
         };
         self.error = None;
-        let request = self
+        let operation = self
             .service
             .save_profile_picture(self.account.clone(), edit);
-        let service = self.service.clone();
-        let account = self.account.clone();
         let task = cx.spawn_in(window, async move |form, cx| {
-            let result = request.await;
-            if result.is_ok() {
-                let _ = service.cache_workspace_thumbnail(account, thumbnail).await;
+            let result = async {
+                // Invalidate the saved photo first. A failed local delete must
+                // leave the Matrix profile editable without restoring stale artwork.
+                if let Some(write) = &operation.thumbnail {
+                    write(None)
+                        .await
+                        .map_err(|_| "Couldn’t clear the saved workspace photo. Try again.")?;
+                }
+                operation.request.await.map_err(|error| {
+                    picture_error(
+                        error,
+                        "Couldn’t save your picture. Your change is still here.",
+                    )
+                })?;
+                if let (Some(write), Some(thumbnail)) = (operation.thumbnail, thumbnail) {
+                    let _ = write(Some(thumbnail)).await;
+                }
+                Ok::<_, &'static str>(())
             }
+            .await;
             let _ = form.update_in(cx, |form, window, cx| {
                 form.pending = None;
                 if let Err(error) = result {
-                    form.error = Some(picture_error(
-                        error,
-                        "Couldn’t save your picture. Your change is still here.",
-                    ));
+                    form.error = Some(error);
                     cx.notify();
                 } else {
                     // Transfer the saved raster to the account; the editor only
