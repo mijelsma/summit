@@ -8,7 +8,10 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Notification, NotificationPermission};
 
-use crate::{browser_storage::local_storage, message_alert_preferences};
+use crate::{
+    browser_storage::{StorageLocks, local_storage},
+    message_alert_preferences,
+};
 
 pub(crate) struct BrowserMessageAlerts;
 
@@ -34,12 +37,24 @@ impl MessageAlertBackend for BrowserMessageAlerts {
         change: MessageAlertChange,
     ) -> MessageAlertFuture<bool> {
         Box::pin(async move {
-            local_storage().is_some_and(|storage| {
-                let (suffix, value) = message_alert_preferences::record(change);
-                storage
-                    .set_item(&preference_key(&account, suffix), &value)
-                    .is_ok()
-            })
+            let key = preference_key(&account, "");
+            let save = move || {
+                local_storage().is_some_and(|storage| {
+                    message_alert_preferences::save(
+                        change,
+                        |suffix| read_record(&storage, &account, suffix),
+                        |suffix, value| {
+                            storage
+                                .set_item(&preference_key(&account, suffix), value)
+                                .is_ok()
+                        },
+                    )
+                })
+            };
+            match StorageLocks::available() {
+                Some(locks) => locks.write(&key, save).await.unwrap_or(false),
+                None => save(),
+            }
         })
     }
 
@@ -49,21 +64,26 @@ impl MessageAlertBackend for BrowserMessageAlerts {
         field: MessageAlertScheduleField,
     ) -> MessageAlertFuture<bool> {
         Box::pin(async move {
-            local_storage().is_some_and(|storage| {
-                message_alert_preferences::repair(
-                    field,
-                    |suffix| {
-                        storage
-                            .get_item(&preference_key(&account, suffix))
-                            .map_err(|_| std::io::ErrorKind::Other)
-                    },
-                    |suffix, value| {
-                        storage
-                            .set_item(&preference_key(&account, suffix), value)
-                            .is_ok()
-                    },
-                )
-            })
+            let Some(locks) = StorageLocks::available() else {
+                return false;
+            };
+            let key = preference_key(&account, "");
+            locks
+                .write(&key, move || {
+                    local_storage().is_some_and(|storage| {
+                        message_alert_preferences::repair(
+                            field,
+                            |suffix| read_record(&storage, &account, suffix),
+                            |suffix, value| {
+                                storage
+                                    .set_item(&preference_key(&account, suffix), value)
+                                    .is_ok()
+                            },
+                        )
+                    })
+                })
+                .await
+                .unwrap_or(false)
         })
     }
 
@@ -108,11 +128,17 @@ impl MessageAlertBackend for BrowserMessageAlerts {
 
 fn read_preferences(account: &AuthenticatedAccount) -> MessageAlertPreferencesRead {
     let storage = local_storage().ok_or(MessageAlertReadError::Unavailable)?;
-    message_alert_preferences::load(|suffix| {
-        storage
-            .get_item(&preference_key(account, suffix))
-            .map_err(|_| std::io::ErrorKind::Other)
-    })
+    message_alert_preferences::load(|suffix| read_record(&storage, account, suffix))
+}
+
+fn read_record(
+    storage: &web_sys::Storage,
+    account: &AuthenticatedAccount,
+    suffix: &str,
+) -> Result<Option<String>, std::io::ErrorKind> {
+    storage
+        .get_item(&preference_key(account, suffix))
+        .map_err(|_| std::io::ErrorKind::Other)
 }
 
 fn preference_key(account: &AuthenticatedAccount, suffix: &str) -> String {

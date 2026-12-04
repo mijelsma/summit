@@ -67,9 +67,24 @@ pub(crate) fn repair(
     false
 }
 
+pub(crate) fn save(
+    change: MessageAlertChange,
+    read: impl FnMut(&str) -> Result<Option<String>, ErrorKind>,
+    mut write: impl FnMut(&str, &str) -> bool,
+) -> bool {
+    let Ok(mut current) = load(read) else {
+        return false;
+    };
+    if !change.apply(&mut current) {
+        return false;
+    }
+    let (suffix, value) = record(change);
+    write(suffix, &value)
+}
+
 /// Separate records keep concurrent writers from overwriting unrelated preferences.
 /// Preserve the original opt-in record for older versions of Summit.
-pub(crate) fn record(change: MessageAlertChange) -> (&'static str, String) {
+fn record(change: MessageAlertChange) -> (&'static str, String) {
     match change {
         MessageAlertChange::Enabled(true) => (OPT_IN, "enabled".into()),
         MessageAlertChange::Enabled(false) => (OPT_IN, "disabled".into()),

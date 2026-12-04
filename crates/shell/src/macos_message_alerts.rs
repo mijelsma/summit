@@ -1,4 +1,9 @@
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::{
+    cell::Cell,
+    fs,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 use gpui_kit::{App, BackgroundExecutor};
 use mac_usernotifications::{AuthorizationStatus, blocking};
@@ -85,8 +90,14 @@ impl MessageAlertBackend for MacMessageAlerts {
         Box::pin(self.executor.spawn(async move {
             directory.is_some_and(|directory| {
                 let key = account_storage_key(account.homeserver(), account.user_id());
-                let (suffix, value) = message_alert_preferences::record(change);
-                write_value(&directory.join(format!("{key}{suffix}")), &value).is_ok()
+                let record = |suffix: &str| directory.join(format!("{key}{suffix}"));
+                with_preference_write(&directory, &key, || {
+                    message_alert_preferences::save(
+                        change,
+                        |suffix| read_value(&record(suffix)).map_err(|error| error.kind()),
+                        |suffix, value| write_value(&record(suffix), value).is_ok(),
+                    )
+                })
             })
         }))
     }
@@ -101,11 +112,13 @@ impl MessageAlertBackend for MacMessageAlerts {
             directory.is_some_and(|directory| {
                 let key = account_storage_key(account.homeserver(), account.user_id());
                 let record = |suffix: &str| directory.join(format!("{key}{suffix}"));
-                message_alert_preferences::repair(
-                    field,
-                    |suffix| read_value(&record(suffix)).map_err(|error| error.kind()),
-                    |suffix, value| write_value(&record(suffix), value).is_ok(),
-                )
+                with_preference_write(&directory, &key, || {
+                    message_alert_preferences::repair(
+                        field,
+                        |suffix| read_value(&record(suffix)).map_err(|error| error.kind()),
+                        |suffix, value| write_value(&record(suffix), value).is_ok(),
+                    )
+                })
             })
         }))
     }
@@ -128,6 +141,22 @@ impl MessageAlertBackend for MacMessageAlerts {
         UNUserNotificationCenter::currentNotificationCenter()
             .addNotificationRequest_withCompletionHandler(&message_alert_request(), None);
     }
+}
+
+fn with_preference_write(directory: &Path, key: &str, write: impl FnOnce() -> bool) -> bool {
+    if fs::create_dir_all(directory).is_err() {
+        return false;
+    }
+    let Ok(lock) = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(directory.join(format!("{key}.lock")))
+    else {
+        return false;
+    };
+    // The same account lock covers the repair read and its replacement.
+    lock.lock().is_ok() && write()
 }
 
 fn message_alert_request() -> impl std::ops::Deref<Target = UNNotificationRequest> {
@@ -161,6 +190,51 @@ fn current_permission() -> MessageAlertPermission {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repair_waits_for_the_save_and_preserves_the_new_deadline() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path();
+        let record = |suffix: &str| path.join(format!("account{suffix}"));
+        write_value(&record(".pause"), "corrupt").unwrap();
+        let read = |suffix: &str| read_value(&record(suffix)).map_err(|error| error.kind());
+        let replace = |suffix: &str, value: &str| write_value(&record(suffix), value).is_ok();
+        let (locked, acquired) = std::sync::mpsc::channel();
+        let (commit, pending) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(move || {
+                with_preference_write(path, "account", || {
+                    locked.send(()).unwrap();
+                    pending.recv().unwrap();
+                    replace(".pause", "1800000000")
+                })
+            });
+            acquired.recv().unwrap();
+            let probe = fs::OpenOptions::new()
+                .write(true)
+                .open(record(".lock"))
+                .unwrap();
+            let blocked = probe.try_lock().is_err();
+            drop(probe);
+            let repair = scope.spawn(|| {
+                with_preference_write(path, "account", || {
+                    message_alert_preferences::repair(
+                        MessageAlertScheduleField::Pause,
+                        read,
+                        replace,
+                    )
+                })
+            });
+            commit.send(()).unwrap();
+            assert!(writer.join().unwrap());
+            assert!(!repair.join().unwrap());
+            assert!(blocked);
+        });
+        assert_eq!(
+            message_alert_preferences::load(read).unwrap().paused_until,
+            Some(1_800_000_000)
+        );
+    }
 
     #[test]
     fn message_alert_has_no_conversation_data_or_scheduled_trigger() {
