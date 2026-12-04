@@ -5,8 +5,7 @@ use gpui_kit::component::{
     input::{Input, InputState},
 };
 use gpui_kit::{
-    App, Entity, FontWeight, IntoElement, Role, TestSupportExt as _, Window, div, prelude::*, px,
-    rgb,
+    App, Entity, IntoElement, Role, TestSupportExt as _, Window, div, prelude::*, px, rgb,
 };
 use matrix_workspace_core::{HomeserverDiscoveryError, HomeserverDiscoveryResult};
 
@@ -25,8 +24,6 @@ pub fn homeserver_connection(
     palette: Palette,
 ) -> impl IntoElement {
     let checking = state == HomeserverConnectionState::Checking;
-    let (symbol, status, status_color) = status_content(&state, palette);
-    let connect = on_connect.clone();
 
     div()
         .id("homeserver-connection")
@@ -34,57 +31,16 @@ pub fn homeserver_connection(
         .px(px(if narrow { space::LG } else { space::XXL }))
         .py(px(space::MD))
         .flex()
-        .when(narrow, |panel| panel.flex_col())
-        .when(!narrow, |panel| panel.flex_wrap())
-        .items_center()
-        .when(narrow, |panel| panel.items_start())
-        .justify_between()
+        .flex_col()
         .gap(px(space::MD))
         .border_b_1()
         .border_color(rgb(palette.border))
         .bg(rgb(palette.surface_subtle))
         .child(
             div()
-                .id("homeserver-summary")
-                .test_support()
-                .min_w(px(0.))
-                .when(!narrow, |content| content.min_w(px(160.)).flex_1())
-                .when(narrow, |content| content.w_full())
-                .flex()
-                .flex_col()
-                .gap(px(space::XS))
-                .child(
-                    div()
-                        .text_size(px(typography::META))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Connect a Matrix homeserver"),
-                )
-                .child(
-                    div()
-                        .id("homeserver-status")
-                        .test_support()
-                        .role(Role::Status)
-                        .aria_label(status.clone())
-                        .flex()
-                        .gap(px(space::XS))
-                        .text_size(px(typography::SECTION))
-                        .text_color(rgb(status_color))
-                        .child(div().flex_shrink_0().child(symbol))
-                        .child(
-                            div()
-                                .min_w(px(0.))
-                                .flex_1()
-                                .whitespace_normal()
-                                .child(status),
-                        ),
-                ),
-        )
-        .child(
-            div()
                 .id("homeserver-controls")
                 .test_support()
                 .w_full()
-                .when(!narrow, |row| row.w(px(420.)))
                 .flex()
                 .items_center()
                 .gap(px(space::SM))
@@ -102,21 +58,38 @@ pub fn homeserver_connection(
                         } else {
                             "Check server"
                         })
-                        .on_click(move |_, window, cx| connect(window, cx)),
+                        .on_click(move |_, window, cx| on_connect(window, cx)),
                 ),
+        )
+        .children(
+            status_content(&state, palette).map(|(symbol, status, status_color)| {
+                div()
+                    .id("homeserver-status")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(status.clone())
+                    .flex()
+                    .gap(px(space::XS))
+                    .text_size(px(typography::SECTION))
+                    .text_color(rgb(status_color))
+                    .child(div().flex_shrink_0().child(symbol))
+                    .child(
+                        div()
+                            .min_w(px(0.))
+                            .flex_1()
+                            .whitespace_normal()
+                            .child(status),
+                    )
+            }),
         )
 }
 
 fn status_content(
     state: &HomeserverConnectionState,
     palette: Palette,
-) -> (&'static str, String, u32) {
-    match state {
-        HomeserverConnectionState::Idle => (
-            "◇",
-            "No credentials are sent during this check".into(),
-            palette.text_muted,
-        ),
+) -> Option<(&'static str, String, u32)> {
+    Some(match state {
+        HomeserverConnectionState::Idle => return None,
         HomeserverConnectionState::Checking => (
             "↻",
             "Discovering and checking the server…".into(),
@@ -128,7 +101,7 @@ fn status_content(
         HomeserverConnectionState::Failed(error) => {
             ("!", error_message(*error).into(), palette.danger)
         }
-    }
+    })
 }
 
 fn available_status(result: &HomeserverDiscoveryResult) -> String {

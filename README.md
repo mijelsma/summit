@@ -64,8 +64,11 @@ password-only servers and as a fallback after browser sign-in fails on servers
 that also support passwords.
 
 After signing in, use the sidebar for joined channels, direct messages, and
-groups. The workspace switcher lists your saved accounts. Its **Add workspace**
-action opens the same sign-in dialog for another account.
+groups. The workspace switcher shows each saved account's homeserver and
+Matrix ID and marks the active workspace. A loaded account photo remains
+available in the switcher for recently used workspaces while Summit is running.
+Accounts without a loaded photo use initials. **Add workspace** opens the same
+sign-in dialog for another account.
 
 Use the development views to inspect the synthetic workspace and shared components.
 

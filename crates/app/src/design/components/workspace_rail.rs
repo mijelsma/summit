@@ -1,7 +1,9 @@
-use gpui_kit::{AnyElement, FontWeight, IntoElement, div, prelude::*, px, rgb};
+use std::sync::Arc;
 
-use super::SidebarNavigation;
-use crate::design::tokens::{color::Palette, dimension, radius, space, typography};
+use gpui_kit::{AnyElement, IntoElement, RenderImage, div, prelude::*, px, rgb};
+
+use super::{AvatarStyle, SidebarNavigation, avatar};
+use crate::design::tokens::{color::Palette, dimension, space, typography};
 
 pub(crate) fn workspace_rail(
     palette: Palette,
@@ -28,27 +30,19 @@ pub(crate) fn workspace_rail(
 
 pub(crate) fn workspace_mark(
     workspace_name: &str,
+    picture: Option<Arc<RenderImage>>,
     unread_count: u32,
     palette: Palette,
 ) -> impl IntoElement {
-    let workspace_initial: String = workspace_name
-        .chars()
-        .next()
-        .unwrap_or('W')
-        .to_uppercase()
-        .collect();
     div()
         .id("active-workspace")
         .relative()
-        .size(px(dimension::WORKSPACE_MARK))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(radius::MD))
-        .bg(rgb(palette.nav_text))
-        .text_color(rgb(palette.nav_sidebar))
-        .font_weight(FontWeight::BOLD)
-        .child(workspace_initial)
+        .child(avatar(
+            workspace_name,
+            picture,
+            AvatarStyle::Workspace,
+            palette,
+        ))
         .when(unread_count > 0, |mark| {
             mark.child(
                 div()

@@ -42,9 +42,11 @@ pub(super) fn sidebar_avatar(
         })
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum AvatarStyle<'a> {
     Compact,
     Profile,
+    Workspace,
     Author(&'a str),
 }
 
@@ -76,6 +78,12 @@ fn avatar_face(
             radius::MD,
             typography::TITLE,
             accent,
+        ),
+        AvatarStyle::Workspace => (
+            dimension::WORKSPACE_MARK,
+            radius::MD,
+            typography::BODY,
+            (palette.nav_text, palette.nav_sidebar),
         ),
         AvatarStyle::Author(sender) => (
             dimension::AVATAR,

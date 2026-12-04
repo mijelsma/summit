@@ -51,11 +51,11 @@ use crate::{
     demo::{demo_presentation, demo_spaces},
     design::{
         components::{
-            MessageBodyFormat, MessageHeader, MessageRowAccessories, MessageRowStyle, SelectRoom,
-            SidebarDestination, SidebarLayout, SidebarNavigation, WorkspaceEmptyState,
-            WorkspaceHeading, composer, conversation_sidebar, message_body_width, message_row,
-            status_banner, timeline_date, unread_divider, workspace_empty_state, workspace_header,
-            workspace_mark, workspace_rail, workspace_top_bar,
+            AvatarStyle, MessageBodyFormat, MessageHeader, MessageRowAccessories, MessageRowStyle,
+            SelectRoom, SidebarDestination, SidebarLayout, SidebarNavigation, WorkspaceEmptyState,
+            WorkspaceHeading, avatar, composer, conversation_sidebar, message_body_width,
+            message_row, status_banner, timeline_date, unread_divider, workspace_empty_state,
+            workspace_header, workspace_mark, workspace_rail, workspace_top_bar,
         },
         tokens::{breakpoint, color, dimension, space, typography},
     },
@@ -609,14 +609,7 @@ impl Render for WorkspaceScreen {
         let has_conversations = show_conversations && !self.workspace.rooms().is_empty();
         let workspace_name = self.active_account(cx).map_or_else(
             || self.workspace.name.clone(),
-            |account| {
-                account
-                    .homeserver()
-                    .trim_start_matches("https://")
-                    .trim_start_matches("http://")
-                    .trim_end_matches('/')
-                    .to_owned()
-            },
+            |account| WorkspaceConnection::workspace_name(account).to_owned(),
         );
         let screen = cx.entity();
         let add_account = Rc::new(move |window: &mut Window, cx: &mut gpui_kit::App| {
@@ -646,6 +639,10 @@ impl Render for WorkspaceScreen {
                 .account_menu(connection.clone(), nav_button, palette)
         });
         let workspace_switcher = self.connection.as_ref().and_then(|connection| {
+            let state = connection.read(cx);
+            let picture = state
+                .authenticated_account()
+                .and_then(|account| state.account_picture_image(account));
             let button = Button::new("workspace-switcher")
                 .compact()
                 .custom(nav_button);
@@ -653,17 +650,26 @@ impl Render for WorkspaceScreen {
                 button
                     .size(px(dimension::WORKSPACE_MARK + 4.))
                     .p_0()
-                    .child(workspace_mark(&workspace_name, unread_count, palette))
+                    .child(workspace_mark(
+                        &workspace_name,
+                        picture,
+                        unread_count,
+                        palette,
+                    ))
             } else {
                 button
                     .min_w_0()
                     .flex_shrink_1()
+                    .child(avatar(
+                        &workspace_name,
+                        picture,
+                        AvatarStyle::Compact,
+                        palette,
+                    ))
                     .child(div().min_w_0().truncate().child(workspace_name.clone()))
                     .child(Icon::new(IconName::ChevronDown).size(px(typography::SECTION)))
             };
-            connection
-                .read(cx)
-                .workspace_switcher(connection.clone(), trigger, add_account)
+            state.workspace_switcher(connection.clone(), trigger, add_account)
         });
         let has_accounts = account_menu.is_some() || workspace_switcher.is_some();
         let (rail_account, sidebar_account) = if is_wide {
@@ -674,7 +680,7 @@ impl Render for WorkspaceScreen {
         let (rail_workspace, sidebar_workspace) = if is_wide {
             (
                 Some(workspace_switcher.unwrap_or_else(|| {
-                    workspace_mark(&workspace_name, unread_count, palette).into_any_element()
+                    workspace_mark(&workspace_name, None, unread_count, palette).into_any_element()
                 })),
                 None,
             )
