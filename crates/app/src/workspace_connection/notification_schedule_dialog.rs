@@ -19,6 +19,7 @@ use crate::design::tokens::{color, space, typography};
 const MAX_CUSTOM_MINUTES: u32 = 7 * 24 * 60;
 const PAUSE_CONFLICT: &str =
     "Notifications are already paused. Resume them from your profile menu to set a new duration.";
+const DISCARD_PAUSE: &str = "Discard the unsaved pause in the Notifications menu.";
 
 enum ScheduleInputs {
     Minutes(Entity<InputState>),
@@ -150,7 +151,9 @@ impl WorkspaceConnection {
                         window.close_dialog(cx);
                     } else if form.pending && !state.message_alert_change_pending() {
                         form.pending = false;
-                        form.error = if state.failed_message_alert_change().is_some() {
+                        form.error = if state.discardable_pause().is_some() {
+                            Some(DISCARD_PAUSE)
+                        } else if state.failed_message_alert_change().is_some() {
                             Some("Could not save your notification choice. Try again.")
                         } else {
                             state
@@ -199,9 +202,7 @@ impl NotificationScheduleDialog {
         }
         let state = self.connection.read(cx);
         let change = match state.failed_message_alert_change() {
-            Some(_) if state.failed_pause_expired() => {
-                Err("The unsaved pause expired. Discard it in the Notifications menu.")
-            }
+            Some(_) if state.discardable_pause().is_some() => Err(DISCARD_PAUSE),
             Some(change) => Ok(change),
             None => self.inputs.change(cx),
         };
@@ -211,7 +212,10 @@ impl NotificationScheduleDialog {
                     state.change_message_alerts(&self.account, change, cx)
                 });
                 self.error = (!self.pending).then(|| {
-                    if self.connection.read(cx).notification_pause_conflicted() {
+                    let state = self.connection.read(cx);
+                    if state.discardable_pause().is_some() {
+                        DISCARD_PAUSE
+                    } else if state.notification_pause_conflicted() {
                         PAUSE_CONFLICT
                     } else {
                         "Could not change notifications for this account."

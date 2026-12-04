@@ -26,6 +26,7 @@ const LOCAL_ALERTS_UNAVAILABLE: &str = "Message alerts are unavailable on this d
 enum MessageAlertChangeFailure {
     Storage(MessageAlertChange),
     ConflictingPause,
+    ConflictedRetry(MessageAlertChange),
 }
 
 pub(super) struct MessageAlerts {
@@ -68,13 +69,40 @@ impl MessageAlerts {
 
     fn failed_change(&self) -> Option<MessageAlertChange> {
         match self.failure {
-            Some(MessageAlertChangeFailure::Storage(change)) => Some(change),
+            Some(
+                MessageAlertChangeFailure::Storage(change)
+                | MessageAlertChangeFailure::ConflictedRetry(change),
+            ) => Some(change),
             _ => None,
         }
     }
 
     fn failed_pause_expired(&self) -> bool {
         matches!(self.failed_change(), Some(MessageAlertChange::PauseUntil { deadline, .. }) if deadline <= Local::now().timestamp())
+    }
+
+    fn pause_conflict(&self, change: MessageAlertChange) -> MessageAlertChangeFailure {
+        if matches!(change, MessageAlertChange::PauseUntil { .. })
+            && self.failed_change() == Some(change)
+        {
+            MessageAlertChangeFailure::ConflictedRetry(change)
+        } else {
+            MessageAlertChangeFailure::ConflictingPause
+        }
+    }
+
+    fn discardable_pause(&self) -> Option<(MessageAlertChange, &'static str)> {
+        let change = self.failed_change()?;
+        if self.failed_pause_expired() {
+            Some((change, "Discard expired pause"))
+        } else if matches!(
+            self.failure,
+            Some(MessageAlertChangeFailure::ConflictedRetry(_))
+        ) {
+            Some((change, "Discard unsaved pause"))
+        } else {
+            None
+        }
     }
 
     fn status(&self, permission: MessageAlertPermission) -> (&'static str, &'static str) {
@@ -89,6 +117,17 @@ impl MessageAlerts {
                 "Pause expired",
                 "The unsaved pause expired. Discard it to manage notifications again.",
             ),
+            (_, true, _, _)
+                if matches!(
+                    self.failure,
+                    Some(MessageAlertChangeFailure::ConflictedRetry(_))
+                ) =>
+            {
+                (
+                    "Pause not saved",
+                    "Alerts stay quiet here until you discard the unsaved pause. Your saved schedule stays in place.",
+                )
+            }
             (_, true, _, _) => (
                 "Save failed",
                 "Could not save your notification choice. Try again.",
@@ -164,13 +203,18 @@ impl WorkspaceConnection {
 
     pub(super) fn notification_pause_conflicted(&self) -> bool {
         self.active_message_alerts().is_some_and(|alerts| {
-            alerts.failure == Some(MessageAlertChangeFailure::ConflictingPause)
+            matches!(
+                alerts.failure,
+                Some(
+                    MessageAlertChangeFailure::ConflictingPause
+                        | MessageAlertChangeFailure::ConflictedRetry(_)
+                )
+            )
         })
     }
 
-    pub(super) fn failed_pause_expired(&self) -> bool {
-        self.active_message_alerts()
-            .is_some_and(MessageAlerts::failed_pause_expired)
+    pub(super) fn discardable_pause(&self) -> Option<(MessageAlertChange, &'static str)> {
+        self.active_message_alerts()?.discardable_pause()
     }
 
     pub(super) fn message_alert_change_pending(&self) -> bool {
@@ -178,16 +222,19 @@ impl WorkspaceConnection {
             .is_some_and(|alerts| alerts.operation.is_some())
     }
 
-    pub(super) fn discard_expired_pause(
+    pub(super) fn discard_unsaved_pause(
         &mut self,
         account: &AuthenticatedAccount,
+        expected: MessageAlertChange,
         cx: &mut Context<Self>,
     ) {
         if self.managed_account() == Some(account)
             && let Some(alerts) = &mut self.message_alerts
             && alerts.account.as_ref() == Some(account)
             && alerts.operation.is_none()
-            && alerts.failed_pause_expired()
+            && alerts
+                .discardable_pause()
+                .is_some_and(|(change, _)| change == expected)
         {
             alerts.failure = None;
             cx.notify();
@@ -296,7 +343,7 @@ impl WorkspaceConnection {
             return false;
         }
         if !change.apply(&mut preferences) {
-            alerts.failure = Some(MessageAlertChangeFailure::ConflictingPause);
+            alerts.failure = Some(alerts.pause_conflict(change));
             cx.notify();
             return false;
         }
@@ -319,7 +366,7 @@ impl WorkspaceConnection {
                         return Some(Err(MessageAlertChangeFailure::Storage(change)));
                     };
                     if !change.apply(&mut preferences) {
-                        return Some(Err(MessageAlertChangeFailure::ConflictingPause));
+                        return Some(Err(alerts.pause_conflict(change)));
                     }
                     let write = alerts.backend.save_preference(account.clone(), change);
                     Some(Ok((write, preferences)))
@@ -415,7 +462,7 @@ impl WorkspaceConnection {
         let permission = alerts.backend.permission();
         let preferences = alerts.current_preferences();
         let failed_change = alerts.failed_change();
-        let expired = alerts.failed_pause_expired();
+        let discard = alerts.discardable_pause();
         let enabled = preferences.is_some_and(|preferences| preferences.enabled);
         let working = alerts.operation.is_some();
         let (_, status) = alerts.status(permission);
@@ -433,8 +480,8 @@ impl WorkspaceConnection {
         let stop_account = account.clone();
         let button = Button::new("toggle-message-alerts")
             .primary()
-            .label(if expired {
-                "Discard expired pause"
+            .label(if let Some((_, label)) = discard {
+                label
             } else if retry_load || failed_change.is_some() {
                 "Try again"
             } else if resume {
@@ -452,16 +499,15 @@ impl WorkspaceConnection {
                     if connection.managed_account() != Some(&account) {
                         return;
                     }
-                    // Refresh a stale retry label instead of treating it as
-                    // consent to discard an expired pause and allow delivery.
+                    // A stale Retry button cannot grant consent to discard.
                     if connection.failed_message_alert_change() != failed_change
-                        || connection.failed_pause_expired() != expired
+                        || connection.discardable_pause() != discard
                     {
                         cx.notify();
                         return;
                     }
-                    if expired {
-                        connection.discard_expired_pause(&account, cx);
+                    if let Some((change, _)) = discard {
+                        connection.discard_unsaved_pause(&account, change, cx);
                     } else if let Some(change) = failed_change {
                         connection.change_message_alerts(&account, change, cx);
                     } else if retry_load {
@@ -605,5 +651,40 @@ mod tests {
         assert_eq!(backend.0.get(), 1);
         alerts.show_if_allowed(&next, clock.get());
         assert_eq!(backend.0.get(), 2);
+    }
+
+    #[test]
+    fn a_conflicted_retry_stays_quiet_after_the_shorter_saved_pause_ends() {
+        let account =
+            AuthenticatedAccount::new("@sam:first.test".into(), "https://first.test".into());
+        let requested_at = Local.with_ymd_and_hms(2026, 1, 16, 11, 0, 0).unwrap();
+        let day = requested_at.timestamp();
+        let stored_deadline = day + 30 * 60;
+        let after = Local.timestamp_opt(stored_deadline + 1, 0).unwrap();
+        let original = MessageAlertChange::PauseUntil {
+            requested_at: day,
+            deadline: day + 120 * 60,
+        };
+        let backend = Rc::new(RecordingAlerts::default());
+        let mut alerts = MessageAlerts::new(backend.clone());
+        alerts.account = Some(account.clone());
+        alerts.preferences = Some(MessageAlertPreferences {
+            enabled: true,
+            paused_until: Some(stored_deadline),
+            ..Default::default()
+        });
+        assert!(alerts.pause_conflict(original) == MessageAlertChangeFailure::ConflictingPause);
+        alerts.failure = Some(MessageAlertChangeFailure::Storage(original));
+        alerts.failure = Some(alerts.pause_conflict(original));
+        alerts.show_if_allowed(&account, after);
+        assert_eq!(backend.0.get(), 0);
+        assert_eq!(alerts.failed_change(), Some(original));
+        alerts.failure = None;
+        alerts.show_if_allowed(&account, after);
+        assert_eq!(backend.0.get(), 1);
+        assert_eq!(
+            alerts.current_preferences().unwrap().paused_until,
+            Some(stored_deadline)
+        );
     }
 }
