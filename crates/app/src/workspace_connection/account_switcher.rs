@@ -305,7 +305,7 @@ impl WorkspaceConnection {
         // Keep both levels inside the viewport when the profile trigger
         // is on the narrow sidebar's trailing edge.
         let nested_width = (managed.is_some() && width < px(breakpoint::NARROW))
-            .then(|| (width / 2. - edge_clearance).max(px(0.)));
+            .then(|| (width / 2. - px(space::MD)).max(px(0.)));
         let mut menu = menu
             .accessibility_label(title)
             .scrollable(true)
@@ -334,7 +334,13 @@ impl WorkspaceConnection {
                     cx,
                     move |menu, _, cx| {
                         let menu = menu.when_some(nested_width, |menu, width| menu.max_w(width));
-                        WorkspaceConnection::notification_menu(menu, &alerts, &alert_account, cx)
+                        WorkspaceConnection::notification_menu(
+                            menu,
+                            &alerts,
+                            &alert_account,
+                            nested_width,
+                            cx,
+                        )
                     },
                 )
                 .separator();

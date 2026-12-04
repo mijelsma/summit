@@ -7090,14 +7090,16 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         window.press("down", cx);
         window.press("enter", cx);
         window.render_frame(cx);
-        let resume = window
-            .within("submenu")
-            .find_by_label("Resume notifications. Paused until Mon, 7 Dec at 19:57");
+        let submenu = window.within("submenu");
+        let popup = submenu.find("popup-menu").bounds();
+        let resume =
+            submenu.find_by_label("Resume notifications. Paused until Mon, 7 Dec at 19:57");
+        let action = resume.bounds();
         assert!(
-            resume.bounds().left() >= px(0.) && resume.bounds().right() <= px(360.),
-            "resume action must fit at 360 px: {:?}",
-            resume.bounds()
+            popup.left() >= px(0.) && popup.right() <= px(360.),
+            "notification submenu must fit at 360 px: {popup:?}"
         );
+        assert!(action.left() >= popup.left() && action.right() <= popup.right());
         let item = resume.path().last().unwrap().clone();
         window.within("submenu").hover(item, cx);
         window
