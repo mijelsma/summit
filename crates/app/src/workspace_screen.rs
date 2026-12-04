@@ -34,7 +34,7 @@ use gpui_kit::component::{
     input::{InputEvent, TextareaState},
 };
 use gpui_kit::{
-    ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Pixels, Render,
+    Anchor, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Pixels, Render,
     ScrollEvent, ScrollHandle, Subscription, TestSupportExt as _, Window, assets::IconName, div,
     point, prelude::*, px, rgb, size,
 };
@@ -641,9 +641,14 @@ impl Render for WorkspaceScreen {
             0
         };
         let account_menu = self.connection.as_ref().and_then(|connection| {
+            let anchor = if is_wide {
+                Anchor::BottomLeft
+            } else {
+                Anchor::TopRight
+            };
             connection
                 .read(cx)
-                .account_menu(connection.clone(), nav_button, palette)
+                .account_menu(connection.clone(), nav_button, palette, anchor)
         });
         let workspace_switcher = self.connection.as_ref().and_then(|connection| {
             let button = Button::new("workspace-switcher")

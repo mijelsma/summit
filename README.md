@@ -67,6 +67,9 @@ After signing in, use the sidebar for joined channels, direct messages, and
 groups. The workspace switcher lists your saved accounts. Its **Add workspace**
 action opens the same sign-in dialog for another account.
 
+Select your avatar to open **Profile and account**, edit your display name or
+profile picture, and manage your Matrix account.
+
 Use the development views to inspect the synthetic workspace and shared components.
 
 ```sh

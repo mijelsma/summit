@@ -1,9 +1,9 @@
 mod account_picture;
 mod account_switcher;
 mod devices_dialog;
+mod display_name_dialog;
 mod incoming_verifications;
 mod message_alerts;
-mod profile_dialog;
 mod profile_picture_dialog;
 mod retained_data_dialog;
 

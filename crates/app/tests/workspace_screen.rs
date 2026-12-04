@@ -7459,7 +7459,7 @@ fn incoming_device_verification_can_be_declined_and_only_opens_on_acceptance(
 fn profile_keeps_edits_on_failure_and_loads_each_accounts_display_name(cx: &mut TestAppContext) {
     let first = authenticated_account();
     let second =
-        AuthenticatedAccount::new("@other:second.test".into(), "https://second.test".into());
+        AuthenticatedAccount::new("@alice:second.test".into(), "https://second.test".into());
     let directory = Rc::new(FixtureAccountDirectory {
         accounts: vec![first.clone(), second.clone()],
         fail_next: Cell::new(false),
@@ -7478,7 +7478,16 @@ fn profile_keeps_edits_on_failure_and_loads_each_accounts_display_name(cx: &mut 
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        choose_account_action("Edit profile", window, cx);
+        assert_eq!(
+            window.find("workspace-account-menu").label(),
+            Some(format!("Profile and account for {}", first.user_id()).as_str()),
+        );
+        open_account_menu(window, cx);
+        window.find_by_label("Profile");
+        window.find_by_label("Account");
+        window.find_by_label("Edit profile picture");
+        window.press("down", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -7523,6 +7532,7 @@ fn profile_keeps_edits_on_failure_and_loads_each_accounts_display_name(cx: &mut 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("edit-matrix-profile").is_none());
+        assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
         open_account_picker(window, cx);
         window.press("down", cx);
         window.press("down", cx);
@@ -7530,9 +7540,22 @@ fn profile_keeps_edits_on_failure_and_loads_each_accounts_display_name(cx: &mut 
     })
     .unwrap();
     cx.run_until_parked();
+    cx.simulate_window_resize(window, size(px(360.), px(760.)));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        choose_account_action("Edit profile", window, cx);
+        open_account_menu(window, cx);
+        assert_eq!(
+            window.find("workspace-account-menu").label(),
+            Some(format!("Profile and account for {}", second.user_id()).as_str()),
+        );
+        window.find_by_label(&format!("{} · {}", second.user_id(), second.homeserver()));
+        assert!(
+            window
+                .find_all_by_label(&format!("{} · {}", first.user_id(), first.homeserver()))
+                .is_empty()
+        );
+        window.press("down", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -7546,6 +7569,7 @@ fn profile_keeps_edits_on_failure_and_loads_each_accounts_display_name(cx: &mut 
         window.press("escape", cx);
         window.render_frame(cx);
         assert!(window.try_find("edit-matrix-profile").is_none());
+        assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
     })
     .unwrap();
     assert_eq!(
@@ -7654,7 +7678,7 @@ fn profile_picture_keeps_the_staged_image_on_failure_and_can_clear_it(cx: &mut T
     for cancel in [true, false] {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            choose_account_action("Profile picture", window, cx);
+            choose_account_action("Edit profile picture", window, cx);
         })
         .unwrap();
         cx.run_until_parked();
@@ -7708,7 +7732,7 @@ fn profile_picture_keeps_the_staged_image_on_failure_and_can_clear_it(cx: &mut T
         window.render_frame(cx);
         assert!(window.try_find("edit-matrix-profile-picture").is_none());
         assert_eq!(window.find_all("avatar-photo").len(), 1);
-        choose_account_action("Profile picture", window, cx);
+        choose_account_action("Edit profile picture", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
