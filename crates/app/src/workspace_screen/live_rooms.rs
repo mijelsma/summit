@@ -350,33 +350,29 @@ impl WorkspaceScreen {
         } = updates.unwrap_or_default();
         if let Some(directory) = directory {
             let previous_prompt = self.workspace.selected_room().map(message_prompt);
-            let previous_room = self.workspace.selected_room().map(|room| room.id.clone());
-            self.workspace.reconcile_rooms(directory.joined);
+            let removed_selection = self.workspace.reconcile_rooms(directory.joined);
             live.invitations.reconcile(directory.invitations);
             self.space_navigation.reconcile(directory.spaces);
-            let prompt = self.workspace.selected_room().map(message_prompt);
-            if prompt != previous_prompt {
-                if let Some(prompt) = prompt {
-                    self.composer
-                        .update(cx, |state, cx| state.set_placeholder(prompt, window, cx));
-                } else {
-                    live.history.clear();
-                    live.mention_picker = None;
-                    live.clear_attachment_transfers();
-                    live.read_progress = ReadProgress::Idle;
-                    live.typing = TypingPresence::default();
-                    if let Some(room_id) = previous_room {
-                        self.drafts.remember(
-                            room_id,
-                            ConversationDraft::new(
-                                self.composer.read(cx).value().to_string(),
-                                self.composer_reply_to.take(),
-                            ),
-                        );
-                    }
-                    self.composer
-                        .update(cx, |state, cx| state.set_value("", window, cx));
-                }
+            if let Some(room_id) = removed_selection {
+                live.history.clear();
+                live.mention_picker = None;
+                live.clear_attachment_transfers();
+                live.read_progress = ReadProgress::Idle;
+                live.typing = TypingPresence::default();
+                self.drafts.remember(
+                    room_id,
+                    ConversationDraft::new(
+                        self.composer.read(cx).value().to_string(),
+                        self.composer_reply_to.take(),
+                    ),
+                );
+                self.composer
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+            } else if let Some(prompt) = self.workspace.selected_room().map(message_prompt)
+                && Some(&prompt) != previous_prompt.as_ref()
+            {
+                self.composer
+                    .update(cx, |state, cx| state.set_placeholder(prompt, window, cx));
             }
             changed = true;
         }

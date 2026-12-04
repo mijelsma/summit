@@ -39,10 +39,13 @@ impl WorkspaceSnapshot {
         self.selected_room_id = None;
     }
 
-    pub fn reconcile_rooms(&mut self, rooms: Vec<Room>) {
+    /// Replaces the directory and returns the previous selection if that room was removed.
+    pub fn reconcile_rooms(&mut self, rooms: Vec<Room>) -> Option<String> {
         self.rooms = rooms;
-        if self.selected_room().is_none() {
-            self.selected_room_id = None;
+        if self.selected_room().is_some() {
+            None
+        } else {
+            self.selected_room_id.take()
         }
     }
 
@@ -178,6 +181,31 @@ mod tests {
 
         assert!(workspace.selected_room().is_none());
         assert_eq!(workspace.total_unread_count(), 0);
+    }
+
+    #[test]
+    fn keeps_a_matching_selection_and_reports_its_removal_once() {
+        let mut workspace =
+            WorkspaceSnapshot::new("Example", vec![room("general", 2)], Some("general".into()))
+                .expect("fixture should be valid");
+
+        assert_eq!(workspace.reconcile_rooms(vec![room("general", 3)]), None);
+        assert_eq!(
+            workspace
+                .selected_room()
+                .map(|room| room.read_state.unread_count),
+            Some(3)
+        );
+
+        assert_eq!(
+            workspace
+                .reconcile_rooms(vec![room("design", 0)])
+                .as_deref(),
+            Some("general")
+        );
+        assert!(workspace.selected_room().is_none());
+        assert_eq!(workspace.reconcile_rooms(vec![room("general", 0)]), None);
+        assert!(workspace.selected_room().is_none());
     }
 
     #[test]

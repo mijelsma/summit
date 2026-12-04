@@ -5050,7 +5050,7 @@ fn edits_own_messages_and_keeps_drafts_and_edit_text_on_retry(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn closes_a_pending_edit_if_the_conversation_becomes_unavailable(cx: &mut TestAppContext) {
+fn closes_a_pending_edit_and_keeps_the_draft_when_the_room_disappears(cx: &mut TestAppContext) {
     let adapter =
         room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
     adapter.history.borrow_mut().push_back((
@@ -5077,30 +5077,47 @@ fn closes_a_pending_edit_if_the_conversation_becomes_unavailable(cx: &mut TestAp
         let _signal = signal;
         pending().await
     }));
-    let wake = Rc::new(Cell::new(None));
-    let waiting = wake.clone();
-    let departed = Rc::new(Cell::new(false));
-    let should_leave = departed.clone();
-    adapter
-        .updates
-        .borrow_mut()
-        .push_back(Box::pin(std::future::poll_fn(move |cx| {
-            if should_leave.get() {
-                Poll::Ready(Ok(RoomSyncBatch {
-                    directory: Some(RoomDirectory::default()),
-                    ..RoomSyncBatch::default()
-                }))
-            } else {
-                waiting.set(Some(cx.waker().clone()));
-                Poll::Pending
-            }
-        })));
+    let queue_directory = |directory| {
+        let release = Rc::new(Cell::new(false));
+        let wake = Rc::new(Cell::new(None::<Waker>));
+        let ready = release.clone();
+        let waiting = wake.clone();
+        let mut directory = Some(directory);
+        adapter
+            .updates
+            .borrow_mut()
+            .push_back(Box::pin(poll_fn(move |cx| {
+                if ready.get() {
+                    Poll::Ready(Ok(RoomSyncBatch {
+                        directory: directory.take(),
+                        ..RoomSyncBatch::default()
+                    }))
+                } else {
+                    waiting.set(Some(cx.waker().clone()));
+                    Poll::Pending
+                }
+            })));
+        (release, wake)
+    };
+    let (departed, wake_departure) = queue_directory(RoomDirectory::default());
+    let (rejoined, wake_rejoin) = queue_directory(RoomDirectory {
+        joined: vec![joined_channel()],
+        ..RoomDirectory::default()
+    });
     let window = open_restored_workspace(cx, adapter);
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| window.click(("room", 0usize), cx))
         .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
+        let input = window
+            .find_by_label("Message #studio")
+            .path()
+            .last()
+            .expect("composer id")
+            .clone();
+        window.within("message-composer").click(input, cx);
+        window.input("Unsent studio draft", cx);
         window.click("message-actions-$own", cx);
         window.press("down", cx);
         window.press("enter", cx);
@@ -5118,13 +5135,31 @@ fn closes_a_pending_edit_if_the_conversation_becomes_unavailable(cx: &mut TestAp
     cx.run_until_parked();
     assert!(!cancelled.get());
     departed.set(true);
-    wake.take().expect("sync is waiting").wake();
+    wake_departure.take().expect("sync is waiting").wake();
     cx.run_until_parked();
     assert!(cancelled.get());
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("edit-message-dialog").is_none());
         assert!(window.try_find("message-actions-$own").is_none());
+    })
+    .unwrap();
+
+    rejoined.set(true);
+    wake_rejoin.take().expect("sync is waiting").wake();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message #studio").value(),
+            Some("Unsent studio draft")
+        );
     })
     .unwrap();
 }
