@@ -52,6 +52,20 @@ impl MessageAlerts {
             .current_preferences(self.account.as_ref()?, self.preferences?)
     }
 
+    fn show_if_allowed(&self, account: &AuthenticatedAccount, now: DateTime<Local>) {
+        if self.account.as_ref() == Some(account)
+            && let Some(preferences) = self.current_preferences()
+            && preferences.enabled
+            && self.operation.is_none()
+            && self.failed_change().is_none()
+            && self.backend.permission() == MessageAlertPermission::Granted
+            && !preferences.is_paused_at(now.timestamp())
+            && !outside_working_hours(preferences, now)
+        {
+            self.backend.show();
+        }
+    }
+
     fn failed_change(&self) -> Option<MessageAlertChange> {
         match self.failure {
             Some(MessageAlertChangeFailure::Storage(change)) => Some(change),
@@ -350,21 +364,8 @@ impl WorkspaceConnection {
     pub(crate) fn show_message_alert(&self, account: &AuthenticatedAccount) {
         if self.managed_account() == Some(account)
             && let Some(alerts) = &self.message_alerts
-            && alerts.account.as_ref() == Some(account)
-            && let Some(preferences) = alerts.current_preferences()
-            && preferences.enabled
-            && alerts.operation.is_none()
-            && alerts.failed_change().is_none()
-            && alerts.backend.permission() == MessageAlertPermission::Granted
         {
-            // Compare against the clock for each delivery so pauses also expire
-            // while the app or browser was suspended.
-            let now = Local::now();
-            if !preferences.is_paused_at(now.timestamp())
-                && !outside_working_hours(preferences, now)
-            {
-                alerts.backend.show();
-            }
+            alerts.show_if_allowed(account, Local::now());
         }
     }
 
@@ -518,5 +519,91 @@ impl WorkspaceConnection {
                     .child(button),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use chrono::TimeZone as _;
+    use matrix_workspace_core::WorkingHours;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct RecordingAlerts(Cell<u32>);
+
+    impl MessageAlertBackend for RecordingAlerts {
+        fn load_preferences(
+            &self,
+            _: AuthenticatedAccount,
+        ) -> MessageAlertFuture<Option<MessageAlertPreferences>> {
+            Box::pin(async { None })
+        }
+
+        fn save_preference(
+            &self,
+            _: AuthenticatedAccount,
+            _: MessageAlertChange,
+        ) -> MessageAlertFuture<bool> {
+            Box::pin(async { false })
+        }
+
+        fn permission(&self) -> MessageAlertPermission {
+            MessageAlertPermission::Granted
+        }
+
+        fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission> {
+            Box::pin(async { MessageAlertPermission::Granted })
+        }
+
+        fn show(&self) {
+            self.0.set(self.0.get() + 1);
+        }
+    }
+
+    #[test]
+    fn deferred_alerts_use_the_time_and_account_at_submission() {
+        let eligible = Local.with_ymd_and_hms(2026, 1, 16, 16, 59, 0).unwrap();
+        let quiet = Local.with_ymd_and_hms(2026, 1, 16, 17, 0, 0).unwrap();
+        let clock = Cell::new(eligible);
+        let account =
+            AuthenticatedAccount::new("@sam:first.test".into(), "https://first.test".into());
+        let next =
+            AuthenticatedAccount::new("@sam:second.test".into(), "https://second.test".into());
+        let backend = Rc::new(RecordingAlerts::default());
+        let mut alerts = MessageAlerts::new(backend.clone());
+        alerts.account = Some(account.clone());
+        let preferences = MessageAlertPreferences {
+            enabled: true,
+            working_hours: WorkingHours::new(9 * 60, 17 * 60),
+            ..MessageAlertPreferences::default()
+        };
+        alerts.preferences = Some(preferences);
+        let awaiting_submission = |alerts: &MessageAlerts| {
+            alerts.show_if_allowed(&account, clock.get());
+        };
+        awaiting_submission(&alerts);
+        assert_eq!(backend.0.get(), 1);
+
+        clock.set(quiet);
+        awaiting_submission(&alerts);
+        assert_eq!(backend.0.get(), 1);
+
+        clock.set(eligible);
+        alerts.preferences = Some(MessageAlertPreferences {
+            paused_until: Some(quiet.timestamp()),
+            ..preferences
+        });
+        awaiting_submission(&alerts);
+        assert_eq!(backend.0.get(), 1);
+
+        alerts.preferences = Some(preferences);
+        alerts.account = Some(next.clone());
+        awaiting_submission(&alerts);
+        assert_eq!(backend.0.get(), 1);
+        alerts.show_if_allowed(&next, clock.get());
+        assert_eq!(backend.0.get(), 2);
     }
 }
