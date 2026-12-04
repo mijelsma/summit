@@ -6292,6 +6292,119 @@ fn conversation_finder_uses_local_results_and_preserves_a_draft(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn unread_dm_filter_preserves_the_open_draft_and_recovers_focus_on_sync(cx: &mut TestAppContext) {
+    use matrix_workspace_core::RoomKind;
+
+    let adapter = room_requests([Box::pin(async {
+        Ok(vec![
+            joined_channel(),
+            Room::new("!read:example.org", "Read DM", "", 0, Vec::new())
+                .with_kind(RoomKind::Direct),
+            Room::new("!unread:example.org", "Unread DM", "", 1, Vec::new())
+                .with_kind(RoomKind::Direct),
+            Room::new("!group:example.org", "Unread group", "", 2, Vec::new())
+                .with_kind(RoomKind::Group),
+        ])
+    }) as FixtureRoomListFuture]);
+    adapter.history.borrow_mut().push_back((
+        "!read:example.org",
+        Box::pin(async { Ok(RoomHistoryPage::default()) }),
+    ));
+    let released = Rc::new(Cell::new(false));
+    let waiting = Rc::new(Cell::new(None));
+    let ready = released.clone();
+    let waiter = waiting.clone();
+    adapter
+        .updates
+        .borrow_mut()
+        .push_back(Box::pin(poll_fn(move |cx| {
+            if !ready.get() {
+                waiter.set(Some(cx.waker().clone()));
+                return Poll::Pending;
+            }
+            Poll::Ready(Ok(RoomSyncBatch {
+                read_updates: ["!unread:example.org", "!group:example.org"]
+                    .map(|room_id| RoomReadUpdate {
+                        room_id: room_id.into(),
+                        state: RoomReadState::default(),
+                    })
+                    .into(),
+                ..RoomSyncBatch::default()
+            }))
+        })));
+    let window = open_restored_workspace(cx, adapter.clone());
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.click("rail-dms", cx);
+        window.render_frame(cx);
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let composer = window
+            .find_by_label("Message Read DM")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.within("message-composer").click(composer, cx);
+        window.input("Retain this draft", cx);
+        window.click("unread-dm-filter", cx);
+        window.render_frame(cx);
+        assert!(window.find_all_by_label("Open Read DM").is_empty());
+        window.find_by_label("Open Unread group");
+        for _ in 0..4 {
+            window.press("tab", cx);
+            if window.find_by_label("Open Unread DM").focused() == Some(true) {
+                break;
+            }
+        }
+        assert_eq!(window.find_by_label("Open Unread DM").focused(), Some(true));
+    })
+    .unwrap();
+    released.set(true);
+    waiting.take().expect("wait for a sync update").wake();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("unread-dm-filter").focused(), Some(true));
+        assert!(window.find_all_by_label("Open Unread DM").is_empty());
+        assert_eq!(
+            window.find_by_label("Message Read DM").value(),
+            Some("Retain this draft")
+        );
+        window.click("workspace-conversation-search", cx);
+        window.render_frame(cx);
+        window.find_by_label("Open Read DM, DM");
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.simulate_window_resize(window, size(px(620.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("direct-messages-empty").is_some());
+        let header = window.find("sidebar-destination-header").bounds();
+        assert!(window.find("unread-dm-filter").bounds().right() <= header.right());
+        window.click("clear-unread-dm-filter", cx);
+        window.render_frame(cx);
+        window.find_by_label("Open Read DM");
+        assert_eq!(window.find("unread-dm-filter").focused(), Some(true));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("clear-unread-dm-filter").is_some());
+    })
+    .unwrap();
+    assert!(adapter.marked_read.borrow().is_empty());
+}
+
+#[gpui_kit::test]
 fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut TestAppContext) {
     let first = authenticated_account();
     let second =
@@ -6371,6 +6484,9 @@ fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut Tes
         window.find_by_label("Open other, DM");
         window.press("escape", cx);
         window.render_frame(cx);
+        window.click("unread-dm-filter", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("unread-dm-filter").checked(), Some(true));
         window.click("rail-home", cx);
         window.render_frame(cx);
         open_account_picker(window, cx);
@@ -6388,6 +6504,11 @@ fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut Tes
             Some("First account draft")
         );
         assert!(!cancelled.get());
+        window.click("rail-dms", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("unread-dm-filter").checked(), Some(true));
+        window.click("rail-home", cx);
+        window.render_frame(cx);
         *rooms.spaces.borrow_mut() = vec![MatrixSpace {
             id: "!team:second.test".into(),
             name: "Second team".into(),
@@ -6420,6 +6541,7 @@ fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut Tes
         assert_eq!(window.find_by_label("Message #other").value(), Some(""));
         window.click("rail-dms", cx);
         window.render_frame(cx);
+        assert_eq!(window.find("unread-dm-filter").checked(), Some(false));
         window.click("workspace-conversation-search", cx);
         window.render_frame(cx);
         assert_eq!(

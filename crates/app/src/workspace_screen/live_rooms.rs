@@ -219,6 +219,7 @@ impl WorkspaceScreen {
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.sidebar_scroll = ScrollHandle::new();
         self.sidebar_destination = SidebarDestination::Home;
+        self.direct_message_filter.reset();
         self.narrow_navigation.set_open(false, window, cx);
         self.update_notification_scope(false, cx);
         self.load_live_rooms(window, cx);

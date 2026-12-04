@@ -7,7 +7,8 @@ use gpui_kit::{
 use matrix_workspace_core::Room;
 
 use super::{
-    SidebarDestination, SidebarNavigation, SidebarSpaces, sidebar_room_list::SidebarRoomList,
+    SidebarDestination, SidebarDmFilter, SidebarNavigation, SidebarSpaces,
+    sidebar_room_list::SidebarRoomList,
 };
 use crate::{
     DirectMessageItem,
@@ -24,6 +25,7 @@ pub(crate) struct SidebarLayout {
     pub(crate) account_control: Option<AnyElement>,
     pub(crate) preferences: Option<AnyElement>,
     pub(crate) search: Option<AnyElement>,
+    pub(crate) dm_filter: Option<SidebarDmFilter>,
     pub(crate) invitations: Vec<AnyElement>,
     pub(crate) start_direct_message: Option<AnyElement>,
     pub(crate) channel_actions: Option<AnyElement>,
@@ -50,6 +52,7 @@ pub(crate) fn conversation_sidebar(
         account_control,
         preferences,
         search,
+        dm_filter,
         invitations,
         start_direct_message,
         channel_actions,
@@ -70,6 +73,9 @@ pub(crate) fn conversation_sidebar(
     } else {
         (None, start_direct_message)
     };
+    let (toggle, unread_only) = dm_filter.map_or((None, None), |filter| {
+        (Some(filter.toggle), filter.unread_only)
+    });
     let list = SidebarRoomList {
         avatars,
         selected_room_id,
@@ -77,6 +83,7 @@ pub(crate) fn conversation_sidebar(
         palette,
         scroll,
         row_height,
+        unread_only,
     }
     .render(
         destination,
@@ -180,7 +187,14 @@ pub(crate) fn conversation_sidebar(
                                         .text_size(px(typography::TITLE))
                                         .child(title),
                                 )
-                                .children(header_action),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(space::SM))
+                                        .children(toggle)
+                                        .children(header_action),
+                                ),
                         )
                     })
                     .children(search.map(|search| {

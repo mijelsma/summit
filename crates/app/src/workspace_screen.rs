@@ -7,6 +7,7 @@ mod composer_mentions;
 mod conversation_dialog;
 mod conversation_finder;
 mod conversation_notifications;
+mod direct_message_filter;
 mod draft_persistence;
 mod history_recovery_dialog;
 mod live_rooms;
@@ -68,6 +69,7 @@ use conversation_finder::ConversationFinderTrigger;
 use conversation_notifications::{
     ConversationNotifications, notification_rule_control, notification_rule_notice,
 };
+use direct_message_filter::DirectMessageFilter;
 use live_rooms::LiveRooms;
 pub(crate) use preferences::OpenNotificationPreferences;
 pub use preferences::OpenPreferences;
@@ -90,6 +92,7 @@ pub struct WorkspaceScreen {
     status: Option<WorkspaceStatus>,
     sidebar_scroll: ScrollHandle,
     sidebar_destination: SidebarDestination,
+    direct_message_filter: DirectMessageFilter,
     conversation_view: ConversationView,
     space_navigation: SpaceNavigation,
     conversation_finder_focus: FocusHandle,
@@ -247,6 +250,7 @@ impl WorkspaceScreen {
             timeline_focus: cx.focus_handle().tab_stop(true),
             sidebar_scroll: ScrollHandle::new(),
             sidebar_destination: SidebarDestination::Home,
+            direct_message_filter: DirectMessageFilter::new(cx),
             conversation_view: ConversationView::Messages,
             space_navigation: SpaceNavigation::default(),
             conversation_finder_focus: cx.focus_handle(),
@@ -828,7 +832,7 @@ impl Render for WorkspaceScreen {
                 subtitle: self.workspace_subtitle.clone(),
             },
         };
-        let rooms = if show_conversations {
+        let mut rooms = if show_conversations {
             self.workspace.rooms().to_vec()
         } else {
             Vec::new()
@@ -852,6 +856,9 @@ impl Render for WorkspaceScreen {
             self.conversation_finder_trigger(ConversationFinderTrigger::TopBar, palette, cx)
         });
 
+        let dm_filter = (!is_narrow || navigation_open)
+            .then(|| self.direct_message_filter(&mut rooms, palette, window, cx))
+            .flatten();
         let content = div()
             .flex()
             .flex_1()
@@ -882,6 +889,7 @@ impl Render for WorkspaceScreen {
                         account_control: sidebar_account,
                         preferences: Some(self.preferences_trigger(nav_button, cx)),
                         search: sidebar_search,
+                        dm_filter,
                         invitations,
                         start_direct_message,
                         channel_actions,

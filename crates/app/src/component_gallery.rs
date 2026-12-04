@@ -222,6 +222,7 @@ impl Render for ComponentGallery {
                             account_control: None,
                             preferences: None,
                             search: None,
+                            dm_filter: None,
                             invitations: Vec::new(),
                             start_direct_message: None,
                             channel_actions: None,
