@@ -42,6 +42,8 @@ pub trait MessageAlertBackend {
     }
     /// Browsers must start the permission request synchronously from a user action.
     fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission>;
-    /// The backend receives no room, account, sender, or message information.
+    /// Submit immediately after the caller applies the device-local policy.
+    /// The OS owns delivery after submission. The backend receives no room,
+    /// account, sender, or message information.
     fn show(&self);
 }

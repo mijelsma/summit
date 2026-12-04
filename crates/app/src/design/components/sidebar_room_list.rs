@@ -1,8 +1,12 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, FontWeight, IntoElement, Pixels, ScrollHandle, TestSupportExt as _, div,
-    prelude::*, px, rgb,
+    AnyElement, FontWeight, IntoElement, Pixels, ScrollHandle, TestSupportExt as _,
+    assets::IconName,
+    component::{Icon, Sizable as _},
+    div,
+    prelude::*,
+    px, rgb,
 };
 use matrix_workspace_core::{Room, RoomKind};
 
@@ -57,6 +61,7 @@ impl SidebarRoomList {
                     conversation_section_heading(
                         "unread-conversations-section",
                         "Unread conversations",
+                        IconName::Bell,
                         palette,
                         None,
                     )
@@ -123,6 +128,7 @@ impl SidebarRoomList {
                         conversation_section_heading(
                             "channels-section",
                             "Channels",
+                            IconName::Hash,
                             palette,
                             channel_actions,
                         )
@@ -200,6 +206,7 @@ impl SidebarRoomList {
                             conversation_section_heading(
                                 "direct-messages-section",
                                 "Direct messages",
+                                IconName::MessagesSquare,
                                 palette,
                                 start_direct_message,
                             )
@@ -231,6 +238,7 @@ impl SidebarRoomList {
                             conversation_section_heading(
                                 "group-conversations-section",
                                 "Group conversations",
+                                IconName::Users,
                                 palette,
                                 None,
                             )
@@ -291,6 +299,7 @@ impl SidebarRoomList {
 fn conversation_section_heading(
     id: &'static str,
     label: &'static str,
+    icon: IconName,
     palette: Palette,
     action: Option<AnyElement>,
 ) -> impl IntoElement + Styled {
@@ -303,10 +312,17 @@ fn conversation_section_heading(
         .flex()
         .items_center()
         .justify_between()
-        .text_size(px(typography::SECTION))
-        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(typography::META))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(rgb(palette.nav_muted))
-        .child(label)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::SM))
+                .child(Icon::new(icon).small())
+                .child(label),
+        )
         .children(action)
 }
 

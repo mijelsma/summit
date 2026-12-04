@@ -1,6 +1,6 @@
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
-use gpui_kit::{App, AsyncApp, BackgroundExecutor, SystemNotification};
+use gpui_kit::{App, BackgroundExecutor};
 use mac_usernotifications::{AuthorizationStatus, blocking};
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
@@ -8,6 +8,10 @@ use matrix_workspace_core::{
     MessageAlertScheduleField, PRIVATE_MESSAGE_ALERT_TITLE,
 };
 use matrix_workspace_matrix::account_storage_key;
+use objc2_foundation::NSString;
+use objc2_user_notifications::{
+    UNMutableNotificationContent, UNNotificationRequest, UNUserNotificationCenter,
+};
 
 use crate::{
     message_alert_preferences,
@@ -15,7 +19,6 @@ use crate::{
 };
 
 pub(crate) struct MacMessageAlerts {
-    app: AsyncApp,
     executor: BackgroundExecutor,
     directory: Option<PathBuf>,
     permission: Rc<Cell<(u64, MessageAlertPermission)>>,
@@ -24,7 +27,6 @@ pub(crate) struct MacMessageAlerts {
 impl MacMessageAlerts {
     pub(crate) fn new(cx: &App) -> Self {
         Self {
-            app: cx.to_async(),
             executor: cx.background_executor().clone(),
             directory: preferences_directory().map(|directory| directory.join("message-alerts")),
             permission: Rc::new(Cell::new((0, MessageAlertPermission::Requestable))),
@@ -121,19 +123,22 @@ impl MessageAlertBackend for MacMessageAlerts {
     }
 
     fn show(&self) {
-        self.app
-            .spawn(async move |app| {
-                app.update(|app| {
-                    app.show_system_notification(SystemNotification {
-                        tag: "matrix-workspace-message".into(),
-                        title: PRIVATE_MESSAGE_ALERT_TITLE.into(),
-                        body: "".into(),
-                        actions: Vec::new(),
-                    });
-                });
-            })
-            .detach();
+        // The permission query installs the foreground notification delegate.
+        // Submit inline so policy, account and time cannot change in a Summit queue.
+        UNUserNotificationCenter::currentNotificationCenter()
+            .addNotificationRequest_withCompletionHandler(&message_alert_request(), None);
     }
+}
+
+fn message_alert_request() -> impl std::ops::Deref<Target = UNNotificationRequest> {
+    let content = UNMutableNotificationContent::new();
+    content.setTitle(&NSString::from_str(PRIVATE_MESSAGE_ALERT_TITLE));
+    content.setBody(&NSString::from_str(""));
+    UNNotificationRequest::requestWithIdentifier_content_trigger(
+        &NSString::from_str("matrix-workspace-message"),
+        &content,
+        None,
+    )
 }
 
 fn current_permission() -> MessageAlertPermission {
@@ -156,6 +161,18 @@ fn current_permission() -> MessageAlertPermission {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn message_alert_has_no_conversation_data_or_scheduled_trigger() {
+        let request = message_alert_request();
+        assert_eq!(request.identifier().to_string(), "matrix-workspace-message");
+        assert_eq!(
+            request.content().title().to_string(),
+            PRIVATE_MESSAGE_ALERT_TITLE
+        );
+        assert!(request.content().body().is_empty());
+        assert!(request.trigger().is_none());
+    }
 
     #[test]
     fn an_unbundled_binary_explains_how_to_enable_alerts_without_prompting() {
