@@ -787,7 +787,7 @@ mod tests {
         let backend = Rc::new(RecordingAlerts::default());
         let mut alerts = MessageAlerts::new(backend.clone());
         alerts.account = Some(account.clone());
-        alerts.preferences = Some(MessageAlertPreferences {
+        alerts.preferences = Ok(MessageAlertPreferences {
             enabled: true,
             paused_until: Some(stored_deadline),
             ..Default::default()
