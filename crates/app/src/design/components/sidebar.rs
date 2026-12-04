@@ -12,7 +12,7 @@ use super::{
 use crate::{
     DirectMessageItem,
     conversation_avatars::ConversationAvatars,
-    design::tokens::{color::Palette, dimension, space, typography},
+    design::tokens::{color::Palette, dimension, radius, space, typography},
 };
 
 pub type SelectRoom = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -91,7 +91,13 @@ pub(crate) fn conversation_sidebar(
         .id("conversation-sidebar")
         .test_support()
         .when(fills_window, |sidebar| sidebar.w_full())
-        .when(!fills_window, |sidebar| sidebar.w(px(dimension::SIDEBAR)))
+        .when(!fills_window, |sidebar| {
+            sidebar
+                .w(px(dimension::SIDEBAR))
+                .rounded_tl(px(radius::MD))
+                .border_r_1()
+                .border_color(rgb(palette.nav_border))
+        })
         .h_full()
         .flex_shrink_0()
         .flex()
@@ -106,8 +112,6 @@ pub(crate) fn conversation_sidebar(
                 .flex_shrink_0()
                 .items_center()
                 .justify_between()
-                .border_b_1()
-                .border_color(rgb(palette.nav_hover))
                 .child(workspace_control.unwrap_or_else(|| {
                     div()
                         .min_w(px(0.))
@@ -118,7 +122,7 @@ pub(crate) fn conversation_sidebar(
                             div()
                                 .truncate()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(16.))
+                                .text_size(px(typography::TITLE))
                                 .child(workspace_name),
                         )
                         .children(workspace_subtitle.map(|subtitle| {
@@ -156,7 +160,7 @@ pub(crate) fn conversation_sidebar(
                     .flex()
                     .flex_col()
                     .flex_shrink_0()
-                    .mt(px(space::MD))
+                    .mt(px(space::SM))
                     .when(destination != SidebarDestination::Home, |header| {
                         header.child(
                             div()

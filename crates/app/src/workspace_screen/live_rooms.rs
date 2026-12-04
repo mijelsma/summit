@@ -206,6 +206,7 @@ impl WorkspaceScreen {
         self.space_navigation = Default::default();
         live.resume_room = None;
         self.workspace.replace_rooms(Vec::new());
+        self.conversation_view = Default::default();
         self.composer_reply_to = None;
         self.drafts = ConversationDrafts::default();
         if let Some(resume) = resume {
@@ -324,6 +325,7 @@ impl WorkspaceScreen {
         if self.active_account(cx) != Some(account) {
             return false;
         }
+        let messages_visible = window.is_window_active() && self.conversation_timeline_visible();
         let Some(live) = self
             .live_rooms
             .as_mut()
@@ -354,6 +356,7 @@ impl WorkspaceScreen {
             live.invitations.reconcile(directory.invitations);
             self.space_navigation.reconcile(directory.spaces);
             if let Some(room_id) = removed_selection {
+                self.conversation_view = Default::default();
                 live.history.clear();
                 live.mention_picker = None;
                 live.clear_attachment_transfers();
@@ -377,7 +380,7 @@ impl WorkspaceScreen {
             changed = true;
         }
         changed |= self.workspace.update_room_read_states(read_updates);
-        let visible_room = if window.is_window_active() && !self.narrow_navigation.is_open {
+        let visible_room = if messages_visible {
             self.workspace.selected_room().map(|room| room.id.as_str())
         } else {
             None

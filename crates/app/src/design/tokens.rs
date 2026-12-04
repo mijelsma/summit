@@ -6,6 +6,8 @@ pub mod color {
         pub nav_rail: u32,
         pub nav_sidebar: u32,
         pub nav_hover: u32,
+        pub nav_border: u32,
+        pub nav_search: u32,
         pub nav_active: u32,
         pub nav_active_text: u32,
         pub nav_active_focus: u32,
@@ -21,6 +23,7 @@ pub mod color {
         pub accent: u32,
         pub accent_soft: u32,
         pub focus: u32,
+        pub tab_indicator: u32,
         pub success: u32,
         pub warning: u32,
         pub warning_soft: u32,
@@ -37,9 +40,11 @@ pub mod color {
     }
 
     pub const LIGHT: Palette = Palette {
-        nav_rail: 0x241126,
-        nav_sidebar: 0x4a254d,
-        nav_hover: 0x5b365e,
+        nav_rail: 0x36264e,
+        nav_sidebar: 0x423052,
+        nav_hover: 0x554264,
+        nav_border: 0x6a5878,
+        nav_search: 0x5d4a72,
         nav_active: 0xf3e7f8,
         nav_active_text: 0x36183d,
         nav_active_focus: 0x6a3771,
@@ -55,6 +60,7 @@ pub mod color {
         accent: 0x5b4ab3,
         accent_soft: 0xeeebff,
         focus: 0x98d6ff,
+        tab_indicator: 0x6346a2,
         success: 0x217a4a,
         warning: 0x8a5a00,
         warning_soft: 0xfff4d6,
@@ -71,17 +77,19 @@ pub mod color {
     };
 
     pub const DARK: Palette = Palette {
-        nav_rail: 0x181019,
-        nav_sidebar: 0x3b183d,
-        nav_hover: 0x542a56,
-        nav_active: 0xe2cce9,
-        nav_active_text: 0x36183d,
-        nav_active_focus: 0x6a3771,
+        nav_rail: 0x37274e,
+        nav_sidebar: 0x211c2c,
+        nav_hover: 0x30263c,
+        nav_border: 0x493b5e,
+        nav_search: 0x57476d,
+        nav_active: 0x8c5eae,
+        nav_active_text: 0xfffaff,
+        nav_active_focus: 0xffe6ff,
         nav_text: 0xfffaff,
         nav_muted: 0xd8ccd9,
-        surface: 0x1a1d21,
-        surface_subtle: 0x222529,
-        surface_hover: 0x272a2e,
+        surface: 0x191c25,
+        surface_subtle: 0x222630,
+        surface_hover: 0x282c38,
         border: 0x35383d,
         border_strong: 0x565960,
         text: 0xe8e8e8,
@@ -89,6 +97,7 @@ pub mod color {
         accent: 0xa89cf0,
         accent_soft: 0x302a55,
         focus: 0xa2d9ff,
+        tab_indicator: 0xbba2ff,
         success: 0x73c991,
         warning: 0xf0b95d,
         warning_soft: 0x4a3820,
@@ -139,7 +148,10 @@ pub mod dimension {
     pub(crate) const PREFERENCES_NAV_WIDTH: f32 = 168.;
     pub const RAIL_ICON: f32 = 20.;
     pub const SIDEBAR: f32 = 248.;
-    pub const HEADER: f32 = 68.;
+    pub const HEADER: f32 = 52.;
+    pub(crate) const CONVERSATION_TABS: f32 = 36.;
+    pub(crate) const TAB_INDICATOR: f32 = 2.;
+    pub(crate) const CONVERSATION_DETAILS_MAX_WIDTH: f32 = 640.;
     pub const HEADER_ACTION: f32 = 32.;
     pub const COMPOSER_MIN: f32 = 104.;
     pub(crate) const COMPOSER_TOOL: f32 = 26.;
@@ -211,6 +223,9 @@ mod tests {
             assert!(contrast(palette.nav_rail, palette.nav_text) >= 4.5);
             assert!(contrast(palette.nav_rail, palette.nav_muted) >= 4.5);
             assert!(contrast(palette.nav_hover, palette.nav_text) >= 4.5);
+            assert!(contrast(palette.nav_search, palette.nav_text) >= 4.5);
+            assert!(contrast(palette.tab_indicator, palette.surface) >= 3.);
+            assert!(contrast(palette.tab_indicator, palette.surface_hover) >= 3.);
             assert!(contrast(palette.nav_hover, palette.nav_muted) >= 4.5);
             assert!(contrast(palette.danger, palette.danger_soft) >= 4.5);
             assert!(contrast(palette.text, palette.surface_subtle) >= 4.5);

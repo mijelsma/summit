@@ -588,6 +588,95 @@ fn keeps_composer_state_when_the_shared_theme_changes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    let draft = "Keep this draft when viewing details";
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-heading").label(), Some("#general"));
+        assert_eq!(
+            window.find("conversation-messages-tab").selected(),
+            Some(true)
+        );
+        let input = window
+            .find_by_label("Message #general")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.within("message-composer").click(input, cx);
+        window.input(draft, cx);
+        window.click("conversation-messages-tab", cx);
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("conversation-details-tab").focused(),
+            Some(true)
+        );
+        assert_eq!(
+            window.find("conversation-messages-tab").selected(),
+            Some(true)
+        );
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("conversation-details-tab").selected(),
+            Some(true)
+        );
+        assert_eq!(
+            window.find("conversation-view-panel").label(),
+            Some("Details")
+        );
+        assert!(window.try_find("message-composer").is_none());
+    })
+    .unwrap();
+
+    cx.simulate_window_resize(window, size(px(360.), px(620.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let header = window.find("workspace-header").bounds();
+        for control in ["open-channel-navigation", "header-conversation-search"] {
+            let bounds = window.find(control).bounds();
+            assert!(bounds.left() >= header.left() && bounds.right() <= header.right());
+        }
+        let details = window.find("conversation-details-tab");
+        assert_eq!(details.selected(), Some(true));
+        assert!(details.bounds().right() <= header.right());
+        window.click("conversation-messages-tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("conversation-messages-tab").selected(),
+            Some(true)
+        );
+        assert_eq!(
+            window.find_by_label("Message #general").value(),
+            Some(draft)
+        );
+
+        window.click("conversation-details-tab", cx);
+        window.render_frame(cx);
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        window.click(("room", 1usize), cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-heading").label(), Some("#product"));
+        assert_eq!(
+            window.find("conversation-messages-tab").selected(),
+            Some(true)
+        );
+        assert_eq!(window.find_by_label("Message #product").value(), Some(""));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn isolates_multiline_drafts_and_undo_across_channels(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let window = open_test_workspace(
@@ -5800,6 +5889,12 @@ fn live_messages_follow_the_bottom_and_preserve_earlier_reading_position(cx: &mu
             window.render_frame(cx);
             let visible = mounted_message_indices(window, 45);
             assert!(visible.contains(&0));
+            window.click("conversation-details-tab", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("timeline").is_none());
+            window.click("conversation-messages-tab", cx);
+            window.render_frame(cx);
+            assert_eq!(mounted_message_indices(window, 45), visible);
             visible
         })
         .expect("read earlier messages");
@@ -6340,6 +6435,9 @@ fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut Tes
         window.render_frame(cx);
         window.find_by_label("Message #other");
         *rooms.spaces.borrow_mut() = vec![first_space];
+        window.click("conversation-details-tab", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("conversation-details").is_some());
         open_account_picker(window, cx);
         window.press("down", cx);
         window.press("enter", cx);

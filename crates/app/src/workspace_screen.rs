@@ -35,8 +35,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Anchor, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Pixels, Render,
-    ScrollEvent, ScrollHandle, Subscription, TestSupportExt as _, Window, assets::IconName, div,
-    point, prelude::*, px, rgb, size,
+    Role, ScrollEvent, ScrollHandle, Subscription, TestSupportExt as _, Window, assets::IconName,
+    div, point, prelude::*, px, rgb, size,
 };
 use matrix_workspace_core::{
     AppearancePreferenceStore, ConversationDrafts, ConversationTimeline, HomeserverDiscovery,
@@ -51,11 +51,12 @@ use crate::{
     demo::{demo_presentation, demo_spaces},
     design::{
         components::{
-            AvatarStyle, MessageBodyFormat, MessageHeader, MessageRowAccessories, MessageRowStyle,
-            SelectRoom, SidebarDestination, SidebarLayout, SidebarNavigation, WorkspaceEmptyState,
-            WorkspaceHeading, avatar, composer, conversation_sidebar, message_body_width,
-            message_row, status_banner, timeline_date, unread_divider, workspace_empty_state,
-            workspace_header, workspace_mark, workspace_rail, workspace_top_bar,
+            AvatarStyle, ConversationView, MessageBodyFormat, MessageHeader, MessageRowAccessories,
+            MessageRowStyle, SelectRoom, SidebarDestination, SidebarLayout, SidebarNavigation,
+            WorkspaceEmptyState, WorkspaceHeading, avatar, composer, conversation_details,
+            conversation_sidebar, message_body_width, message_row, status_banner, timeline_date,
+            unread_divider, workspace_empty_state, workspace_header, workspace_mark,
+            workspace_rail, workspace_top_bar,
         },
         tokens::{breakpoint, color, dimension, space, typography},
     },
@@ -89,6 +90,7 @@ pub struct WorkspaceScreen {
     status: Option<WorkspaceStatus>,
     sidebar_scroll: ScrollHandle,
     sidebar_destination: SidebarDestination,
+    conversation_view: ConversationView,
     space_navigation: SpaceNavigation,
     conversation_finder_focus: FocusHandle,
     top_bar_search_focus: FocusHandle,
@@ -245,6 +247,7 @@ impl WorkspaceScreen {
             timeline_focus: cx.focus_handle().tab_stop(true),
             sidebar_scroll: ScrollHandle::new(),
             sidebar_destination: SidebarDestination::Home,
+            conversation_view: ConversationView::Messages,
             space_navigation: SpaceNavigation::default(),
             conversation_finder_focus: cx.focus_handle(),
             top_bar_search_focus: cx.focus_handle(),
@@ -267,6 +270,7 @@ impl WorkspaceScreen {
         if self.workspace.select_room(&room_id).is_err() {
             return;
         }
+        self.set_conversation_view(ConversationView::Messages, window, cx);
         self.update_notification_scope(false, cx);
         if let Some(room) = self.workspace.selected_room() {
             self.space_navigation.reveal_room(room);
@@ -315,6 +319,32 @@ impl WorkspaceScreen {
         }
     }
 
+    fn set_conversation_view(
+        &mut self,
+        view: ConversationView,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.conversation_view == view {
+            return;
+        }
+        self.conversation_view = view;
+        match view {
+            ConversationView::Messages => self.schedule_read_to_bottom(window, cx),
+            ConversationView::Details => {
+                self.stop_editor_typing();
+                if let Some(live) = &mut self.live_rooms {
+                    live.mention_picker = None;
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn conversation_timeline_visible(&self) -> bool {
+        !self.narrow_navigation.is_open && self.conversation_view == ConversationView::Messages
+    }
+
     fn select_sidebar_destination(
         &mut self,
         destination: SidebarDestination,
@@ -327,33 +357,38 @@ impl WorkspaceScreen {
         }
     }
 
-    fn render_channel(
+    fn render_conversation_messages(
         &self,
-        room: Room,
+        room: &Room,
         narrow: bool,
         timeline_width: Pixels,
         palette: color::Palette,
         window: &Window,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let timeline = if room.messages.is_empty() {
+        let timeline = if self.live_rooms.is_some() {
+            self.render_room_history(narrow, timeline_width, palette, window, cx)
+        } else if room.messages.is_empty() {
             workspace_empty_state(WorkspaceEmptyState::Channel, palette).into_any_element()
         } else {
             self.render_timeline(&room.messages, narrow, timeline_width, palette, window, cx)
         };
 
         div()
-            .min_h(px(0.))
+            .min_h_0()
             .flex_1()
             .flex()
             .flex_col()
+            .children(self.reaction_failure_banner(&room.id, palette, cx))
+            .children(self.attachment_download_error(palette, cx))
+            .children(self.render_read_progress(room, palette, cx))
             .child(timeline)
             .child(composer(
                 self.composer.clone(),
-                message_prompt(&room),
+                message_prompt(room),
                 narrow,
                 palette,
-                None,
+                self.composer_submission(&room.id, palette, cx),
             ))
     }
 
@@ -754,6 +789,25 @@ impl Render for WorkspaceScreen {
             .filter(|_| show_conversations)
             .cloned();
         let selected_room_id = selected_room.as_ref().map(|room| room.id.clone());
+        let conversation_view = self.conversation_view;
+        let conversation_tabs = selected_room.as_ref().map(|room| {
+            let room_id = room.id.clone();
+            let account = self.active_account(cx).cloned();
+            let screen = cx.weak_entity();
+            conversation_view.tabs(palette, move |view, _, window, cx| {
+                let _ = screen.update(cx, |screen, cx| {
+                    if screen.can_show_conversations(cx)
+                        && screen.active_account(cx) == account.as_ref()
+                        && screen
+                            .workspace
+                            .selected_room()
+                            .is_some_and(|room| room.id == room_id)
+                    {
+                        screen.set_conversation_view(view, window, cx);
+                    }
+                });
+            })
+        });
         let sign_in = self
             .connection
             .as_ref()
@@ -804,6 +858,7 @@ impl Render for WorkspaceScreen {
             .min_h_0()
             .min_w_0()
             .overflow_hidden()
+            .bg(rgb(palette.nav_rail))
             .when_some(rail_workspace, |shell, workspace| {
                 shell.child(workspace_rail(
                     palette,
@@ -841,6 +896,7 @@ impl Render for WorkspaceScreen {
             .children((!navigation_open).then(|| {
                 div()
                     .id("conversation-pane")
+                    .bg(rgb(palette.surface))
                     .min_w(px(0.))
                     .h_full()
                     .flex_1()
@@ -858,6 +914,7 @@ impl Render for WorkspaceScreen {
                             }),
                         palette,
                     ))
+                    .children(conversation_tabs)
                     .children(
                         self.conversation_notifications
                             .as_ref()
@@ -879,45 +936,48 @@ impl Render for WorkspaceScreen {
                         inline_sign_in
                             .map(|action| div().px(px(space::LG)).py(px(space::SM)).child(action)),
                     )
-                    .child(match selected_room {
-                        Some(room) if self.live_rooms.is_some() => {
-                            let submission = self.composer_submission(&room.id, palette, cx);
-                            div()
-                                .min_h(px(0.))
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .children(self.reaction_failure_banner(&room.id, palette, cx))
-                                .children(self.attachment_download_error(palette, cx))
-                                .children(self.render_read_progress(&room, palette, cx))
-                                .child(self.render_room_history(
-                                    is_narrow,
-                                    timeline_width,
+                    .child(
+                        div()
+                            .id("conversation-view-panel")
+                            .test_support()
+                            .min_h_0()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .when(selected_room.is_some(), |panel| {
+                                panel
+                                    .role(Role::TabPanel)
+                                    .aria_label(conversation_view.label())
+                            })
+                            .child(match selected_room {
+                                Some(room) if conversation_view == ConversationView::Details => {
+                                    conversation_details(
+                                        &room,
+                                        self.room_member_counts.get(&room.id).copied(),
+                                        palette,
+                                    )
+                                    .into_any_element()
+                                }
+                                Some(room) => self
+                                    .render_conversation_messages(
+                                        &room,
+                                        is_narrow,
+                                        timeline_width,
+                                        palette,
+                                        window,
+                                        cx,
+                                    )
+                                    .into_any_element(),
+                                None => workspace_empty_state(
+                                    match welcome_sign_in {
+                                        Some(action) => WorkspaceEmptyState::SignIn { action },
+                                        None => self.channel_empty_state(has_conversations, cx),
+                                    },
                                     palette,
-                                    window,
-                                    cx,
-                                ))
-                                .child(composer(
-                                    self.composer.clone(),
-                                    message_prompt(&room),
-                                    is_narrow,
-                                    palette,
-                                    submission,
-                                ))
-                                .into_any_element()
-                        }
-                        Some(room) => self
-                            .render_channel(room, is_narrow, timeline_width, palette, window, cx)
-                            .into_any_element(),
-                        None => workspace_empty_state(
-                            match welcome_sign_in {
-                                Some(action) => WorkspaceEmptyState::SignIn { action },
-                                None => self.channel_empty_state(has_conversations, cx),
-                            },
-                            palette,
-                        )
-                        .into_any_element(),
-                    })
+                                )
+                                .into_any_element(),
+                            }),
+                    )
             }));
 
         div()
