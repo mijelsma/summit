@@ -110,7 +110,7 @@ impl SidebarRoomList {
                     .iter()
                     .filter(|row| matches!(row, SidebarChannelRow::Channel { .. }))
                     .count();
-                let show_direct_section = !show_channels
+                let show_direct_section = (!show_channels && self.unread_only.is_none())
                     || !direct_rooms.is_empty()
                     || !direct_messages.is_empty()
                     || start_direct_message.is_some();
