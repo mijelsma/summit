@@ -79,7 +79,7 @@ pub mod color {
     pub const DARK: Palette = Palette {
         nav_rail: 0x37274e,
         nav_sidebar: 0x211c2c,
-        nav_hover: 0x30263c,
+        nav_hover: 0x2b2236,
         nav_border: 0x493b5e,
         nav_search: 0x57476d,
         nav_active: 0x8c5eae,
