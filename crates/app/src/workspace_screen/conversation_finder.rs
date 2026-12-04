@@ -1,6 +1,6 @@
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Focusable, IntoElement, KeyDownEvent, Render, Role,
-    Subscription, Task, TestSupportExt as _, WeakEntity, Window,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
+    KeyDownEvent, Render, Role, Subscription, Task, TestSupportExt as _, WeakEntity, Window,
     assets::IconName,
     component::{
         ActiveTheme as _, Icon, IndexPath, WindowExt as _,
@@ -22,12 +22,13 @@ use crate::{
     presentation::conversation_label,
 };
 
-struct ConversationFinder {
+pub(super) struct ConversationFinder {
     screen: WeakEntity<WorkspaceScreen>,
     account: Option<AuthenticatedAccount>,
     results: Entity<ListState<ConversationResults>>,
     account_observer: Option<Subscription>,
     _events: Subscription,
+    return_focus: Option<FocusHandle>,
 }
 
 struct ConversationChoice {
@@ -50,6 +51,7 @@ pub(super) enum ConversationFinderTrigger {
 
 #[derive(Clone, Copy)]
 enum ConversationSearchScope {
+    NewMessage,
     Workspace,
     DirectMessages,
 }
@@ -57,13 +59,14 @@ enum ConversationSearchScope {
 impl ConversationSearchScope {
     fn includes(self, kind: RoomKind) -> bool {
         match self {
-            Self::Workspace => true,
+            Self::Workspace | Self::NewMessage => true,
             Self::DirectMessages => matches!(kind, RoomKind::Direct | RoomKind::Group),
         }
     }
 
     fn title(self) -> &'static str {
         match self {
+            Self::NewMessage => "New message",
             Self::Workspace => "Find a conversation",
             Self::DirectMessages => "Find a DM",
         }
@@ -71,6 +74,7 @@ impl ConversationSearchScope {
 
     fn placeholder(self) -> &'static str {
         match self {
+            Self::NewMessage => "Search channels or people",
             Self::Workspace => "Search channels, DMs and groups",
             Self::DirectMessages => "Search direct messages and groups",
         }
@@ -78,7 +82,7 @@ impl ConversationSearchScope {
 
     fn empty_label(self, has_choices: bool) -> &'static str {
         match self {
-            Self::Workspace => "No matching conversations",
+            Self::Workspace | Self::NewMessage => "No matching conversations",
             Self::DirectMessages if has_choices => "No matching DMs or groups",
             Self::DirectMessages => "No direct messages or groups yet",
         }
@@ -86,6 +90,61 @@ impl ConversationSearchScope {
 }
 
 impl WorkspaceScreen {
+    pub(super) fn can_start_new_message(&self, cx: &App) -> bool {
+        self.can_show_conversations(cx)
+            && (!self.workspace.rooms().is_empty() || self.can_create_conversation(cx))
+    }
+
+    pub(super) fn start_new_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_start_new_message(cx) || window.has_active_dialog(cx) {
+            return;
+        }
+        let finder = if let Some(finder) = &self.new_message {
+            finder.clone()
+        } else {
+            let screen = cx.entity();
+            let account = self.active_account(cx).cloned();
+            let results = ConversationResults::new(
+                self.workspace.rooms(),
+                ConversationSearchScope::NewMessage,
+            );
+            let return_focus = window.focused(cx);
+            let finder = cx.new(|cx| {
+                ConversationFinder::new(&screen, account, results, return_focus, window, cx)
+            });
+            self.stop_editor_typing();
+            if let Some(live) = &mut self.live_rooms {
+                live.mention_picker = None;
+            }
+            self.new_message = Some(finder.clone());
+            cx.notify();
+            finder
+        };
+        let focus = finder.read(cx).results.read(cx).focus_handle(cx);
+        window.defer(cx, move |window, cx| focus.focus(window, cx));
+    }
+
+    pub(super) fn new_message_trigger(
+        &self,
+        style: ButtonCustomVariant,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        self.can_start_new_message(cx).then(|| {
+            Button::new("workspace-new-message")
+                .compact()
+                .custom(style)
+                .icon(IconName::SquarePen)
+                .accessibility_label("New message")
+                .tooltip("New message")
+                .track_focus(&self.new_message_focus)
+                .on_click(cx.listener(|screen, _, window, cx| {
+                    screen.new_message_focus.focus(window, cx);
+                    screen.start_new_message(window, cx);
+                }))
+                .into_any_element()
+        })
+    }
+
     pub(super) fn conversation_finder_trigger(
         &self,
         placement: ConversationFinderTrigger,
@@ -184,7 +243,8 @@ impl WorkspaceScreen {
         let screen = cx.entity();
         let account = self.active_account(cx).cloned();
         let results = ConversationResults::new(self.workspace.rooms(), scope);
-        let finder = cx.new(|cx| ConversationFinder::new(&screen, account, results, window, cx));
+        let finder =
+            cx.new(|cx| ConversationFinder::new(&screen, account, results, None, window, cx));
         let focus = finder.read(cx).results.read(cx).focus_handle(cx);
         window.open_dialog(cx, move |dialog, window, _| {
             let closing = finder.clone();
@@ -207,6 +267,7 @@ impl ConversationFinder {
         screen: &Entity<WorkspaceScreen>,
         account: Option<AuthenticatedAccount>,
         results: ConversationResults,
+        return_focus: Option<FocusHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -244,11 +305,12 @@ impl ConversationFinder {
             results: list,
             account_observer: Some(account_observer),
             _events: events,
+            return_focus,
         }
     }
 
     fn choose(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let scope = self.results.read(cx).delegate().scope;
+        let scope = self.scope(cx);
         self.close(window, cx);
         let _ = self.screen.update(cx, |screen, cx| {
             if !screen.can_show_conversations(cx)
@@ -271,23 +333,119 @@ impl ConversationFinder {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.account_observer.take().is_some() {
+        if self.account_observer.take().is_none() {
+            return;
+        }
+        if matches!(self.scope(cx), ConversationSearchScope::NewMessage) {
+            let _ = self.screen.update(cx, |screen, cx| {
+                screen.new_message = None;
+                cx.notify();
+            });
+            if let Some(focus) = self.return_focus.take() {
+                focus.focus(window, cx);
+            }
+        } else {
             window.close_dialog(cx);
         }
+    }
+
+    fn scope(&self, cx: &App) -> ConversationSearchScope {
+        self.results.read(cx).delegate().scope
     }
 }
 
 impl Render for ConversationFinder {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let scope = self.results.read(cx).delegate().scope;
+        let scope = self.scope(cx);
+        let list = List::new(&self.results)
+            .search_placeholder(scope.placeholder())
+            .max_h(window.viewport_size().height * 0.48);
+        let palette = crate::design::tokens::color::for_dark_mode(cx.theme().is_dark());
+        let inline = matches!(scope, ConversationSearchScope::NewMessage);
+        let start_direct = inline
+            && self
+                .screen
+                .upgrade()
+                .is_some_and(|screen| screen.read(cx).can_create_conversation(cx));
         div()
             .id("workspace-conversation-finder")
             .test_support()
+            .when(inline, |finder| {
+                finder
+                    .on_key_down(cx.listener(|finder, event: &KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "escape" {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            finder.close(window, cx);
+                        }
+                    }))
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .id("new-message-heading")
+                            .test_support()
+                            .role(Role::Heading)
+                            .aria_level(1)
+                            .aria_label(scope.title())
+                            .h(px(dimension::HEADER))
+                            .px(px(space::LG))
+                            .border_b_1()
+                            .border_color(rgb(palette.border))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(typography::TITLE))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(scope.title()),
+                            )
+                            .child(
+                                Button::new("close-new-message")
+                                    .compact()
+                                    .icon(IconName::X)
+                                    .accessibility_label("Close new message")
+                                    .on_click(cx.listener(|finder, _, window, cx| {
+                                        finder.close(window, cx)
+                                    })),
+                            ),
+                    )
+            })
             .child(
-                List::new(&self.results)
-                    .search_placeholder(scope.placeholder())
-                    .max_h(window.viewport_size().height * 0.48),
+                div()
+                    .when(inline, |row| {
+                        row.flex()
+                            .items_start()
+                            .gap(px(space::SM))
+                            .px(px(space::LG))
+                            .pt(px(space::MD))
+                            .child(
+                                div()
+                                    .pt(px(space::SM))
+                                    .text_size(px(typography::META))
+                                    .text_color(rgb(palette.text_muted))
+                                    .child("To"),
+                            )
+                    })
+                    .child(div().min_w_0().flex_1().child(list)),
             )
+            .when(start_direct, |finder| {
+                finder.child(
+                    div().px(px(space::LG)).pt(px(space::SM)).child(
+                        Button::new("compose-new-direct-message")
+                            .label("New direct message")
+                            .on_click(cx.listener(|finder, _, window, cx| {
+                                finder.close(window, cx);
+                                let _ = finder.screen.update(cx, |screen, cx| {
+                                    screen.open_new_direct_message(window, cx)
+                                });
+                            })),
+                    ),
+                )
+            })
     }
 }
 

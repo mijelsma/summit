@@ -231,16 +231,24 @@ impl WorkspaceConnection {
         let picture = active
             .as_ref()
             .and_then(|account| self.account_picture_image(account));
+        let on_rail = anchor == Anchor::BottomLeft;
         Some(
             Button::new("workspace-account-menu")
                 .compact()
                 .custom(nav_button)
+                .when(on_rail, |trigger| {
+                    trigger.size(px(dimension::WORKSPACE_MARK + 4.)).p_0()
+                })
                 .map(|trigger| {
                     if let Some(account) = &active {
                         trigger.child(avatar(
                             &member_label(account.user_id(), None),
                             picture.clone(),
-                            AvatarStyle::Compact,
+                            if on_rail {
+                                AvatarStyle::Workspace
+                            } else {
+                                AvatarStyle::Compact
+                            },
                             palette,
                         ))
                     } else {

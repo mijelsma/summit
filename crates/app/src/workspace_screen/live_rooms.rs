@@ -207,6 +207,7 @@ impl WorkspaceScreen {
         self.space_navigation = Default::default();
         live.resume_room = None;
         self.workspace.replace_rooms(Vec::new());
+        self.new_message = None;
         self.conversation_view = Default::default();
         self.composer_reply_to = None;
         self.drafts = ConversationDrafts::default();
