@@ -16,7 +16,7 @@ use matrix_workspace_core::{AuthenticatedAccount, Room, RoomKind};
 use super::WorkspaceScreen;
 use crate::{
     design::{
-        components::SidebarDestination,
+        components::{SidebarDestination, select_first_search_result},
         tokens::{color::Palette, dimension, space, typography},
     },
     presentation::conversation_label,
@@ -572,24 +572,6 @@ impl ListDelegate for ConversationResults {
             .text_color(cx.theme().muted_foreground)
             .child(label)
     }
-}
-
-// Apply the fresh list selection after GPUI seeds it from the previous layout.
-pub(super) fn select_first_search_result<D: ListDelegate>(
-    has_matches: impl Fn(&D) -> bool + 'static,
-    window: &mut Window,
-    cx: &mut Context<ListState<D>>,
-) -> Task<()> {
-    let list = cx.weak_entity();
-    window.defer(cx, move |window, cx| {
-        let _ = list.update(cx, |list, cx| {
-            let first = has_matches(list.delegate()).then_some(IndexPath::default());
-            list.set_selected_index(first, window, cx);
-            cx.notify();
-        });
-    });
-    cx.notify();
-    Task::ready(())
 }
 
 #[cfg(test)]

@@ -12,6 +12,8 @@ mod image_thumbnail;
 mod message_action_bar;
 mod message_row;
 mod reply_context;
+mod searchable_list;
+pub(crate) use searchable_list::select_first_search_result;
 mod sidebar;
 mod sidebar_destination;
 mod sidebar_dm_filter;

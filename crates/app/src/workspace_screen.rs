@@ -10,6 +10,8 @@ mod conversation_message_search;
 mod conversation_notifications;
 mod direct_message_filter;
 mod draft_persistence;
+mod gif_catalogue;
+mod gif_picker;
 mod history_recovery_dialog;
 mod live_rooms;
 mod message_actions;
