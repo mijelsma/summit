@@ -2,7 +2,7 @@ use std::{future::Future, pin::Pin};
 
 use crate::{
     AuthenticatedAccount, MessageAlert, MessageAlertChange, MessageAlertPermission,
-    MessageAlertPreferences, MessageAlertReadError, MessageAlertScheduleField,
+    MessageAlertPreferences, MessageAlertReadError, MessageAlertScheduleField, NotificationDock,
 };
 
 pub type MessageAlertPreferencesRead = Result<MessageAlertPreferences, MessageAlertReadError>;
@@ -41,6 +41,9 @@ pub trait MessageAlertBackend {
     }
     /// Browsers must start the permission request synchronously from a user action.
     fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission>;
+    fn dock(&self) -> Option<&dyn NotificationDock> {
+        None
+    }
     /// Submit immediately after the caller applies the device-local policy.
     /// The OS owns delivery after submission. Pass only display-ready data.
     fn show(&self, alert: MessageAlert<'_>);

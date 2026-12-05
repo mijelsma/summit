@@ -85,6 +85,17 @@ impl MessageAlerts {
                 sound: preferences.effective_sound(),
                 preview: preview.as_deref(),
             });
+            if let Some(mode) = preferences.dock.bounce_mode()
+                && let Some(dock) = self.backend.dock()
+            {
+                dock.bounce(mode);
+            }
+        }
+    }
+
+    fn stop_dock_bounce(&self) {
+        if let Some(dock) = self.backend.dock() {
+            dock.stop_bounce();
         }
     }
 
@@ -349,6 +360,7 @@ impl WorkspaceConnection {
         else {
             return;
         };
+        alerts.stop_dock_bounce();
         alerts.account = account;
         alerts.preferences = Err(MessageAlertReadError::Unavailable);
         alerts.repair_status = None;
@@ -498,6 +510,13 @@ impl WorkspaceConnection {
                         Some(MessageAlertWriteOutcome::Saved(preferences)) => {
                             alerts.preferences = preferences;
                             alerts.failure = None;
+                            if matches!(
+                                change,
+                                MessageAlertChange::DockBounce(false)
+                                    | MessageAlertChange::Enabled(false)
+                            ) {
+                                alerts.stop_dock_bounce();
+                            }
                         }
                         Some(MessageAlertWriteOutcome::NotSaved(current)) => {
                             alerts.preferences = current;
@@ -594,6 +613,20 @@ impl WorkspaceConnection {
         }
     }
 
+    pub(crate) fn update_dock_badge(&self, has_unread: impl FnOnce() -> bool) {
+        let Some(dock) = self
+            .message_alerts
+            .as_ref()
+            .and_then(|alerts| alerts.backend.dock())
+        else {
+            return;
+        };
+        let show_badge = self
+            .message_alert_preferences()
+            .is_some_and(|preferences| preferences.dock.badge);
+        dock.set_unread_badge(show_badge && has_unread());
+    }
+
     pub(super) fn cached_alert_permission_refresh(
         &self,
     ) -> Option<(
@@ -624,7 +657,9 @@ mod tests {
     use std::cell::Cell;
 
     use chrono::TimeZone as _;
-    use matrix_workspace_core::{MessageAlertScope, MessageAlertSound, WorkingHours};
+    use matrix_workspace_core::{
+        DockBounce, MessageAlertScope, MessageAlertSound, NotificationDock, WorkingHours,
+    };
 
     use super::*;
 
@@ -633,6 +668,7 @@ mod tests {
         delivered: Cell<u32>,
         sound: Cell<Option<MessageAlertSound>>,
         preview: std::cell::RefCell<Option<String>>,
+        bounce: Cell<Option<DockBounce>>,
     }
 
     impl MessageAlertBackend for RecordingAlerts {
@@ -659,11 +695,67 @@ mod tests {
             Box::pin(async { MessageAlertPermission::Granted })
         }
 
+        fn dock(&self) -> Option<&dyn NotificationDock> {
+            Some(self)
+        }
+
         fn show(&self, alert: MessageAlert<'_>) {
             self.sound.set(Some(alert.sound()));
             self.preview.replace(alert.preview().map(str::to_owned));
             self.delivered.set(self.delivered.get() + 1);
         }
+    }
+
+    impl NotificationDock for RecordingAlerts {
+        fn set_unread_badge(&self, _: bool) {}
+
+        fn bounce(&self, mode: DockBounce) {
+            self.bounce.set(Some(mode));
+        }
+
+        fn stop_bounce(&self) {
+            self.bounce.set(None);
+        }
+    }
+
+    #[test]
+    fn dock_bounce_uses_the_same_delivery_policy_as_message_alerts() {
+        let now = Local.with_ymd_and_hms(2099, 1, 16, 11, 0, 0).unwrap();
+        let account =
+            AuthenticatedAccount::new("@sam:example.test".into(), "https://example.test".into());
+        let backend = Rc::new(RecordingAlerts::default());
+        let mut alerts = MessageAlerts::new(backend.clone());
+        alerts.account = Some(account.clone());
+        let mut preferences = MessageAlertPreferences {
+            enabled: true,
+            scope: MessageAlertScope::MentionsAndDirectMessages,
+            ..Default::default()
+        };
+        preferences.dock.bounce = true;
+        alerts.preferences = Ok(preferences);
+        alerts.show_if_allowed(&account, now, MessageAlertKind::ChannelMessage, || None);
+        assert_eq!(backend.bounce.get(), None);
+        alerts.preferences = Ok(MessageAlertPreferences {
+            paused_until: Some(now.timestamp() + 60),
+            ..preferences
+        });
+        alerts.show_if_allowed(
+            &account,
+            now,
+            MessageAlertKind::MentionOrDirectMessage,
+            || None,
+        );
+        assert_eq!(backend.bounce.get(), None);
+        assert_eq!(backend.delivered.get(), 0);
+        alerts.preferences = Ok(preferences);
+        alerts.show_if_allowed(
+            &account,
+            now,
+            MessageAlertKind::MentionOrDirectMessage,
+            || None,
+        );
+        assert_eq!(backend.bounce.get(), Some(DockBounce::Once));
+        assert_eq!(backend.delivered.get(), 1);
     }
 
     #[test]

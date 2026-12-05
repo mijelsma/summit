@@ -13,7 +13,8 @@ and matrix-rust-sdk.
   browser session restoration.
 - Local message alerts with per-account working hours, sound, and preview
   preferences. Preferences can send a test notification. Message text previews
-  are opt-in and limited to unencrypted rooms.
+  are opt-in and limited to unencrypted rooms. On macOS, the Dock can show
+  unread activity and bounce for incoming alerts.
 
 Ordinary sign-out retains the encrypted Matrix store on this device. The account
 menu has a separate, confirmed action for removing retained data for a

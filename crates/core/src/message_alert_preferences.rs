@@ -1,4 +1,4 @@
-use crate::{MessageAlertScope, MessageAlertSound, WorkingHours};
+use crate::{DockAlertPreferences, MessageAlertScope, MessageAlertSound, WorkingHours};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MessageAlertPreferences {
@@ -9,6 +9,7 @@ pub struct MessageAlertPreferences {
     pub scope: MessageAlertScope,
     pub show_preview: bool,
     pub mute_sounds: bool,
+    pub dock: DockAlertPreferences,
 }
 
 impl MessageAlertPreferences {

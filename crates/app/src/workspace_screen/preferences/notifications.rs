@@ -107,6 +107,7 @@ pub(super) fn notifications(
                                     .child(unavailable_select(id, "None", palette))
                             }),
                         ),
-                    ),
+                    )
+                    .children(alerts.dock),
             )
 }

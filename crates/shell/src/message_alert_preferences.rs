@@ -1,7 +1,7 @@
 use std::io::ErrorKind;
 
 use matrix_workspace_core::{
-    InvalidMessageAlertSchedule, MessageAlertChange, MessageAlertPreferences,
+    DockAlertPreferences, InvalidMessageAlertSchedule, MessageAlertChange, MessageAlertPreferences,
     MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField,
     MessageAlertScope, MessageAlertSound, WorkingDays, WorkingHours, WorkingTimeRange,
 };
@@ -13,6 +13,9 @@ const SOUND: &str = ".sound";
 const SCOPE: &str = ".scope";
 const SHOW_PREVIEW: &str = ".show-preview";
 const MUTE_SOUNDS: &str = ".mute-sounds";
+const DOCK_BADGE: &str = ".dock-badge";
+const DOCK_BOUNCE: &str = ".dock-bounce";
+const DOCK_BOUNCE_ONCE: &str = ".dock-bounce-once";
 const CUSTOM_HOURS_PREFIX: &str = "custom:";
 
 #[cfg(not(target_family = "wasm"))]
@@ -69,6 +72,15 @@ pub(crate) fn load(
                 Ok(None) => false,
                 // An unreadable record should never unmute a device.
                 value => !matches!(value, Ok(Some(value)) if value == "false"),
+            },
+            dock: DockAlertPreferences {
+                badge: match read(DOCK_BADGE) {
+                    Ok(None) => true,
+                    value => matches!(value, Ok(Some(value)) if value == "true"),
+                },
+                bounce: matches!(read(DOCK_BOUNCE), Ok(Some(value)) if value == "true"),
+                // Missing or damaged options cannot enable a repeated bounce.
+                bounce_once: !matches!(read(DOCK_BOUNCE_ONCE), Ok(Some(value)) if value == "false"),
             },
             sound: match read(SOUND) {
                 Ok(Some(value)) if value == "system" => MessageAlertSound::SystemDefault,
@@ -196,6 +208,9 @@ fn record(change: MessageAlertChange) -> (&'static str, String) {
         ),
         MessageAlertChange::ShowPreview(show) => (SHOW_PREVIEW, show.to_string()),
         MessageAlertChange::MuteSounds(mute) => (MUTE_SOUNDS, mute.to_string()),
+        MessageAlertChange::DockBadge(enabled) => (DOCK_BADGE, enabled.to_string()),
+        MessageAlertChange::DockBounce(enabled) => (DOCK_BOUNCE, enabled.to_string()),
+        MessageAlertChange::DockBounceOnce(enabled) => (DOCK_BOUNCE_ONCE, enabled.to_string()),
         MessageAlertChange::Sound(sound) => (
             SOUND,
             match sound {
@@ -354,6 +369,47 @@ mod tests {
                 true
             }
         ));
+    }
+
+    #[test]
+    fn dock_preferences_have_safe_defaults_and_save_independently() {
+        let mut records = HashMap::from([(OPT_IN, "enabled".to_owned())]);
+        let legacy = load(|key| Ok(records.get(key).cloned())).unwrap();
+        assert!(legacy.dock.badge && legacy.dock.bounce_once);
+        assert_eq!(legacy.dock.bounce_mode(), None);
+
+        for change in [
+            MessageAlertChange::DockBadge(false),
+            MessageAlertChange::DockBounce(true),
+            MessageAlertChange::DockBounceOnce(false),
+        ] {
+            let (key, value) = record(change);
+            records.insert(key, value);
+        }
+        let configured = load(|key| Ok(records.get(key).cloned())).unwrap();
+        assert!(configured.enabled && !configured.dock.badge);
+        assert_eq!(
+            configured.dock.bounce_mode(),
+            Some(matrix_workspace_core::DockBounce::UntilActive)
+        );
+
+        let (key, value) = record(MessageAlertChange::DockBounce(false));
+        records.insert(key, value);
+        let disabled = load(|key| Ok(records.get(key).cloned())).unwrap();
+        assert_eq!(disabled.dock.bounce_mode(), None);
+        assert!(!disabled.dock.bounce_once);
+
+        records.insert(DOCK_BOUNCE, "true".into());
+        let damaged = load(|key| match key {
+            DOCK_BADGE | DOCK_BOUNCE_ONCE => Err(ErrorKind::InvalidData),
+            _ => Ok(records.get(key).cloned()),
+        })
+        .unwrap();
+        assert!(!damaged.dock.badge);
+        assert_eq!(
+            damaged.dock.bounce_mode(),
+            Some(matrix_workspace_core::DockBounce::Once)
+        );
     }
 
     #[test]

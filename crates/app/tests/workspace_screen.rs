@@ -32,32 +32,33 @@ use matrix_workspace_core::{
     DeviceVerificationAttempt, DeviceVerificationDecision, DeviceVerificationDecisionFuture,
     DeviceVerificationNotice, DeviceVerificationNoticeFuture, DeviceVerificationProgress,
     DeviceVerificationProgressFuture, DeviceVerifier, DirectChatError, DirectChatFuture,
-    DisplayNameEdit, DownloadAttachmentError, DownloadAttachmentFuture, DraftStorageError,
-    EditMessageError, EditMessageFuture, EncryptionRecovery, FormattedMessageBody,
-    GroupCreationError, GroupCreationFuture, HistoryRecoveryError, HistoryRecoveryFuture,
-    HistoryRecoveryOutcome, HistoryRecoveryRequest, HomeserverDiscovery, HomeserverDiscoveryError,
-    HomeserverDiscoveryFuture, HomeserverDiscoveryResult, IncomingDeviceVerification,
-    InvalidMessageAlertSchedule, InvitationError, InvitationFuture, InvitationResponse,
-    LoadDisplayNameFuture, LoadDraftFuture, LoadProfilePictureFuture, LocalMatrixData,
-    LocalMatrixDataError, LocalMatrixDataFuture, MarkRoomReadError, MarkRoomReadFuture,
-    MatrixDataSource, MatrixSpace, MemberAvatar, MemberAvatars, Message, MessageAlertBackend,
-    MessageAlertChange, MessageAlertFuture, MessageAlertPermission, MessageAlertPreferences,
-    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField, MessageEdit,
-    MessageMention, MessageReaction, OutgoingAttachment, OutgoingMessageEdit,
-    OutgoingMessageRedaction, OutgoingReaction, OutgoingText, PasswordAuthenticator,
-    PasswordSignInError, PasswordSignInFuture, ProfileError, ProfilePicture, ProfilePictureEdit,
-    ReactionError, ReactionFuture, RedactMessageError, RedactMessageFuture, RemoteSignOutStatus,
-    RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess, RoomDirectory,
-    RoomDirectoryError, RoomDirectoryFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryPage,
-    RoomHistoryRequest, RoomInvitation, RoomMentionTargets, RoomMentionTargetsFuture,
-    RoomNotificationError, RoomNotificationFuture, RoomNotificationMode, RoomNotificationRules,
-    RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch, RoomSyncError, RoomSyncFuture,
-    RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate, SaveDisplayNameFuture, SaveDraftFuture,
-    SaveProfilePictureFuture, SavedAccountsFuture, SendAttachmentError, SendAttachmentFuture,
-    SendTextError, SendTextFuture, SessionRestoreError, SessionRestoreFuture, SessionRestorer,
-    SessionSignOut, SignInAttempt, SignInCapabilities, SignInProvider, SignOutError, SignOutFuture,
-    SignOutOutcome, SsoAuthenticator, SsoSignInError, SsoSignInFuture, SsoSignInOutcome,
-    StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji, WorkspaceSnapshot,
+    DisplayNameEdit, DockBounce, DownloadAttachmentError, DownloadAttachmentFuture,
+    DraftStorageError, EditMessageError, EditMessageFuture, EncryptionRecovery,
+    FormattedMessageBody, GroupCreationError, GroupCreationFuture, HistoryRecoveryError,
+    HistoryRecoveryFuture, HistoryRecoveryOutcome, HistoryRecoveryRequest, HomeserverDiscovery,
+    HomeserverDiscoveryError, HomeserverDiscoveryFuture, HomeserverDiscoveryResult,
+    IncomingDeviceVerification, InvalidMessageAlertSchedule, InvitationError, InvitationFuture,
+    InvitationResponse, LoadDisplayNameFuture, LoadDraftFuture, LoadProfilePictureFuture,
+    LocalMatrixData, LocalMatrixDataError, LocalMatrixDataFuture, MarkRoomReadError,
+    MarkRoomReadFuture, MatrixDataSource, MatrixSpace, MemberAvatar, MemberAvatars, Message,
+    MessageAlertBackend, MessageAlertChange, MessageAlertFuture, MessageAlertPermission,
+    MessageAlertPreferences, MessageAlertPreferencesRead, MessageAlertReadError,
+    MessageAlertScheduleField, MessageEdit, MessageMention, MessageReaction, NotificationDock,
+    OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction,
+    OutgoingText, PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture, ProfileError,
+    ProfilePicture, ProfilePictureEdit, ReactionError, ReactionFuture, RedactMessageError,
+    RedactMessageFuture, RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture,
+    Room, RoomAccess, RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomHistoryError,
+    RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
+    RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
+    RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
+    RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate,
+    SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture, SavedAccountsFuture,
+    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, SessionRestoreError,
+    SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt, SignInCapabilities,
+    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInError,
+    SsoSignInFuture, SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture,
+    VerificationEmoji, WorkspaceSnapshot,
 };
 
 #[path = "workspace_screen/giphy.rs"]
@@ -7152,6 +7153,26 @@ fn conversation_notification_rules_share_header_and_preferences_and_follow_sync(
     .unwrap();
 }
 
+#[derive(Default)]
+struct FixtureNotificationDock {
+    badge: Cell<bool>,
+    attention: Cell<Option<DockBounce>>,
+}
+
+impl NotificationDock for FixtureNotificationDock {
+    fn set_unread_badge(&self, visible: bool) {
+        self.badge.set(visible);
+    }
+
+    fn bounce(&self, mode: DockBounce) {
+        self.attention.set(Some(mode));
+    }
+
+    fn stop_bounce(&self) {
+        self.attention.set(None);
+    }
+}
+
 struct FixtureMessageAlerts {
     permission: Rc<Cell<MessageAlertPermission>>,
     refreshed_permission: Cell<Option<MessageAlertPermission>>,
@@ -7163,6 +7184,7 @@ struct FixtureMessageAlerts {
     cached_policy: Cell<bool>,
     requests: Cell<usize>,
     delivered: Cell<usize>,
+    dock: Option<FixtureNotificationDock>,
     last_delivery: RefCell<
         Option<(
             &'static str,
@@ -7268,6 +7290,10 @@ impl MessageAlertBackend for FixtureMessageAlerts {
         Box::pin(async move { permission })
     }
 
+    fn dock(&self) -> Option<&dyn NotificationDock> {
+        self.dock.as_ref().map(|dock| dock as &dyn NotificationDock)
+    }
+
     fn show(&self, alert: matrix_workspace_core::MessageAlert<'_>) {
         self.delivered.set(self.delivered.get() + 1);
         self.last_delivery.replace(Some((
@@ -7291,6 +7317,7 @@ impl FixtureMessageAlerts {
             cached_policy: Cell::new(false),
             requests: Cell::new(0),
             delivered: Cell::new(0),
+            dock: None,
             last_delivery: RefCell::default(),
         }
     }

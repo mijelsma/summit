@@ -749,3 +749,184 @@ fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_cho
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn dock_preferences_follow_unread_activity_and_keep_the_subordinate_choice(
+    cx: &mut TestAppContext,
+) {
+    use matrix_workspace_core::{IncomingMessageAlert, MessageAlertKind};
+
+    let backend = Rc::new(FixtureMessageAlerts {
+        dock: Some(FixtureNotificationDock::default()),
+        ..FixtureMessageAlerts::new(MessageAlertPermission::Granted)
+    });
+    let account = authenticated_account();
+    let second =
+        AuthenticatedAccount::new("@alice:second.test".into(), "https://second.test/".into());
+    backend.preferences.borrow_mut().insert(
+        account.clone(),
+        MessageAlertPreferences {
+            enabled: true,
+            ..Default::default()
+        },
+    );
+    let rooms = room_requests([
+        Box::pin(async {
+            Ok(vec![
+                joined_channel(),
+                Room::new("!background:example.org", "background", "", 0, Vec::new()),
+            ])
+        }) as FixtureRoomListFuture,
+        Box::pin(async { Ok(Vec::new()) }),
+    ]);
+    rooms.expected_accounts.borrow_mut().push(second.clone());
+    let released = Rc::new(Cell::new(0));
+    let waiting = Rc::new(Cell::new(None::<Waker>));
+    for (index, unread_count) in [0, 1, 2, 2].into_iter().enumerate() {
+        let released = released.clone();
+        let waiting = waiting.clone();
+        rooms
+            .updates
+            .borrow_mut()
+            .push_back(Box::pin(poll_fn(move |cx| {
+                if released.get() <= index {
+                    waiting.set(Some(cx.waker().clone()));
+                    return Poll::Pending;
+                }
+                Poll::Ready(Ok(RoomSyncBatch {
+                    read_updates: vec![RoomReadUpdate {
+                        room_id: joined_channel().id,
+                        state: RoomReadState {
+                            unread_count,
+                            ..Default::default()
+                        },
+                    }],
+                    message_alerts: if unread_count == 0 {
+                        Vec::new()
+                    } else {
+                        vec![IncomingMessageAlert {
+                            room_id: "!background:example.org".into(),
+                            event_id: format!("$incoming-{index}"),
+                            kind: MessageAlertKind::ChannelMessage,
+                            can_preview: false,
+                        }]
+                    },
+                    ..Default::default()
+                }))
+            })));
+    }
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services
+            .with_message_alerts(backend.clone())
+            .with_account_directory(Rc::new(FixtureAccountDirectory {
+                accounts: vec![account.clone(), second.clone()],
+                fail_next: Cell::new(false),
+            }))
+    });
+    let dock = backend.dock.as_ref().unwrap();
+    let release = |cx: &mut TestAppContext| {
+        released.set(released.get() + 1);
+        waiting.take().unwrap().wake();
+        cx.run_until_parked();
+    };
+    cx.run_until_parked();
+    assert!(dock.badge.get());
+    release(cx);
+    assert!(!dock.badge.get());
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-notifications", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.simulate_window_resize(window, size(px(620.), px(760.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.scroll(
+            "preferences-page-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-1800.))),
+            cx,
+        );
+        window.render_frame(cx);
+        let bounce = window.find("notify-dock-bounce");
+        let once = window.find("notify-dock-bounce-once");
+        assert_eq!(window.find("notify-dock-badge").checked(), Some(true));
+        assert_eq!(bounce.checked(), Some(false));
+        assert_eq!(once.checked(), Some(true));
+        assert_eq!(once.disabled(), Some(true));
+        assert!(once.bounds().left() > bounce.bounds().left());
+        assert!(once.bounds().bottom() <= px(760.));
+        window.click("notify-dock-bounce", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    release(cx);
+    assert!(dock.badge.get());
+    assert_eq!(dock.attention.get(), Some(DockBounce::Once));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !window
+                .find("notify-dock-bounce-once")
+                .disabled()
+                .unwrap_or(false)
+        );
+        window.click("notify-dock-bounce-once", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    release(cx);
+    assert_eq!(dock.attention.get(), Some(DockBounce::UntilActive));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("notify-dock-badge", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!dock.badge.get());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("notify-dock-bounce", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(dock.attention.get().is_none());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let once = window.find("notify-dock-bounce-once");
+        assert_eq!(once.checked(), Some(false));
+        assert_eq!(once.disabled(), Some(true));
+    })
+    .unwrap();
+    let saved = backend.preferences.borrow()[&account].dock;
+    assert!(!saved.badge && !saved.bounce && !saved.bounce_once);
+    for id in ["notify-dock-badge", "notify-dock-bounce"] {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    release(cx);
+    assert!(dock.badge.get());
+    assert_eq!(dock.attention.get(), Some(DockBounce::UntilActive));
+    cx.simulate_window_resize(window, size(px(1180.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("close", cx);
+        window.render_frame(cx);
+        open_account_picker(window, cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!dock.badge.get());
+    assert!(dock.attention.get().is_none());
+    assert!(!backend.preferences.borrow().contains_key(&second));
+}

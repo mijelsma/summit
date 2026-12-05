@@ -10,6 +10,9 @@ pub enum MessageAlertChange {
     Scope(MessageAlertScope),
     ShowPreview(bool),
     MuteSounds(bool),
+    DockBadge(bool),
+    DockBounce(bool),
+    DockBounceOnce(bool),
 }
 
 impl MessageAlertChange {
@@ -37,6 +40,9 @@ impl MessageAlertChange {
             Self::Scope(scope) => preferences.scope = scope,
             Self::ShowPreview(show) => preferences.show_preview = show,
             Self::MuteSounds(mute) => preferences.mute_sounds = mute,
+            Self::DockBadge(enabled) => preferences.dock.badge = enabled,
+            Self::DockBounce(enabled) => preferences.dock.bounce = enabled,
+            Self::DockBounceOnce(enabled) => preferences.dock.bounce_once = enabled,
         }
         true
     }

@@ -10,7 +10,7 @@ use mac_usernotifications::{AuthorizationStatus, blocking};
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
     MessageAlertFuture, MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, MessageAlertSound,
+    MessageAlertScheduleField, MessageAlertSound, NotificationDock,
 };
 use matrix_workspace_matrix::account_storage_key;
 use objc2_foundation::NSString;
@@ -20,6 +20,7 @@ use objc2_user_notifications::{
 };
 
 use crate::{
+    macos_notification_dock::MacNotificationDock,
     message_alert_preferences,
     native_preference_file::{preferences_directory, write_value},
 };
@@ -28,6 +29,7 @@ pub(crate) struct MacMessageAlerts {
     executor: BackgroundExecutor,
     directory: Option<PathBuf>,
     permission: Rc<Cell<(u64, MessageAlertPermission)>>,
+    dock: Option<MacNotificationDock>,
 }
 
 impl MacMessageAlerts {
@@ -36,6 +38,7 @@ impl MacMessageAlerts {
             executor: cx.background_executor().clone(),
             directory: preferences_directory().map(|directory| directory.join("message-alerts")),
             permission: Rc::new(Cell::new((0, MessageAlertPermission::Requestable))),
+            dock: MacNotificationDock::new(),
         }
     }
 
@@ -145,6 +148,10 @@ impl MessageAlertBackend for MacMessageAlerts {
 
     fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission> {
         self.query(true)
+    }
+
+    fn dock(&self) -> Option<&dyn NotificationDock> {
+        self.dock.as_ref().map(|dock| dock as &dyn NotificationDock)
     }
 
     fn show(&self, alert: MessageAlert<'_>) {

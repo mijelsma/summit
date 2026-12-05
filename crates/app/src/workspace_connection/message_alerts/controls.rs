@@ -1,3 +1,5 @@
+mod checkboxes;
+
 use gpui_kit::{
     Anchor, AnyElement, App, Div, Entity, IntoElement, Role, TestSupportExt as _,
     assets::IconName,
@@ -16,6 +18,7 @@ use matrix_workspace_core::{
     MessageAlertReadError, MessageAlertScheduleField, MessageAlertScope, MessageAlertSound,
 };
 
+use self::checkboxes::{MUTE_SOUNDS, SHOW_PREVIEW, dock_checkboxes};
 use super::{LOCAL_ALERTS_UNAVAILABLE, MessageAlertChangeFailure, WorkspaceConnection};
 use crate::design::{
     components::preference_form::{heading, hint, select_button, unavailable_checkbox},
@@ -33,6 +36,7 @@ pub(crate) struct MessageAlertControls {
     pub example: Button,
     pub show_preview: Checkbox,
     pub mute_sounds: Checkbox,
+    pub dock: Option<Div>,
 }
 
 impl WorkspaceConnection {
@@ -113,10 +117,13 @@ impl WorkspaceConnection {
             .map(|_| (connection, &account));
         let sound = SOUND_SELECTOR.render(preferences, editor, palette);
         let scope = SCOPE_SELECTOR.render(preferences, editor, palette);
-        let show_preview = preview_checkbox()
-            .checked(preferences.is_some_and(|preferences| preferences.show_preview));
-        let mute_sounds =
-            mute_checkbox().checked(preferences.is_some_and(|preferences| preferences.mute_sounds));
+        let show_preview = SHOW_PREVIEW.render(preferences, editor);
+        let mute_sounds = MUTE_SOUNDS.render(preferences, editor);
+        let dock = if alerts.backend.dock().is_some() {
+            Some(dock_checkboxes(preferences, editor))
+        } else {
+            unavailable_dock_checkboxes()
+        };
         let example = example_button()
             .disabled(preferences.is_none() || !alerts.can_show_example(permission))
             .on_click({
@@ -124,8 +131,6 @@ impl WorkspaceConnection {
                 let account = account.clone();
                 move |_, _, cx| connection.read(cx).show_message_alert_example(&account)
             });
-        let show_preview = preference_toggle(show_preview, editor, MessageAlertChange::ShowPreview);
-        let mute_sounds = preference_toggle(mute_sounds, editor, MessageAlertChange::MuteSounds);
         let delivery = (!recover).then(|| {
             let connection = connection.clone();
             let account = account.clone();
@@ -276,6 +281,7 @@ impl WorkspaceConnection {
             example,
             show_preview,
             mute_sounds,
+            dock,
         }
     }
 }
@@ -288,33 +294,8 @@ fn example_button() -> Button {
         .label("Show an example")
 }
 
-fn preview_checkbox() -> Checkbox {
-    Checkbox::new("notify-message-preview")
-        .small()
-        .label("Include a message preview for unencrypted chats")
-}
-
-fn mute_checkbox() -> Checkbox {
-    Checkbox::new("notify-mute-sounds")
-        .small()
-        .label("Mute all messaging sounds")
-}
-
-fn preference_toggle(
-    checkbox: Checkbox,
-    editor: Option<(&Entity<WorkspaceConnection>, &AuthenticatedAccount)>,
-    change: fn(bool) -> MessageAlertChange,
-) -> Checkbox {
-    let Some((connection, account)) = editor else {
-        return checkbox.disabled(true);
-    };
-    let connection = connection.clone();
-    let account = account.clone();
-    checkbox.on_change(move |checked, _, cx| {
-        connection.update(cx, |connection, cx| {
-            connection.change_message_alerts(&account, change(*checked), cx);
-        });
-    })
+fn unavailable_dock_checkboxes() -> Option<Div> {
+    cfg!(target_os = "macos").then(|| dock_checkboxes(None, None))
 }
 
 fn device_label() -> &'static str {
@@ -338,8 +319,9 @@ fn unavailable(message: &'static str, palette: Palette) -> MessageAlertControls 
         sound: SOUND_SELECTOR.render(None, None, palette),
         scope: SCOPE_SELECTOR.render(None, None, palette),
         example: example_button().disabled(true),
-        show_preview: preview_checkbox().disabled(true),
-        mute_sounds: mute_checkbox().disabled(true),
+        show_preview: SHOW_PREVIEW.render(None, None),
+        mute_sounds: MUTE_SOUNDS.render(None, None),
+        dock: unavailable_dock_checkboxes(),
     }
 }
 
