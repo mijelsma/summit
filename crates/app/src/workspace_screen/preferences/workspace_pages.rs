@@ -1,7 +1,15 @@
-use gpui_kit::{AnyElement, Div, div, prelude::*, px};
+use gpui_kit::{
+    AnyElement, Div,
+    assets::IconName,
+    component::{Icon, Sizable as _, checkbox::Checkbox},
+    div,
+    prelude::*,
+    px,
+};
 
 use crate::design::components::preference_form::{
     check, checks, description, divider, heading, hint, radio_choices, radios, section,
+    unavailable_checkbox,
 };
 use crate::design::tokens::{color::Palette, space};
 
@@ -23,21 +31,54 @@ pub(super) fn availability(working_hours: AnyElement, palette: Palette) -> Div {
         .child(
             section("Automatic statuses")
                 .child(description(
-                    "Automatic statuses show when you might be slower to respond.",
+                    "Let people know when you may be slower to respond. A status you set yourself takes priority.",
                     palette,
                 ))
-                .child(heading("Set a status"))
-                .child(checks(&[
-                    ("status-in-call", "In a call"),
-                    ("status-in-focus", "In focus mode"),
-                    ("status-outside-hours", "Outside working hours"),
-                ])),
+                .child(heading("Set status to"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(space::SM))
+                        .children([
+                            status_option("status-in-call", IconName::Video, "In a call", "when you join a voice or video call"),
+                            status_option("status-in-focus", IconName::Moon, "In focus mode", "while Focus is on"),
+                            status_option(
+                                "status-outside-hours",
+                                IconName::Clock,
+                                "Outside working hours",
+                                "based on your weekly schedule",
+                            ),
+                        ]),
+                )
+                .child(hint("Automatic status updates are currently unavailable.", palette)),
         )
-        .child(divider(palette))
-        .child(section("Additional options").child(checks(&[(
-            "calendar-focus",
-            "Turn on Focus when your calendar has a focus block",
-        )])))
+}
+
+fn status_option(
+    id: &'static str,
+    icon: IconName,
+    label: &'static str,
+    when: &'static str,
+) -> Checkbox {
+    unavailable_checkbox(id)
+        .accessibility_label(format!("{label} {when}"))
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(space::XS))
+                .child(Icon::new(icon).small().flex_shrink_0())
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x(px(space::XS))
+                        .child(heading(label))
+                        .child(when),
+                ),
+        )
 }
 
 pub(super) fn navigation(palette: Palette) -> Div {

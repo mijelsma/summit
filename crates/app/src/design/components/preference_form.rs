@@ -39,12 +39,12 @@ pub(crate) fn divider(palette: Palette) -> Div {
     div().border_t_1().border_color(rgb(palette.border))
 }
 
+pub(crate) fn unavailable_checkbox(id: &'static str) -> Checkbox {
+    Checkbox::new(id).small().disabled(true)
+}
+
 pub(crate) fn check(id: &'static str, label: &'static str, checked: bool) -> Checkbox {
-    Checkbox::new(id)
-        .small()
-        .label(label)
-        .checked(checked)
-        .disabled(true)
+    unavailable_checkbox(id).label(label).checked(checked)
 }
 
 pub(crate) fn checks(choices: &[(&'static str, &'static str)]) -> Div {

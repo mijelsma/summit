@@ -263,7 +263,23 @@ fn preferences_keep_navigation_visible_while_the_page_scrolls(cx: &mut TestAppCo
         window.render_frame(cx);
         window.click("workspace-preferences", cx);
         window.render_frame(cx);
-        assert_eq!(window.find("status-in-call").disabled(), Some(true));
+        for (id, label) in [
+            (
+                "status-in-call",
+                "In a call when you join a voice or video call",
+            ),
+            ("status-in-focus", "In focus mode while Focus is on"),
+            (
+                "status-outside-hours",
+                "Outside working hours based on your weekly schedule",
+            ),
+        ] {
+            let option = window.find(id);
+            assert_eq!(option.label(), Some(label));
+            assert_eq!(option.disabled(), Some(true));
+            assert_eq!(option.checked(), Some(false));
+        }
+        assert!(window.try_find("calendar-focus").is_none());
         window.press("tab", cx);
         window.press("tab", cx);
         window.press("tab", cx);
