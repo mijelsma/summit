@@ -291,7 +291,7 @@ fn example_button() -> Button {
 fn preview_checkbox() -> Checkbox {
     Checkbox::new("notify-message-preview")
         .small()
-        .label("Include a message preview in each notification")
+        .label("Include a message preview for unencrypted chats")
 }
 
 fn mute_checkbox() -> Checkbox {
