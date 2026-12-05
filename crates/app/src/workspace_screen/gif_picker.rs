@@ -25,7 +25,7 @@ use crate::{
     raster_image::{RasterImageError, decode_raster, render_raster, validate_gif},
 };
 
-const GIF_SEARCH_DELAY: Duration = Duration::from_millis(500);
+const GIF_SEARCH_DELAY: Duration = Duration::from_secs(1);
 
 struct GifPicker {
     screen: WeakEntity<WorkspaceScreen>,

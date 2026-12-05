@@ -443,7 +443,7 @@ fn debounces_gif_search_and_reuses_results_and_previews_while_scrolling(cx: &mut
     })
     .unwrap();
     cx.run_until_parked();
-    for (letter, pause) in [("c", 250), ("a", 250), ("t", 499)] {
+    for (letter, pause) in [("c", 650), ("a", 650), ("t", 999)] {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             window.input(letter, cx);
@@ -531,7 +531,7 @@ fn debounces_gif_search_and_reuses_results_and_previews_while_scrolling(cx: &mut
         window.press("escape", cx);
     })
     .unwrap();
-    cx.executor().advance_clock(Duration::from_millis(550));
+    cx.executor().advance_clock(Duration::from_millis(1050));
     cx.run_until_parked();
     assert_eq!(
         provider.searches.borrow().as_slice(),

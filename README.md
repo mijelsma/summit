@@ -72,8 +72,8 @@ To search for animated GIFs, open **Preferences → Messages & media**, enable
 online GIF search, and save your own [GIPHY API key](https://developers.giphy.com/).
 Summit ships without a key and starts with online GIF search disabled. The
 preference is local to your desktop installation or browser origin. Open **GIF**
-in the composer and type a search. Results appear after a brief pause. Press
-Enter to search immediately. Scroll down for another page, or scroll back up
+in the composer and type a search. Results appear one second after you stop
+typing. Press Enter to search immediately. Scroll down for another page, or scroll back up
 through the same results. Choose a tile and select **Attach GIF**. Send the staged
 file as a Matrix image. Recipients use their Matrix client to open it and need
 no GIPHY key.
