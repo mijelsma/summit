@@ -5,7 +5,7 @@ use chrono::{DateTime, Datelike as _, Local, Timelike as _};
 use gpui_kit::{Context, Task};
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
-    MessageAlertPermission, MessageAlertPreferences, MessageAlertPreferencesRead,
+    MessageAlertKind, MessageAlertPermission, MessageAlertPreferences, MessageAlertPreferencesRead,
     MessageAlertReadError, MessageAlertScheduleField,
 };
 
@@ -14,7 +14,8 @@ mod controls;
 
 pub(crate) use controls::MessageAlertControls;
 
-const LOCAL_ALERTS_UNAVAILABLE: &str = "Message alerts are unavailable on this device.";
+const LOCAL_ALERTS_UNAVAILABLE: &str =
+    "Use a desktop app or browser with system notifications enabled.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MessageAlertChangeFailure {
@@ -62,10 +63,16 @@ impl MessageAlerts {
         self.current_read().ok()
     }
 
-    fn show_if_allowed(&self, account: &AuthenticatedAccount, now: DateTime<Local>) {
+    fn show_if_allowed(
+        &self,
+        account: &AuthenticatedAccount,
+        now: DateTime<Local>,
+        kind: MessageAlertKind,
+    ) {
         if self.account.as_ref() == Some(account)
             && let Some(preferences) = self.current_preferences()
             && preferences.enabled
+            && preferences.scope.includes(kind)
             && self.operation.is_none()
             && self.failed_change().is_none()
             && self.backend.permission() == MessageAlertPermission::Granted
@@ -204,13 +211,10 @@ impl MessageAlerts {
                 "Blocked",
                 "Notifications are blocked in your device or browser settings.",
             ),
-            (_, _, _, MessageAlertPermission::RequiresInstalledApp) => (
-                "Unavailable",
-                "Open the installed Mac app to enable notifications.",
-            ),
-            (_, _, _, MessageAlertPermission::Unavailable) => {
-                ("Unavailable", LOCAL_ALERTS_UNAVAILABLE)
+            (_, _, _, MessageAlertPermission::RequiresInstalledApp) => {
+                ("Off", "Open the installed Mac app to enable notifications.")
             }
+            (_, _, _, MessageAlertPermission::Unavailable) => ("Off", LOCAL_ALERTS_UNAVAILABLE),
             (_, _, Ok(preferences), MessageAlertPermission::Granted) if preferences.enabled => {
                 let now = Local::now();
                 if preferences.is_paused_at(now.timestamp()) {
@@ -251,12 +255,10 @@ impl WorkspaceConnection {
     }
 
     pub(super) fn message_alert_summary(&self) -> &'static str {
-        self.active_message_alerts()
-            .map_or("Unavailable", |alerts| {
-                let (summary, _) =
-                    alerts.status(alerts.backend.permission(), alerts.current_read());
-                summary
-            })
+        self.active_message_alerts().map_or("Off", |alerts| {
+            let (summary, _) = alerts.status(alerts.backend.permission(), alerts.current_read());
+            summary
+        })
     }
 
     pub(super) fn message_alert_preferences(&self) -> Option<MessageAlertPreferences> {
@@ -554,11 +556,15 @@ impl WorkspaceConnection {
         cx.notify();
     }
 
-    pub(crate) fn show_message_alert(&self, account: &AuthenticatedAccount) {
+    pub(crate) fn show_message_alert(
+        &self,
+        account: &AuthenticatedAccount,
+        kind: MessageAlertKind,
+    ) {
         if self.managed_account() == Some(account)
             && let Some(alerts) = &self.message_alerts
         {
-            alerts.show_if_allowed(account, Local::now());
+            alerts.show_if_allowed(account, Local::now(), kind);
         }
     }
 
@@ -592,7 +598,7 @@ mod tests {
     use std::cell::Cell;
 
     use chrono::TimeZone as _;
-    use matrix_workspace_core::{MessageAlertSound, WorkingHours};
+    use matrix_workspace_core::{MessageAlertScope, MessageAlertSound, WorkingHours};
 
     use super::*;
 
@@ -652,7 +658,7 @@ mod tests {
         };
         alerts.preferences = Ok(preferences);
         let awaiting_submission = |alerts: &MessageAlerts| {
-            alerts.show_if_allowed(&account, clock.get());
+            alerts.show_if_allowed(&account, clock.get(), MessageAlertKind::ChannelMessage);
         };
         awaiting_submission(&alerts);
         assert_eq!(backend.delivered.get(), 1);
@@ -674,8 +680,34 @@ mod tests {
         alerts.account = Some(next.clone());
         awaiting_submission(&alerts);
         assert_eq!(backend.delivered.get(), 1);
-        alerts.show_if_allowed(&next, clock.get());
+        alerts.show_if_allowed(&next, clock.get(), MessageAlertKind::ChannelMessage);
         assert_eq!(backend.delivered.get(), 2);
+    }
+
+    #[test]
+    fn local_scope_filters_channel_messages_without_overriding_the_on_off_switch() {
+        let now = Local.with_ymd_and_hms(2099, 1, 16, 11, 0, 0).unwrap();
+        let account =
+            AuthenticatedAccount::new("@sam:first.test".into(), "https://first.test".into());
+        let backend = Rc::new(RecordingAlerts::default());
+        let mut alerts = MessageAlerts::new(backend.clone());
+        alerts.account = Some(account.clone());
+        let filtered = MessageAlertPreferences {
+            enabled: true,
+            scope: MessageAlertScope::MentionsAndDirectMessages,
+            ..Default::default()
+        };
+        alerts.preferences = Ok(filtered);
+        alerts.show_if_allowed(&account, now, MessageAlertKind::ChannelMessage);
+        assert_eq!(backend.delivered.get(), 0);
+        alerts.show_if_allowed(&account, now, MessageAlertKind::MentionOrDirectMessage);
+        assert_eq!(backend.delivered.get(), 1);
+        alerts.preferences = Ok(MessageAlertPreferences {
+            enabled: false,
+            ..filtered
+        });
+        alerts.show_if_allowed(&account, now, MessageAlertKind::MentionOrDirectMessage);
+        assert_eq!(backend.delivered.get(), 1);
     }
 
     #[test]
@@ -708,11 +740,11 @@ mod tests {
             alerts.discardable_pause(),
             Some((original, "Discard unsaved pause"))
         );
-        alerts.show_if_allowed(&account, after);
+        alerts.show_if_allowed(&account, after, MessageAlertKind::ChannelMessage);
         assert_eq!(backend.delivered.get(), 0);
         assert_eq!(alerts.failed_change(), Some(original));
         alerts.failure = None;
-        alerts.show_if_allowed(&account, after);
+        alerts.show_if_allowed(&account, after, MessageAlertKind::ChannelMessage);
         assert_eq!(backend.delivered.get(), 1);
         assert_eq!(
             alerts.current_preferences().unwrap().paused_until,

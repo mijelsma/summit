@@ -1,9 +1,7 @@
 use chrono::Local;
 use gpui_kit::{Div, div, prelude::*, px};
 
-use crate::design::components::preference_form::{
-    check, description, hint, section, unavailable_select,
-};
+use crate::design::components::preference_form::{check, description, section, unavailable_select};
 use crate::design::tokens::{color::Palette, space};
 
 pub(super) fn language_and_region(palette: Palette) -> Div {
@@ -30,16 +28,9 @@ pub(super) fn language_and_region(palette: Palette) -> Div {
                     palette,
                 )),
         )
-        .child(
-            section("Spellcheck")
-                .child(check(
-                    "language-spellcheck",
-                    "Check spelling as I type",
-                    false,
-                ))
-                .child(hint(
-                    "Spellcheck controls are unavailable in Summit.",
-                    palette,
-                )),
-        )
+        .child(section("Spellcheck").child(check(
+            "language-spellcheck",
+            "Check spelling as I type",
+            false,
+        )))
 }

@@ -1,4 +1,4 @@
-use std::{collections::HashSet, time::Duration};
+use std::{collections::HashMap, time::Duration};
 
 use matrix_sdk::{
     Client, Error,
@@ -8,8 +8,8 @@ use matrix_sdk::{
     sync::State,
 };
 use matrix_workspace_core::{
-    IncomingMessageAlert, MatrixDataSource, RoomReadUpdate, RoomSyncBatch, RoomSyncError,
-    RoomTimelineUpdate,
+    IncomingMessageAlert, MatrixDataSource, MessageAlertKind, RoomReadUpdate, RoomSyncBatch,
+    RoomSyncError, RoomTimelineUpdate,
 };
 
 use crate::{
@@ -91,20 +91,16 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
         if !room.is_space()
             && let Some(decisions) = update.notifications.remove(&room_id)
         {
-            let candidates: HashSet<_> = decisions
+            let is_direct = !room.direct_targets().is_empty();
+            let candidates: HashMap<_, _> = decisions
                 .into_iter()
                 .filter_map(|decision| {
-                    if !decision
-                        .actions
-                        .iter()
-                        .any(|action| matches!(action, Action::Notify))
-                    {
-                        return None;
-                    }
+                    let kind = alert_kind(&decision.actions, is_direct)?;
                     let RawAnySyncOrStrippedTimelineEvent::Sync(event) = decision.event else {
                         return None;
                     };
-                    event.get_field::<String>("event_id").ok().flatten()
+                    let event_id = event.get_field::<String>("event_id").ok().flatten()?;
+                    Some((event_id, kind))
                 })
                 .collect();
             // Only alert for messages we can show. Matching the projected row
@@ -115,12 +111,14 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
                     .iter()
                     .filter(|message| {
                         message.sender != room.own_user_id().as_str()
-                            && candidates.contains(&message.id)
                             && !timeline.redactions.contains(&message.id)
                     })
-                    .map(|message| IncomingMessageAlert {
-                        room_id: room_id.to_string(),
-                        event_id: message.id.clone(),
+                    .filter_map(|message| {
+                        Some(IncomingMessageAlert {
+                            room_id: room_id.to_string(),
+                            event_id: message.id.clone(),
+                            kind: *candidates.get(&message.id)?,
+                        })
                     }),
             );
         }
@@ -148,6 +146,16 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
     })
 }
 
+fn alert_kind(actions: &[Action], is_direct: bool) -> Option<MessageAlertKind> {
+    actions.iter().any(Action::should_notify).then(|| {
+        if is_direct || actions.iter().any(Action::is_highlight) {
+            MessageAlertKind::MentionOrDirectMessage
+        } else {
+            MessageAlertKind::ChannelMessage
+        }
+    })
+}
+
 fn updates_room_metadata<T>(event: &Raw<T>, direct: bool) -> bool {
     let kind = event.get_field::<String>("type").ok().flatten();
     matches!(
@@ -161,4 +169,29 @@ fn updates_room_metadata<T>(event: &Raw<T>, direct: bool) -> bool {
                 | "m.space.child"
         )
     ) || (direct && kind.as_deref() == Some("m.room.member"))
+}
+
+#[cfg(test)]
+mod tests {
+    use matrix_sdk::ruma::push::Tweak;
+
+    use super::*;
+
+    #[test]
+    fn only_notifying_matrix_decisions_can_become_device_alerts() {
+        let highlight = Action::SetTweak(Tweak::Highlight(true.into()));
+        assert_eq!(alert_kind(std::slice::from_ref(&highlight), true), None);
+        assert_eq!(
+            alert_kind(&[Action::Notify], false),
+            Some(MessageAlertKind::ChannelMessage)
+        );
+        assert_eq!(
+            alert_kind(&[Action::Notify], true),
+            Some(MessageAlertKind::MentionOrDirectMessage)
+        );
+        assert_eq!(
+            alert_kind(&[Action::Notify, highlight], false),
+            Some(MessageAlertKind::MentionOrDirectMessage)
+        );
+    }
 }

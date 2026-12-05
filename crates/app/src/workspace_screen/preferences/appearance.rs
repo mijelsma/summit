@@ -27,38 +27,29 @@ pub(super) fn appearance(mode: AnyElement, palette: Palette) -> Div {
         )
         .child(divider(palette))
         .child(
-            section("Summit themes")
-                .child(hint(
-                    "Theme presets and custom colors are preview only.",
-                    palette,
-                ))
-                .child(
+            section("Summit themes").child(div().flex().flex_wrap().gap(px(space::SM)).children(
+                THEME_SWATCHES.map(|(label, color)| {
                     div()
                         .flex()
-                        .flex_wrap()
+                        .flex_basis(relative(0.32))
+                        .min_w(px(dimension::THEME_PRESET_WIDTH))
+                        .items_center()
                         .gap(px(space::SM))
-                        .children(THEME_SWATCHES.map(|(label, color)| {
+                        .border_1()
+                        .border_color(rgb(palette.border))
+                        .rounded(px(radius::SM))
+                        .p(px(space::SM))
+                        .text_color(rgb(palette.text_muted))
+                        .child(
                             div()
-                                .flex()
-                                .flex_basis(relative(0.32))
-                                .min_w(px(dimension::THEME_PRESET_WIDTH))
-                                .items_center()
-                                .gap(px(space::SM))
-                                .border_1()
-                                .border_color(rgb(palette.border))
-                                .rounded(px(radius::SM))
-                                .p(px(space::SM))
-                                .text_color(rgb(palette.text_muted))
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .size(px(dimension::THEME_SWATCH))
-                                        .rounded_full()
-                                        .bg(rgb(color)),
-                                )
-                                .child(label)
-                        })),
-                ),
+                                .flex_shrink_0()
+                                .size(px(dimension::THEME_SWATCH))
+                                .rounded_full()
+                                .bg(rgb(color)),
+                        )
+                        .child(label)
+                }),
+            )),
         )
         .child(section("Custom theme").child(unavailable_select(
             "appearance-custom-theme",

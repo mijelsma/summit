@@ -3,13 +3,14 @@ use std::io::ErrorKind;
 use matrix_workspace_core::{
     InvalidMessageAlertSchedule, MessageAlertChange, MessageAlertPreferences,
     MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField,
-    MessageAlertSound, WorkingDays, WorkingHours, WorkingTimeRange,
+    MessageAlertScope, MessageAlertSound, WorkingDays, WorkingHours, WorkingTimeRange,
 };
 
 const OPT_IN: &str = "";
 const PAUSE: &str = ".pause";
 const HOURS: &str = ".hours";
 const SOUND: &str = ".sound";
+const SCOPE: &str = ".scope";
 const CUSTOM_HOURS_PREFIX: &str = "custom:";
 
 #[cfg(not(target_family = "wasm"))]
@@ -55,6 +56,12 @@ pub(crate) fn load(
             enabled,
             paused_until,
             working_hours,
+            scope: match read(SCOPE) {
+                Ok(None) => MessageAlertScope::Everything,
+                Ok(Some(value)) if value == "everything" => MessageAlertScope::Everything,
+                // A failed read must not expand an account's notification scope.
+                _ => MessageAlertScope::MentionsAndDirectMessages,
+            },
             sound: match read(SOUND) {
                 Ok(Some(value)) if value == "system" => MessageAlertSound::SystemDefault,
                 // Missing settings preserve the legacy platform behavior.
@@ -171,6 +178,14 @@ fn record(change: MessageAlertChange) -> (&'static str, String) {
         MessageAlertChange::WorkingHours(hours) => {
             (HOURS, hours.map(hour_record).unwrap_or_default())
         }
+        MessageAlertChange::Scope(scope) => (
+            SCOPE,
+            match scope {
+                MessageAlertScope::Everything => "everything",
+                MessageAlertScope::MentionsAndDirectMessages => "mentions-and-dms",
+            }
+            .into(),
+        ),
         MessageAlertChange::Sound(sound) => (
             SOUND,
             match sound {
@@ -267,6 +282,27 @@ mod tests {
             read_native_record(&path, HOURS),
             Err(ErrorKind::InvalidData)
         );
+    }
+
+    #[test]
+    fn scope_preserves_legacy_delivery_and_round_trips_independently() {
+        let records = std::cell::RefCell::new(HashMap::from([(OPT_IN, "enabled".to_owned())]));
+        let read = |key: &str| Ok(records.borrow().get(key).cloned());
+        assert_eq!(load(read).unwrap().scope, MessageAlertScope::Everything);
+        assert!(save(
+            MessageAlertChange::Scope(MessageAlertScope::MentionsAndDirectMessages),
+            read,
+            |key, value| {
+                assert_eq!(key, SCOPE);
+                records.borrow_mut().insert(SCOPE, value.into());
+                true
+            }
+        ));
+        let prefs = load(read).unwrap();
+        assert_eq!(prefs.scope, MessageAlertScope::MentionsAndDirectMessages);
+        assert!(prefs.enabled);
+        assert_eq!(records.borrow()[OPT_IN], "enabled");
+        assert_eq!(records.borrow()[SCOPE], "mentions-and-dms");
     }
 
     #[test]

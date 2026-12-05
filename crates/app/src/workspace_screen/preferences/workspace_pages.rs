@@ -50,8 +50,7 @@ pub(super) fn availability(working_hours: AnyElement, palette: Palette) -> Div {
                                 "based on your weekly schedule",
                             ),
                         ]),
-                )
-                .child(hint("Automatic status updates are currently unavailable.", palette)),
+                ),
         )
 }
 
@@ -88,10 +87,6 @@ pub(super) fn navigation(palette: Palette) -> Div {
         .gap(px(space::XL))
         .child(
             section("Tabs in the navigation rail")
-                .child(hint(
-                    "Tab visibility and order are fixed in this version of Summit.",
-                    palette,
-                ))
                 .child(check("nav-home", "Home", true))
                 .child(check("nav-dms", "DMs", true))
                 .child(check("nav-activity", "Activity", true))

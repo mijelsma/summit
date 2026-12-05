@@ -304,9 +304,7 @@ impl PreferencesDialog {
             Category::MarkAsRead => mark_as_read::mark_as_read(palette),
             Category::AudioAndVideo => audio_and_video::audio_and_video(palette),
             Category::Advanced => advanced::advanced(palette),
-            Category::PrivacyAndVisibility => {
-                form::hint("No privacy preferences are available here yet.", palette)
-            }
+            Category::PrivacyAndVisibility => div(),
         }
         .into_any_element()
     }

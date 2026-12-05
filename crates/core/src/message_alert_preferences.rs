@@ -1,4 +1,4 @@
-use crate::{MessageAlertSound, WorkingHours};
+use crate::{MessageAlertScope, MessageAlertSound, WorkingHours};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MessageAlertPreferences {
@@ -6,6 +6,7 @@ pub struct MessageAlertPreferences {
     pub paused_until: Option<i64>,
     pub working_hours: Option<WorkingHours>,
     pub sound: MessageAlertSound,
+    pub scope: MessageAlertScope,
 }
 
 impl MessageAlertPreferences {

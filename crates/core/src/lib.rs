@@ -74,10 +74,12 @@ mod mention_target;
 mod message;
 mod message_alert_backend;
 mod message_alert_change;
+mod message_alert_kind;
 mod message_alert_permission;
 mod message_alert_preferences;
 mod message_alert_read_error;
 mod message_alert_schedule_field;
+mod message_alert_scope;
 mod message_alert_sound;
 mod message_edit;
 mod message_excerpt;
@@ -222,10 +224,12 @@ pub use message_alert_backend::{
     PRIVATE_MESSAGE_ALERT_TITLE,
 };
 pub use message_alert_change::MessageAlertChange;
+pub use message_alert_kind::MessageAlertKind;
 pub use message_alert_permission::MessageAlertPermission;
 pub use message_alert_preferences::MessageAlertPreferences;
 pub use message_alert_read_error::MessageAlertReadError;
 pub use message_alert_schedule_field::MessageAlertScheduleField;
+pub use message_alert_scope::MessageAlertScope;
 pub use message_alert_sound::MessageAlertSound;
 pub use message_edit::MessageEdit;
 pub use message_mention::MessageMention;

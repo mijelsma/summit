@@ -7073,6 +7073,12 @@ fn conversation_notification_rules_share_header_and_preferences_and_follow_sync(
         window.render_frame(cx);
         open_notification_preferences(window, cx);
         window.render_frame(cx);
+        window.scroll(
+            "preferences-page-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-430.))),
+            cx,
+        );
+        window.render_frame(cx);
         let mut section = window.within("preferences-content");
         assert_eq!(
             section.find("conversation-notification-rule").label(),
@@ -7560,6 +7566,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
                     message_alerts: vec![IncomingMessageAlert {
                         room_id: "!studio:example.org".into(),
                         event_id: event.into(),
+                        kind: matrix_workspace_core::MessageAlertKind::ChannelMessage,
                     }],
                     ..RoomSyncBatch::default()
                 }))
@@ -8091,7 +8098,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.find_by_label("Notifications · Unavailable");
+        window.find_by_label("Notifications · Off");
         window.within("popup-menu").find_by_label("Preferences");
     })
     .unwrap();
@@ -8117,7 +8124,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
-        choose_alert_menu("Unavailable", "Edit working hours…", window, cx);
+        choose_alert_menu("Off", "Edit working hours…", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -8139,7 +8146,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         open_account_menu(window, cx);
-        choose_alert_menu("Unavailable", "Edit working hours…", window, cx);
+        choose_alert_menu("Off", "Edit working hours…", window, cx);
     })
     .unwrap();
     cx.run_until_parked();

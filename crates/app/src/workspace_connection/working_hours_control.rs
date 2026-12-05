@@ -328,9 +328,7 @@ impl WorkspaceConnection {
         };
         let notice = match (preferences, hours) {
             (None, _) if signed_in.is_none() => Some("Sign in to set working hours."),
-            (None, _) => {
-                Some("Working hours are unavailable. Check your notification preferences.")
-            }
+            (None, _) => Some("Check your notification preferences to set working hours."),
             (
                 _,
                 Some(WorkingHours::Repeating {

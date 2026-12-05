@@ -618,7 +618,9 @@ fn availability_edits_custom_hours_per_day_and_preserves_days_off(cx: &mut TestA
 fn notification_preferences_toggle_delivery_and_save_sound_without_sending_a_preview(
     cx: &mut TestAppContext,
 ) {
-    use matrix_workspace_core::{MessageAlertSound, PRIVATE_MESSAGE_ALERT_TITLE};
+    use matrix_workspace_core::{
+        MessageAlertScope, MessageAlertSound, PRIVATE_MESSAGE_ALERT_TITLE,
+    };
 
     let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
     let rooms =
@@ -636,7 +638,10 @@ fn notification_preferences_toggle_delivery_and_save_sound_without_sending_a_pre
         window.render_frame(cx);
         assert_eq!(window.find("toggle-message-alerts").checked(), Some(false));
         assert!(window.try_find("notify-mobile-timing").is_none());
-        assert!(window.try_find("notify-default").is_none());
+        assert_eq!(
+            window.find("notify-default").label(),
+            Some("What to notify you about: Everything")
+        );
         window.click("toggle-message-alerts", cx);
     })
     .unwrap();
@@ -645,9 +650,23 @@ fn notification_preferences_toggle_delivery_and_save_sound_without_sending_a_pre
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("toggle-message-alerts").checked(), Some(true));
+        select_preference_option("notify-default", "Mentions and direct messages", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.preferences.borrow()[&account].scope,
+        MessageAlertScope::MentionsAndDirectMessages
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("notify-default").label(),
+            Some("What to notify you about: Mentions and direct messages")
+        );
         window.scroll(
             "preferences-page-scroll",
-            ScrollDelta::Pixels(point(px(0.), px(-460.))),
+            ScrollDelta::Pixels(point(px(0.), px(-900.))),
             cx,
         );
         window.render_frame(cx);
@@ -688,4 +707,5 @@ fn notification_preferences_toggle_delivery_and_save_sound_without_sending_a_pre
     let saved = backend.preferences.borrow()[&account];
     assert!(!saved.enabled);
     assert_eq!(saved.sound, MessageAlertSound::SystemDefault);
+    assert_eq!(saved.scope, MessageAlertScope::MentionsAndDirectMessages);
 }

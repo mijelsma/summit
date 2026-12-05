@@ -28,7 +28,7 @@ fn camera_preview(palette: Palette) -> Div {
         .bg(rgb(palette.surface_subtle))
         .text_color(rgb(palette.text_muted))
         .child(Icon::new(IconName::Video).large())
-        .child("Camera preview unavailable")
+        .child("Camera preview")
 }
 
 pub(super) fn audio_and_video(palette: Palette) -> Div {
@@ -56,7 +56,7 @@ pub(super) fn audio_and_video(palette: Palette) -> Div {
                         .items_center()
                         .gap(px(space::MD))
                         .role(Role::Status)
-                        .aria_label("Microphone input level unavailable")
+                        .aria_label("Microphone input level")
                         .child(hint("Input level", palette))
                         .child(
                             div()

@@ -2,7 +2,7 @@ use gpui_kit::{
     Anchor, AnyElement, App, Div, Entity, IntoElement, Role, TestSupportExt as _,
     assets::IconName,
     component::{
-        ActiveTheme as _, Disableable as _, Icon, Sizable as _,
+        ActiveTheme as _, Disableable as _, Icon, Side, Sizable as _,
         button::Button,
         checkbox::Checkbox,
         menu::{DropdownMenu as _, PopupMenuItem},
@@ -12,8 +12,8 @@ use gpui_kit::{
     px, rgb,
 };
 use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlertChange, MessageAlertPermission, MessageAlertReadError,
-    MessageAlertScheduleField, MessageAlertSound,
+    AuthenticatedAccount, MessageAlertChange, MessageAlertPermission, MessageAlertPreferences,
+    MessageAlertReadError, MessageAlertScheduleField, MessageAlertScope, MessageAlertSound,
 };
 
 use super::{LOCAL_ALERTS_UNAVAILABLE, MessageAlertChangeFailure, WorkspaceConnection};
@@ -21,7 +21,7 @@ use crate::design::{
     components::preference_form::{heading, hint, select_button, unavailable_checkbox},
     tokens::{
         color::{self, Palette},
-        radius, space,
+        dimension, radius, space,
     },
 };
 
@@ -29,6 +29,7 @@ pub(crate) struct MessageAlertControls {
     pub delivery: AnyElement,
     pub warning: Option<Div>,
     pub sound: AnyElement,
+    pub scope: AnyElement,
 }
 
 impl WorkspaceConnection {
@@ -104,13 +105,11 @@ impl WorkspaceConnection {
                         })
                 })
         });
-        let sound = sound_selector(
-            preferences.map(|prefs| prefs.sound),
-            !working && failed_change.is_none(),
-            connection,
-            &account,
-            palette,
-        );
+        let editor = preferences
+            .filter(|_| !working && failed_change.is_none())
+            .map(|_| (connection, &account));
+        let sound = SOUND_SELECTOR.render(preferences, editor, palette);
+        let scope = SCOPE_SELECTOR.render(preferences, editor, palette);
         let delivery = (!recover).then(|| {
             let connection = connection.clone();
             let account = account.clone();
@@ -257,6 +256,7 @@ impl WorkspaceConnection {
             delivery,
             warning,
             sound,
+            scope,
         }
     }
 }
@@ -279,66 +279,137 @@ fn unavailable(message: &'static str, palette: Palette) -> MessageAlertControls 
             .child(hint(message, palette))
             .into_any_element(),
         warning: None,
-        sound: select_button("notify-sound-message", "Unavailable", palette)
-            .accessibility_label("Sound for new messages: unavailable")
-            .disabled(true)
-            .into_any_element(),
+        sound: SOUND_SELECTOR.render(None, None, palette),
+        scope: SCOPE_SELECTOR.render(None, None, palette),
     }
 }
 
-fn sound_selector(
-    sound: Option<MessageAlertSound>,
-    can_save: bool,
-    connection: &Entity<WorkspaceConnection>,
-    account: &AuthenticatedAccount,
-    palette: Palette,
-) -> AnyElement {
-    let value = sound.map_or("Unavailable", sound_label);
-    let button = select_button("notify-sound-message", value, palette)
-        .accessibility_label(format!("Sound for new messages: {value}"));
-    let Some(saved) = sound.filter(|_| can_save) else {
-        return button.disabled(true).into_any_element();
-    };
-    let connection = connection.clone();
-    let account = account.clone();
-    button
-        .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-            [MessageAlertSound::SystemDefault, MessageAlertSound::Silent]
-                .into_iter()
-                .fold(
-                    menu.accessibility_label("Sound for new messages"),
-                    |menu, sound| {
+struct AlertChoice {
+    change: MessageAlertChange,
+    label: &'static str,
+    detail: Option<&'static str>,
+}
+
+#[derive(Clone, Copy)]
+struct AlertSelector {
+    id: &'static str,
+    title: &'static str,
+    placeholder: &'static str,
+    icon: Option<IconName>,
+    get: fn(MessageAlertPreferences) -> MessageAlertChange,
+    choices: &'static [AlertChoice],
+}
+
+const SOUND_SELECTOR: AlertSelector = AlertSelector {
+    id: "notify-sound-message",
+    title: "Sound for new messages",
+    placeholder: "Choose a sound",
+    icon: None,
+    get: |prefs| MessageAlertChange::Sound(prefs.sound),
+    choices: &[
+        AlertChoice {
+            change: MessageAlertChange::Sound(MessageAlertSound::SystemDefault),
+            label: "System default",
+            detail: None,
+        },
+        AlertChoice {
+            change: MessageAlertChange::Sound(MessageAlertSound::Silent),
+            label: "Silent",
+            detail: None,
+        },
+    ],
+};
+
+const SCOPE_SELECTOR: AlertSelector = AlertSelector {
+    id: "notify-default",
+    title: "What to notify you about",
+    placeholder: "Choose which messages to follow",
+    icon: Some(IconName::Bell),
+    get: |prefs| MessageAlertChange::Scope(prefs.scope),
+    choices: &[
+        AlertChoice {
+            change: MessageAlertChange::Scope(MessageAlertScope::Everything),
+            label: "Everything",
+            detail: None,
+        },
+        AlertChoice {
+            change: MessageAlertChange::Scope(MessageAlertScope::MentionsAndDirectMessages),
+            label: "Mentions and direct messages",
+            detail: Some("Mentions of you or the room, plus DMs"),
+        },
+    ],
+};
+
+impl AlertSelector {
+    fn render(
+        self,
+        preferences: Option<MessageAlertPreferences>,
+        editor: Option<(&Entity<WorkspaceConnection>, &AuthenticatedAccount)>,
+        palette: Palette,
+    ) -> AnyElement {
+        let saved = preferences.map(self.get);
+        let value = self
+            .choices
+            .iter()
+            .find(|choice| Some(choice.change) == saved)
+            .map_or(self.placeholder, |choice| choice.label);
+        let button = select_button(self.id, value, palette)
+            .accessibility_label(format!("{}: {value}", self.title))
+            .when_some(self.icon, |button, icon| button.icon(icon));
+        let Some((connection, account)) = editor else {
+            return button.disabled(true).into_any_element();
+        };
+        let connection = connection.clone();
+        let account = account.clone();
+        button
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, window, _| {
+                let width = (window.viewport_size().width - px(space::XL + space::LG))
+                    .clamp(px(1.), px(dimension::PREFERENCES_SELECT_WIDTH));
+                self.choices.iter().fold(
+                    menu.accessibility_label(self.title)
+                        .min_w(width)
+                        .max_w(width)
+                        .check_side(Side::Right),
+                    |menu, choice| {
+                        let item = if let Some(detail) = choice.detail {
+                            PopupMenuItem::element(move |_, _| {
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .py(px(space::XS))
+                                    .child(choice.label)
+                                    .child(
+                                        div()
+                                            .text_size(px(crate::design::tokens::typography::META))
+                                            .child(detail),
+                                    )
+                            })
+                            .accessibility_label(choice.label)
+                        } else {
+                            PopupMenuItem::new(choice.label)
+                        };
                         let connection = connection.clone();
                         let account = account.clone();
                         menu.item(
-                            PopupMenuItem::new(sound_label(sound))
-                                .checked(sound == saved)
-                                .disabled(sound == saved)
+                            item.when_some(self.icon, |item, icon| item.icon(Icon::new(icon)))
+                                .checked(Some(choice.change) == saved)
                                 .on_click(move |_, _, cx| {
                                     connection.update(cx, |state, cx| {
-                                        if state
-                                            .message_alert_preferences()
-                                            .map(|prefs| prefs.sound)
-                                            == Some(saved)
-                                        {
+                                        let current =
+                                            state.message_alert_preferences().map(self.get);
+                                        if current == saved && current != Some(choice.change) {
                                             state.change_message_alerts(
                                                 &account,
-                                                MessageAlertChange::Sound(sound),
+                                                choice.change,
                                                 cx,
                                             );
                                         }
-                                    })
+                                    });
                                 }),
                         )
                     },
                 )
-        })
-        .into_any_element()
-}
-
-fn sound_label(sound: MessageAlertSound) -> &'static str {
-    match sound {
-        MessageAlertSound::Silent => "Silent",
-        MessageAlertSound::SystemDefault => "System default",
+            })
+            .into_any_element()
     }
 }
