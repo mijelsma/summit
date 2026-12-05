@@ -89,9 +89,8 @@ impl SpaceNavigation {
             .iter()
             .filter(|entry| matches!(entry.kind, SpaceEntryKind::Channel) && entry.id == room.id)
         {
-            let parents = std::iter::successors(entry.parent, |index| self.entries[*index].parent);
-            let hidden_by: Vec<_> = parents
-                .map(|index| &self.entries[index].id)
+            let hidden_by: Vec<_> = Self::ancestors(&self.entries, entry)
+                .map(|parent| &parent.id)
                 .filter(|id| self.collapsed.contains(*id))
                 .collect();
             if hidden_by.is_empty() {
@@ -102,6 +101,36 @@ impl SpaceNavigation {
         for id in first_path.into_iter().flatten() {
             self.collapsed.remove(id);
         }
+    }
+
+    fn ancestors<'a>(
+        entries: &'a [SpaceEntry],
+        entry: &SpaceEntry,
+    ) -> impl Iterator<Item = &'a SpaceEntry> {
+        std::iter::successors(entry.parent, |index| entries[*index].parent)
+            .map(|index| &entries[index])
+    }
+
+    pub(super) fn channel_paths(&self) -> HashMap<&str, Vec<String>> {
+        let mut paths: HashMap<&str, Vec<String>> = HashMap::new();
+        for entry in &self.entries {
+            if !matches!(entry.kind, SpaceEntryKind::Channel) {
+                continue;
+            }
+            let mut names: Vec<_> = Self::ancestors(&self.entries, entry)
+                .filter_map(|parent| match &parent.kind {
+                    SpaceEntryKind::Space { name } => Some(name.as_str()),
+                    SpaceEntryKind::Channel => None,
+                })
+                .collect();
+            names.reverse();
+            let path = names.join(" / ");
+            let room_paths = paths.entry(&entry.id).or_default();
+            if !room_paths.contains(&path) {
+                room_paths.push(path);
+            }
+        }
+        paths
     }
 
     fn toggle(&mut self, id: &str) {

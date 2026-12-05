@@ -185,6 +185,7 @@ pub(crate) async fn project_joined_room(
         Vec::new(),
     )
     .with_kind(kind)
+    .with_canonical_alias(room.canonical_alias().map(|alias| alias.to_string()))
     .with_direct_peer_avatar(avatar);
     projected.read_state = crate::room_read::project_room_read_state(room).await;
     projected

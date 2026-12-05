@@ -35,7 +35,7 @@ pub(crate) use account_session_panel::{AccountSessionActions, AccountSessionPane
 pub use account_session_panel::{
     LocalDataAction, SubmitPasswordSignIn, SubmitSignOut, account_session_panel,
 };
-pub(crate) use avatar::{AvatarStyle, avatar};
+pub(crate) use avatar::{AvatarStyle, avatar, direct_conversation_avatar};
 pub(crate) use composer::{ComposerDelivery, ComposerSubmission, composer};
 pub(crate) use conversation_view::{ConversationView, conversation_details};
 pub(crate) use emoji_choices::{QUICK_REACTIONS, emoji_button, emoji_choices, emoji_trigger};

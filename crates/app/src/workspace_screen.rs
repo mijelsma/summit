@@ -8,6 +8,7 @@ mod conversation_dialog;
 mod conversation_finder;
 mod conversation_message_search;
 mod conversation_notifications;
+mod conversation_search_index;
 mod direct_message_filter;
 mod draft_persistence;
 mod gif_catalogue;
