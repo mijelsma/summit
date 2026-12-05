@@ -60,6 +60,9 @@ use matrix_workspace_core::{
     StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji, WorkspaceSnapshot,
 };
 
+#[path = "workspace_screen/profile_presence.rs"]
+mod profile_presence;
+
 #[gpui_kit::test]
 fn renders_desktop_and_narrow_workspace_layouts(cx: &mut TestAppContext) {
     for (width, sidebar_count) in [(1180., 1), (760., 1), (620., 0)] {

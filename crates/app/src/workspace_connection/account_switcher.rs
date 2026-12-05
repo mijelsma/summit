@@ -18,7 +18,7 @@ use matrix_workspace_core::{
     AccountDirectory, AuthenticatedAccount, SessionRestoreError, member_label,
 };
 
-use super::{AccountSessionState, WorkspaceConnection};
+use super::{AccountSessionState, WorkspaceConnection, profile_identity::ProfileIdentity};
 use crate::{
     design::{
         components::{AvatarStyle, avatar},
@@ -137,6 +137,7 @@ impl WorkspaceConnection {
                             account.user_id(),
                             move |cx| connection.read(cx).workspace_picture(&identity),
                             AvatarStyle::Workspace,
+                            || None,
                         )
                         .checked(active == Some(account))
                     };
@@ -200,7 +201,7 @@ impl WorkspaceConnection {
                                 .bg(rgb(palette.accent_soft))
                                 .text_color(rgb(palette.accent))
                                 .child(Icon::new(IconName::Plus).size(px(dimension::RAIL_ICON)));
-                            account_menu_row(icon, "Add workspace", None, cx)
+                            account_menu_row(icon, "Add workspace", None, None, cx)
                         })
                         .accessibility_label("Add workspace")
                         .on_click(
@@ -265,22 +266,32 @@ impl WorkspaceConnection {
                 .tooltip(title)
                 .disabled(self.account_transition_in_progress())
                 .dropdown_menu_with_anchor(anchor, move |menu, window, cx| {
+                    let state = connection.read(cx);
+                    let scope = state.managed_account().cloned().zip(state.presence.clone());
+                    let identity = scope.map(|(account, presence)| {
+                        let load = presence.load_presence(account.clone());
+                        cx.new(|cx| ProfileIdentity::new(&connection, account, load, cx))
+                    });
                     if let Some((before, refresh)) =
                         connection.read(cx).cached_alert_permission_refresh()
                     {
                         let connection = connection.clone();
                         let menu_focus = menu_focus.clone();
+                        let identity = identity.as_ref().map(Entity::downgrade);
                         cx.spawn_in(window, async move |menu, cx| {
                             // Refresh cached permissions while the menu is live. Avoid
                             // resetting keyboard selection when nothing changed.
                             if refresh.await != before {
                                 let _ = menu.update_in(cx, |menu, window, cx| {
+                                    // Rebuild drops the old row before constructing the new one.
+                                    let identity = identity.and_then(|identity| identity.upgrade());
                                     menu.rebuild(window, cx, |menu, window, cx| {
                                         Self::build_account_menu(
                                             menu,
                                             &connection,
                                             title,
                                             &menu_focus,
+                                            identity,
                                             window,
                                             cx,
                                         )
@@ -290,7 +301,15 @@ impl WorkspaceConnection {
                         })
                         .detach();
                     }
-                    Self::build_account_menu(menu, &connection, title, &menu_focus, window, cx)
+                    Self::build_account_menu(
+                        menu,
+                        &connection,
+                        title,
+                        &menu_focus,
+                        identity,
+                        window,
+                        cx,
+                    )
                 })
                 .into_any_element(),
         )
@@ -301,6 +320,7 @@ impl WorkspaceConnection {
         connection: &Entity<Self>,
         title: &'static str,
         menu_focus: &FocusHandle,
+        identity: Option<Entity<ProfileIdentity>>,
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
@@ -332,6 +352,7 @@ impl WorkspaceConnection {
                         account.homeserver(),
                         move |_| picture.clone(),
                         AvatarStyle::Compact,
+                        move || identity.clone().map(IntoElement::into_any_element),
                     )
                     .disabled(true),
                 )
@@ -581,6 +602,7 @@ fn account_choice(
     subtitle: &str,
     picture: impl Fn(&App) -> Option<Arc<RenderImage>> + 'static,
     style: AvatarStyle<'static>,
+    detail: impl Fn() -> Option<AnyElement> + 'static,
 ) -> PopupMenuItem {
     let title = title.to_owned();
     let subtitle = subtitle.to_owned();
@@ -595,13 +617,20 @@ fn account_choice(
             ),
             &title,
             Some(&subtitle),
+            detail(),
             cx,
         )
     })
     .accessibility_label(label)
 }
 
-fn account_menu_row(mark: Div, title: &str, subtitle: Option<&str>, cx: &App) -> Div {
+fn account_menu_row(
+    mark: Div,
+    title: &str,
+    subtitle: Option<&str>,
+    detail: Option<AnyElement>,
+    cx: &App,
+) -> Div {
     div()
         .flex_1()
         .min_w(px(0.))
@@ -630,6 +659,7 @@ fn account_menu_row(mark: Div, title: &str, subtitle: Option<&str>, cx: &App) ->
                             .text_color(cx.theme().muted_foreground)
                             .child(subtitle.to_owned()),
                     )
-                }),
+                })
+                .children(detail),
         )
 }

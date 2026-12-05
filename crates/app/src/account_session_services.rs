@@ -1,9 +1,10 @@
 use std::rc::Rc;
 
 use matrix_workspace_core::{
-    AccountDevices, AccountDirectory, AccountProfile, ConversationDraftStore, DeviceVerifier,
-    EncryptionRecovery, LocalMatrixData, MemberAvatars, MessageAlertBackend, PasswordAuthenticator,
-    RoomAccess, RoomNotificationRules, SessionRestorer, SessionSignOut, SsoAuthenticator,
+    AccountDevices, AccountDirectory, AccountPresence, AccountProfile, ConversationDraftStore,
+    DeviceVerifier, EncryptionRecovery, LocalMatrixData, MemberAvatars, MessageAlertBackend,
+    PasswordAuthenticator, RoomAccess, RoomNotificationRules, SessionRestorer, SessionSignOut,
+    SsoAuthenticator,
 };
 
 /// Application ports used by the account-session area of the workspace.
@@ -17,6 +18,7 @@ pub struct AccountSessionServices {
     pub(crate) encryption_recovery: Option<Rc<dyn EncryptionRecovery>>,
     pub(crate) account_directory: Option<Rc<dyn AccountDirectory>>,
     pub(crate) profile: Option<Rc<dyn AccountProfile>>,
+    pub(crate) presence: Option<Rc<dyn AccountPresence>>,
     pub(crate) member_avatars: Option<Rc<dyn MemberAvatars>>,
     pub(crate) room_notification_rules: Option<Rc<dyn RoomNotificationRules>>,
     pub(crate) devices: Option<Rc<dyn AccountDevices>>,
@@ -44,6 +46,7 @@ impl AccountSessionServices {
             encryption_recovery: None,
             account_directory: None,
             profile: None,
+            presence: None,
             member_avatars: None,
             room_notification_rules: None,
             devices: None,
@@ -65,6 +68,11 @@ impl AccountSessionServices {
 
     pub fn with_profile(mut self, profile: Rc<dyn AccountProfile>) -> Self {
         self.profile = Some(profile);
+        self
+    }
+
+    pub fn with_presence(mut self, presence: Rc<dyn AccountPresence>) -> Self {
+        self.presence = Some(presence);
         self
     }
 

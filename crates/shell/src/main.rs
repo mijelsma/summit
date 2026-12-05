@@ -123,6 +123,7 @@ fn run(launch: LaunchOptions) {
                             )
                             .with_encryption_recovery(account_session.clone())
                             .with_profile(account_session.clone())
+                            .with_presence(account_session.clone())
                             .with_member_avatars(account_session.clone())
                             .with_room_notification_rules(account_session.clone())
                             .with_devices(account_session.clone())

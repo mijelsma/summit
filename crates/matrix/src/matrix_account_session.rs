@@ -3,6 +3,7 @@ mod browser_sso;
 mod drafts;
 #[cfg(not(target_family = "wasm"))]
 mod native_sso;
+mod presence;
 mod profile;
 mod room_access;
 mod room_notification_rules;
@@ -1775,6 +1776,65 @@ mod tests {
                 .await,
             Ok(DeviceRevocationProgress::Removed)
         ));
+    }
+
+    #[tokio::test]
+    async fn reads_presence_from_only_the_active_account_and_reports_denial() {
+        use matrix_workspace_core::{AccountPresence, PresenceAvailability, PresenceError};
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let directory = TempDir::new().unwrap();
+        let persistence = NativeSessionPersistence::new(
+            directory.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        );
+        let session = MatrixAccountSession::with_native_persistence(persistence);
+        let request =
+            PasswordSignInRequest::new(server.uri(), "alice".into(), "synthetic-password".into())
+                .unwrap();
+        let account = session.authenticate(request).await.unwrap();
+        let inactive =
+            AuthenticatedAccount::new(account.user_id().into(), "https://other.example.org".into());
+        assert_eq!(
+            session.load_presence(inactive).await,
+            Err(PresenceError::AccountUnavailable)
+        );
+
+        let endpoint = "/_matrix/client/v3/presence/@alice:example.org/status";
+        for (code, response) in [
+            (
+                200,
+                serde_json::json!({"presence":"unavailable", "status_msg":"Sketching"}),
+            ),
+            (
+                200,
+                serde_json::json!({"presence":"offline", "status_msg":""}),
+            ),
+            (
+                403,
+                serde_json::json!({"errcode":"M_FORBIDDEN", "error":"Presence disabled"}),
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(endpoint))
+                .and(bearer_token("synthetic-access-token"))
+                .respond_with(ResponseTemplate::new(code).set_body_json(response))
+                .up_to_n_times(1)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let away = session.load_presence(account.clone()).await.unwrap();
+        assert_eq!(away.availability(), PresenceAvailability::Away);
+        assert_eq!(away.status(), Some("Sketching"));
+        let offline = session.load_presence(account.clone()).await.unwrap();
+        assert_eq!(offline.availability(), PresenceAvailability::Offline);
+        assert_eq!(offline.status(), None);
+        assert_eq!(
+            session.load_presence(account).await,
+            Err(PresenceError::Unsupported)
+        );
     }
 
     #[tokio::test]
