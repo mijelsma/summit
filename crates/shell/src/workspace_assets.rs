@@ -1,7 +1,7 @@
 // Desktop and browser use the same local GPUI Kit icon bundle.
 gpui_kit::assets::icon_assets!(
     pub(crate) WorkspaceAssets,
-    [Accessibility, ArrowLeft, Bell, Bold, Bookmark, Check, ChevronDown, ChevronRight, CircleCheck, CircleDot, Clock, Close, Code, Download, Ellipsis, Eye, EyeOff, FileText, Files, Film, Folder, Hash, House, Italic, Languages, Link2, List, ListOrdered, Lock, Menu, MessageSquare, MessagesSquare, Monitor, Moon, Paintbrush, PanelsTopLeft, Pin, Plus, Quote, Reply, Search, Settings, SquareCode, SquarePen, Strikethrough, Sun, TriangleAlert, User, Users, Video, X]
+    [Accessibility, ArrowDown, ArrowLeft, ArrowUp, Bell, Bold, Bookmark, Check, ChevronDown, ChevronRight, CircleCheck, CircleDot, Clock, Close, Code, Download, Ellipsis, Eye, EyeOff, FileText, Files, Film, Folder, GripVertical, Hash, House, Italic, Languages, Link2, List, ListOrdered, Lock, Menu, MessageSquare, MessagesSquare, Monitor, Moon, Paintbrush, PanelsTopLeft, Pin, Plus, Quote, Reply, Search, Settings, SquareCode, SquarePen, Strikethrough, Sun, TriangleAlert, User, Users, Video, X]
 );
 
 #[cfg(test)]
@@ -14,7 +14,9 @@ mod tests {
     fn embeds_workspace_and_component_icons_for_every_platform() {
         for path in [
             "icons/accessibility.svg",
+            "icons/arrow-down.svg",
             "icons/arrow-left.svg",
+            "icons/arrow-up.svg",
             "icons/bell.svg",
             "icons/bold.svg",
             "icons/bookmark.svg",
@@ -33,6 +35,7 @@ mod tests {
             "icons/file-text.svg",
             "icons/files.svg",
             "icons/folder.svg",
+            "icons/grip-vertical.svg",
             "icons/hash.svg",
             "icons/house.svg",
             "icons/italic.svg",

@@ -1,0 +1,271 @@
+use gpui_kit::{
+    App, Context, Div, Entity, IntoElement, Render, Role, TestSupportExt as _, Window,
+    assets::IconName,
+    component::{
+        Disableable as _, Icon, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        checkbox::Checkbox,
+        radio::Radio,
+    },
+    div,
+    prelude::*,
+    px, rgb,
+};
+use matrix_workspace_core::SidebarDestination;
+
+use crate::{
+    design::{
+        components::{
+            destination_label_icon,
+            preference_form::{heading, hint, section},
+        },
+        tokens::{color::Palette, dimension, radius, space},
+    },
+    navigation_settings::NavigationSettings,
+};
+
+pub(super) fn navigation(settings: &Entity<NavigationSettings>, palette: Palette, cx: &App) -> Div {
+    let state = settings.read(cx);
+    let preferences = state.preferences;
+    let editable = !state.is_busy();
+    let destinations = preferences.order();
+    let retry = settings.clone();
+    div()
+        .flex()
+        .gap(px(space::XXL))
+        .flex_col()
+        .child(
+            section("Tabs in the navigation rail")
+                .child(hint(
+                    "Choose which tabs to show. Drag or use the arrows to change their order.",
+                    palette,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .children(destinations.into_iter().enumerate().map(
+                            |(index, destination)| {
+                                tab_row(
+                                    settings,
+                                    destination,
+                                    index,
+                                    preferences.shows(destination),
+                                    editable,
+                                    palette,
+                                )
+                            },
+                        ))
+                        .children(
+                            [
+                                ("nav-files", "Files", IconName::Files),
+                                ("nav-tools", "Apps and tools", IconName::Settings),
+                            ]
+                            .map(|(id, label, icon)| {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .min_h(px(dimension::CONVERSATION_ROW_NARROW))
+                                    .pl(px(space::XL))
+                                    .child(tab_checkbox(id, label, icon, false).disabled(true))
+                            }),
+                        ),
+                ),
+        )
+        .child(
+            section("Navigation tab appearance").children(
+                [
+                    ("nav-icons-text", "Icons & text", false),
+                    ("nav-icons-only", "Icons only", true),
+                ]
+                .map(|(id, label, icons_only)| {
+                    let settings = settings.clone();
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(space::XS))
+                        .child(
+                            Radio::new(id)
+                                .small()
+                                .label(label)
+                                .checked(preferences.icons_only == icons_only)
+                                .disabled(!editable)
+                                .on_click(move |_, _, cx| {
+                                    settings.update(cx, |settings, cx| {
+                                        settings.change(|prefs| prefs.icons_only = icons_only, cx)
+                                    });
+                                }),
+                        )
+                        .children(icons_only.then(|| {
+                            hint("Hide tab labels and numerical workspace badges.", palette)
+                                .pl(px(space::XL))
+                        }))
+                }),
+            ),
+        )
+        .children(state.save_failed.then(|| {
+            div()
+                .id("navigation-save-failed")
+                .test_support()
+                .role(Role::Status)
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(space::SM))
+                .child(hint("Could not save your navigation choices.", palette))
+                .child(
+                    Button::new("navigation-retry")
+                        .outline()
+                        .compact()
+                        .label("Retry")
+                        .on_click(move |_, _, cx| {
+                            retry.update(cx, |settings, cx| settings.change(|_| {}, cx))
+                        }),
+                )
+        }))
+}
+
+fn tab_row(
+    settings: &Entity<NavigationSettings>,
+    destination: SidebarDestination,
+    index: usize,
+    visible: bool,
+    editable: bool,
+    palette: Palette,
+) -> impl IntoElement {
+    let id = destination.id();
+    let (label, icon) = destination_label_icon(destination);
+    let toggle = settings.clone();
+    let reorder = settings.clone();
+    let row = div()
+        .id(format!("navigation-tab-{id}"))
+        .test_support()
+        .min_h(px(dimension::CONVERSATION_ROW_NARROW))
+        .flex()
+        .items_center()
+        .rounded(px(radius::SM));
+    row.when(editable, |row| {
+        row.hover(|style| style.bg(rgb(palette.surface_subtle)))
+            .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(rgb(palette.surface_subtle)))
+            .on_drop(move |drag: &DraggedTab, _, cx| {
+                reorder.update(cx, |settings, cx| {
+                    settings.change(|prefs| prefs.move_to(drag.0, index), cx)
+                });
+            })
+    })
+    .child(
+        div()
+            .id(format!("navigation-drag-{id}"))
+            .test_support()
+            .w(px(space::XL))
+            .min_h(px(dimension::CONVERSATION_ROW_NARROW))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .text_color(rgb(palette.text_muted))
+            .child(Icon::new(IconName::GripVertical).small())
+            .when(editable, |handle| {
+                handle
+                    .cursor_grab()
+                    .on_drag(DraggedTab(destination, palette), |drag, _, _, cx| {
+                        cx.new(|_| *drag)
+                    })
+            }),
+    )
+    .child(
+        div().flex_1().min_w_0().child(
+            tab_checkbox(format!("navigation-visible-{id}"), label, icon, visible)
+                .disabled(!editable || destination != SidebarDestination::DirectMessages)
+                .on_change(move |visible, _, cx| {
+                    toggle.update(cx, |settings, cx| {
+                        settings.change(|prefs| prefs.show_direct_messages = *visible, cx)
+                    });
+                }),
+        ),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .rounded(px(radius::MD))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .children(
+                [
+                    (
+                        "navigation-up",
+                        "up",
+                        IconName::ArrowUp,
+                        index.checked_sub(1),
+                    ),
+                    (
+                        "navigation-down",
+                        "down",
+                        IconName::ArrowDown,
+                        (index + 1 < SidebarDestination::ALL.len()).then_some(index + 1),
+                    ),
+                ]
+                .map(|(move_id, direction, icon, target)| {
+                    let settings = settings.clone();
+                    let action = format!("Move {label} {direction}");
+                    Button::new(format!("{move_id}-{id}"))
+                        .ghost()
+                        .compact()
+                        .icon(icon)
+                        .accessibility_label(action.clone())
+                        .tooltip(action)
+                        .disabled(!editable || target.is_none())
+                        .on_click(move |_, _, cx| {
+                            if let Some(target) = target {
+                                settings.update(cx, |settings, cx| {
+                                    settings.change(|prefs| prefs.move_to(destination, target), cx)
+                                });
+                            }
+                        })
+                }),
+            ),
+    )
+}
+
+fn tab_checkbox(
+    id: impl Into<gpui_kit::ElementId>,
+    label: &'static str,
+    icon: IconName,
+    checked: bool,
+) -> Checkbox {
+    Checkbox::new(id)
+        .small()
+        .accessibility_label(label)
+        .checked(checked)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::XS))
+                .child(Icon::new(icon).small().flex_shrink_0())
+                .child(label),
+        )
+}
+
+#[derive(Clone, Copy)]
+struct DraggedTab(SidebarDestination, Palette);
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (label, icon) = destination_label_icon(self.0);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(space::SM))
+            .p(px(space::SM))
+            .rounded(px(radius::MD))
+            .border_1()
+            .border_color(rgb(self.1.border))
+            .bg(rgb(self.1.surface))
+            .text_color(rgb(self.1.text))
+            .child(Icon::new(icon).small())
+            .child(heading(label))
+    }
+}

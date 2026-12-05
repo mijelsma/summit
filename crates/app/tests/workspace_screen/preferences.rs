@@ -930,3 +930,151 @@ fn dock_preferences_follow_unread_activity_and_keep_the_subordinate_choice(
     assert!(dock.attention.get().is_none());
     assert!(!backend.preferences.borrow().contains_key(&second));
 }
+
+#[derive(Default)]
+struct FixtureNavigationPreferences {
+    current: Cell<matrix_workspace_core::NavigationPreferences>,
+    fail_next_save: Cell<bool>,
+}
+
+impl matrix_workspace_core::NavigationPreferenceStore for FixtureNavigationPreferences {
+    fn load_navigation(
+        &self,
+    ) -> matrix_workspace_core::NavigationPreferenceFuture<
+        matrix_workspace_core::NavigationPreferences,
+    > {
+        let current = self.current.get();
+        Box::pin(async move { current })
+    }
+
+    fn save_navigation(
+        &self,
+        preferences: matrix_workspace_core::NavigationPreferences,
+    ) -> matrix_workspace_core::NavigationPreferenceFuture<bool> {
+        let saved = !self.fail_next_save.replace(false);
+        if saved {
+            self.current.set(preferences);
+        }
+        Box::pin(async move { saved })
+    }
+}
+
+#[gpui_kit::test]
+fn navigation_preferences_reorder_hide_and_restore_the_workspace_tabs(cx: &mut TestAppContext) {
+    use matrix_workspace_core::SidebarDestination::{Activity, DirectMessages, Home};
+
+    let store = Rc::new(FixtureNavigationPreferences::default());
+    let open = |cx: &mut TestAppContext| {
+        open_restored_workspace_with_screen(
+            cx,
+            room_requests(
+                [Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture],
+            ),
+            |services| services,
+            |screen, _, cx| screen.with_navigation_preferences(store.clone(), cx),
+        )
+    };
+    let window = open(cx);
+    cx.run_until_parked();
+    let labelled_height = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let height = window.find("rail-dms").bounds().size.height;
+            window.click("rail-dms", cx);
+            window.render_frame(cx);
+            window.click("workspace-preferences", cx);
+            window.render_frame(cx);
+            window.click("preferences-category-navigation", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("navigation-visible-home").disabled(),
+                Some(true)
+            );
+            assert_eq!(
+                window.find("navigation-visible-activity").disabled(),
+                Some(true)
+            );
+            assert_eq!(window.find("nav-files").disabled(), Some(true));
+            let from = window.find("navigation-drag-activity").bounds().center();
+            let to = window.find("navigation-tab-home").bounds().center();
+            window.drag(from, to, cx);
+            height
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        store.current.get().order(),
+        [Activity, Home, DirectMessages]
+    );
+
+    store.fail_next_save.set(true);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("navigation-up-dms", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        store.current.get().order(),
+        [Activity, Home, DirectMessages]
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("navigation-save-failed");
+        window.click("navigation-retry", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        store.current.get().order(),
+        [Activity, DirectMessages, Home]
+    );
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("navigation-visible-dms", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("nav-icons-only", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("nav-icons-only").checked(), Some(true));
+        window.click("close", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("rail-dms").is_none());
+        let home = window.find("rail-home");
+        let activity = window.find("rail-activity");
+        assert_eq!(home.label(), Some("Home, current view"));
+        assert!(home.bounds().size.height < labelled_height);
+        assert!(activity.bounds().top() < home.bounds().top());
+    })
+    .unwrap();
+
+    let reopened = open(cx);
+    cx.run_until_parked();
+    cx.simulate_window_resize(reopened, size(px(620.), px(760.)));
+    cx.update_window(reopened, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("sidebar-nav-dms").is_none());
+        let activity = window.find("sidebar-nav-activity");
+        let home = window.find("sidebar-nav-home");
+        assert!(activity.bounds().left() < home.bounds().left());
+        assert_eq!(activity.label(), Some("Activity"));
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-navigation", cx);
+        window.render_frame(cx);
+        let last = window.find("navigation-down-home").bounds();
+        assert!(last.right() <= px(620.));
+        assert_eq!(window.find("nav-icons-only").checked(), Some(true));
+    })
+    .unwrap();
+}

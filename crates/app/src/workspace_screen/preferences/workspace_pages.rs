@@ -8,8 +8,7 @@ use gpui_kit::{
 };
 
 use crate::design::components::preference_form::{
-    check, checks, description, divider, heading, hint, radio_choices, radios, section,
-    unavailable_checkbox,
+    checks, description, divider, heading, hint, radios, section, unavailable_checkbox,
 };
 use crate::design::tokens::{color::Palette, space};
 
@@ -78,31 +77,6 @@ fn status_option(
                         .child(when),
                 ),
         )
-}
-
-pub(super) fn navigation(palette: Palette) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(space::XL))
-        .child(
-            section("Tabs in the navigation rail")
-                .child(check("nav-home", "Home", true))
-                .child(check("nav-dms", "DMs", true))
-                .child(check("nav-activity", "Activity", true))
-                .child(checks(&[
-                    ("nav-files", "Files"),
-                    ("nav-tools", "Apps and tools"),
-                ])),
-        )
-        .child(divider(palette))
-        .child(section("Navigation tab appearance").child(radio_choices(
-            &[
-                ("nav-icons-text", "Icons & text"),
-                ("nav-icons-only", "Icons only"),
-            ],
-            Some("nav-icons-text"),
-        )))
 }
 
 pub(super) fn home(palette: Palette) -> Div {

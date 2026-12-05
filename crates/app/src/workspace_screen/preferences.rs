@@ -6,6 +6,7 @@ mod category;
 mod language_and_region;
 mod mark_as_read;
 mod messages_and_media;
+mod navigation;
 mod notifications;
 mod workspace_pages;
 
@@ -38,6 +39,7 @@ use crate::{
         components::{preference_form as form, preference_navigation_row},
         tokens::{breakpoint, color, dimension, space, typography},
     },
+    navigation_settings::NavigationSettings,
     workspace_connection::WorkspaceConnection,
 };
 
@@ -53,6 +55,8 @@ actions!(
 struct PreferencesDialog {
     category: Option<Category>,
     appearance: Entity<AppearanceSettings>,
+    navigation: Entity<NavigationSettings>,
+    _navigation: Subscription,
     connection: Option<Entity<WorkspaceConnection>>,
     conversation_notifications: Option<Entity<ConversationNotifications>>,
     categories: [(FocusHandle, Subscription); Category::ALL.len()],
@@ -129,6 +133,9 @@ impl WorkspaceScreen {
                 .as_ref()
                 .map(|rules| cx.observe(rules, |_: &mut PreferencesDialog, _, cx| cx.notify()));
             let resize = cx.observe_window_bounds(window, PreferencesDialog::window_resized);
+            let navigation = self.navigation_settings.clone();
+            let navigation_changes =
+                cx.observe(&navigation, |_: &mut PreferencesDialog, _, cx| cx.notify());
             let navigation_scroll = ScrollHandle::new();
             let categories = Category::ALL.map(|category| {
                 let focus = cx.focus_handle();
@@ -142,6 +149,8 @@ impl WorkspaceScreen {
             PreferencesDialog {
                 category: (!is_compact(window)).then_some(Category::Availability),
                 appearance: self.appearance.clone(),
+                navigation,
+                _navigation: navigation_changes,
                 connection,
                 conversation_notifications,
                 categories,
@@ -286,7 +295,7 @@ impl PreferencesDialog {
                     }),
                 palette,
             ),
-            Category::Navigation => workspace_pages::navigation(palette),
+            Category::Navigation => navigation::navigation(&self.navigation, palette, cx),
             Category::Home => workspace_pages::home(palette),
             Category::Appearance => {
                 appearance::appearance(self.appearance.clone().into_any_element(), palette)
