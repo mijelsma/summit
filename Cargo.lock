@@ -5703,6 +5703,7 @@ dependencies = [
  "matrix-workspace-core",
  "mime_guess",
  "open",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.3",

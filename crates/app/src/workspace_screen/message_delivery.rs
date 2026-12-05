@@ -72,18 +72,22 @@ impl WorkspaceScreen {
         let (attach, attachment) = self.attachment_control(&live.attachments, palette, cx);
         let screen = cx.entity();
         let account = self.active_account(cx)?;
+        let mut actions = vec![attach];
+        actions.extend(self.gif_picker_trigger(
+            account,
+            room_id,
+            live.attachments.can_choose(),
+            cx,
+        ));
+        actions.push(self.composer_emoji_picker(account, room_id, cx));
+        actions.push(self.composer_mention_trigger(account, room_id, live, cx));
         Some(ComposerSubmission {
             state,
             can_send,
             file_button,
             file_error: live.attachments.error(),
             draft_error: self.draft_storage_error(cx),
-            actions: vec![
-                attach,
-                self.gif_picker_trigger(account, room_id, live.attachments.can_choose(), cx),
-                self.composer_emoji_picker(account, room_id, cx),
-                self.composer_mention_trigger(account, room_id, live, cx),
-            ],
+            actions,
             attachment,
             reply: self.composer_reply_reference(palette, cx),
             typing: live.typing.peer_label().map(str::to_owned),

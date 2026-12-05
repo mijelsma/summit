@@ -1,46 +1,50 @@
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Focusable, IntoElement, ObjectFit, Render, RenderImage, Role,
-    Subscription, Task, TestSupportExt as _, WeakEntity, Window,
+    AnyElement, App, Context, Entity, Focusable, IntoElement, ObjectFit, Render, RenderImage,
+    RenderOnce, Role, SharedString, Subscription, Task, TestSupportExt as _, WeakEntity, Window,
     component::{
         ActiveTheme as _, Disableable as _, IndexPath, WindowExt as _,
         button::{Button, ButtonVariants as _},
+        input::{Input, InputEvent, InputState},
         list::{List, ListDelegate, ListEvent, ListItem, ListState},
     },
     div, img,
     prelude::*,
-    px,
+    px, rgb,
 };
-use matrix_workspace_core::AuthenticatedAccount;
+use matrix_workspace_core::{AuthenticatedAccount, GifError, GifIntegration, GifPage, GifResult};
 
-use super::{
-    WorkspaceScreen,
-    gif_catalogue::{CatalogueGif, GIFS},
-};
+use super::{WorkspaceScreen, gif_preferences::GifSettings};
 use crate::{
-    design::{
-        components::select_first_search_result,
-        tokens::{space, typography},
-    },
-    raster_image::AttachmentImage,
+    design::tokens::{color, space, typography},
+    open_external_url::open_external_url,
+    raster_image::{AttachmentImage, decode_raster, render_raster, validate_gif},
 };
 
 struct GifPicker {
     screen: WeakEntity<WorkspaceScreen>,
     account: AuthenticatedAccount,
     room_id: String,
+    service: Rc<dyn GifIntegration>,
+    input: Entity<InputState>,
     list: Entity<ListState<GifResults>>,
-    scope: Option<Subscription>,
+    _scope: Subscription,
+    _settings: Subscription,
+    _query: Subscription,
     _events: Subscription,
-    previews: Option<Task<()>>,
-    validation: Option<Task<()>>,
-    error: Option<&'static str>,
+    search: Option<Task<()>>,
+    download: Option<Task<()>>,
+    displayed: Option<(String, Option<u32>)>,
+    generation: u64,
+    error: Option<GifError>,
+    brand: Option<Arc<RenderImage>>,
 }
 
 struct GifResults {
-    matching: Vec<usize>,
-    previews: Option<Vec<Option<Arc<RenderImage>>>>,
+    service: Rc<dyn GifIntegration>,
+    entries: Vec<GifResult>,
+    generation: u64,
 }
 
 impl WorkspaceScreen {
@@ -50,172 +54,248 @@ impl WorkspaceScreen {
         room_id: &str,
         can_choose: bool,
         cx: &Context<Self>,
-    ) -> AnyElement {
+    ) -> Option<AnyElement> {
+        let settings = self.gif_settings.as_ref()?.clone();
+        if !settings.read(cx).available() {
+            return None;
+        }
         let account = account.clone();
         let room_id = room_id.to_owned();
-        Button::new("composer-gif-picker")
-            .ghost()
-            .compact()
-            .label("GIF")
-            .accessibility_label("Find a GIF")
-            .tooltip("Find a GIF")
-            .disabled(!can_choose)
-            .on_click(cx.listener(move |screen, _, window, cx| {
-                if screen.is_selected_conversation(&account, &room_id, cx)
-                    && screen
-                        .current_live_rooms(cx)
-                        .is_some_and(|live| live.attachments.can_choose())
-                    && !window.has_active_dialog(cx)
-                {
-                    GifPicker::open(cx.entity(), account.clone(), room_id.clone(), window, cx);
-                }
-            }))
-            .into_any_element()
+        Some(
+            Button::new("composer-gif-picker")
+                .ghost()
+                .compact()
+                .label("GIF")
+                .accessibility_label("Find a GIF")
+                .tooltip("Find a GIF")
+                .disabled(!can_choose)
+                .on_click(cx.listener(move |screen, _, window, cx| {
+                    if settings.read(cx).available()
+                        && screen.is_selected_conversation(&account, &room_id, cx)
+                        && screen
+                            .current_live_rooms(cx)
+                            .is_some_and(|live| live.attachments.can_choose())
+                        && !window.has_active_dialog(cx)
+                    {
+                        GifPicker::open(
+                            cx.entity(),
+                            settings.clone(),
+                            account.clone(),
+                            room_id.clone(),
+                            window,
+                            cx,
+                        );
+                    }
+                }))
+                .into_any_element(),
+        )
     }
 }
 
 impl GifPicker {
     fn open(
         screen: Entity<WorkspaceScreen>,
+        settings: Entity<GifSettings>,
         account: AuthenticatedAccount,
         room_id: String,
         window: &mut Window,
         cx: &mut App,
     ) {
+        let service = settings.read(cx).service();
+        let logo_bytes = if cx.theme().is_dark() {
+            include_bytes!("../../assets/giphy/powered-by-giphy-white.png").as_slice()
+        } else {
+            include_bytes!("../../assets/giphy/powered-by-giphy-black.png").as_slice()
+        };
         let form = cx.new(|cx: &mut Context<Self>| {
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search GIPHY"));
             let list = cx.new(|cx| {
-                let results = GifResults {
-                    matching: (0..GIFS.len()).collect(),
-                    previews: None,
-                };
-                let mut state = ListState::new(results, window, cx).searchable(true);
-                state.set_selected_index(Some(IndexPath::default()), window, cx);
-                state
+                ListState::new(
+                    GifResults {
+                        service: service.clone(),
+                        entries: Vec::new(),
+                        generation: 0,
+                    },
+                    window,
+                    cx,
+                )
             });
             let events =
-                cx.subscribe_in(
-                    &list,
-                    window,
-                    |picker, list, event, window, cx| match event {
-                        ListEvent::Confirm(index) => {
-                            if let Some(gif) = list.read(cx).delegate().choice(index.row) {
-                                picker.attach(gif, window, cx);
-                            }
-                        }
-                        ListEvent::Cancel => window.close_dialog(cx),
-                        ListEvent::Select(_) => cx.notify(),
-                    },
-                );
+                cx.subscribe_in(&list, window, |picker, _, event, window, cx| match event {
+                    ListEvent::Confirm(index) => picker.attach(index.row, window, cx),
+                    ListEvent::Cancel => window.close_dialog(cx),
+                    ListEvent::Select(_) => cx.notify(),
+                });
+            let query =
+                cx.subscribe_in(&input, window, |picker, _, event, window, cx| match event {
+                    InputEvent::PressEnter { .. } => picker.submit_query(window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                });
             let scope = cx.observe_in(&screen, window, |picker, screen, window, cx| {
-                if picker.scope.is_some()
-                    && !screen.read(cx).is_selected_conversation(
-                        &picker.account,
-                        &picker.room_id,
-                        cx,
-                    )
+                if !screen
+                    .read(cx)
+                    .is_selected_conversation(&picker.account, &picker.room_id, cx)
                 {
                     window.close_dialog(cx);
                 }
             });
-            let background = cx.background_executor().clone();
-            let previews = cx.spawn_in(window, async move |picker, cx| {
-                let previews = background
-                    .spawn(async {
-                        GIFS.iter()
-                            .map(|gif| AttachmentImage::Thumbnail.decode(gif.bytes).ok())
-                            .collect()
-                    })
-                    .await;
-                let _ = picker.update_in(cx, |picker, _, cx| {
-                    picker.previews = None;
-                    picker.list.update(cx, |list, cx| {
-                        list.delegate_mut().previews = Some(previews);
-                        cx.notify();
-                    });
-                    cx.notify();
+            let settings_changes =
+                cx.observe_in(&settings, window, |_: &mut Self, settings, window, cx| {
+                    if !settings.read(cx).available() {
+                        window.close_dialog(cx);
+                    }
                 });
-            });
             Self {
                 screen: screen.downgrade(),
                 account,
                 room_id,
+                service,
+                input,
                 list,
-                scope: Some(scope),
+                _scope: scope,
+                _settings: settings_changes,
+                _query: query,
                 _events: events,
-                previews: Some(previews),
-                validation: None,
+                search: None,
+                download: None,
+                displayed: None,
+                generation: 0,
                 error: None,
+                brand: decode_raster(logo_bytes).ok().map(render_raster),
             }
         });
-        let focus = form.read(cx).list.read(cx).focus_handle(cx);
+        let focus = form.read(cx).input.read(cx).focus_handle(cx);
         window.open_dialog(cx, move |dialog, window, _| {
             let closing = form.clone();
             dialog
                 .title("Find a GIF")
-                .width(px(450.))
+                .width(px(490.))
                 .max_w(window.viewport_size().width - px(space::XL))
                 .on_ok(|_, _, _| false)
                 .on_close(move |_, window, cx| {
-                    closing.update(cx, |picker, cx| picker.close(window, cx));
+                    closing.update(cx, |picker, cx| picker.close(window, cx))
                 })
                 .child(form.clone())
         });
         window.defer(cx, move |window, cx| focus.focus(window, cx));
     }
 
-    fn attach(&mut self, gif: &'static CatalogueGif, window: &mut Window, cx: &mut Context<Self>) {
-        if self.validation.is_some() {
+    fn submit_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.input.read(cx).value().to_string();
+        if !query.trim().is_empty() {
+            self.begin_search(query, 0, window, cx);
+        }
+    }
+
+    fn begin_search(
+        &mut self,
+        query: String,
+        offset: u32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.download.is_some() {
             return;
         }
+        self.generation = self.generation.wrapping_add(1);
+        let generation = self.generation;
+        self.search = None;
         self.error = None;
-        let background = cx.background_executor().clone();
-        self.validation = Some(cx.spawn_in(window, async move |picker, cx| {
-            let valid =
-                background
-                    .spawn(async move {
-                        gif.is_gif() && AttachmentImage::Preview.decode(gif.bytes).is_ok()
-                    })
-                    .await;
+        self.displayed = None;
+        self.set_results(Vec::new(), window, cx);
+        let work = self.service.search(query.clone(), offset);
+        self.search = Some(cx.spawn_in(window, async move |picker, cx| {
+            let result = work.await;
             let _ = picker.update_in(cx, |picker, window, cx| {
-                picker.validation = None;
-                if !valid {
-                    picker.error = Some("This GIF could not be opened. Choose another GIF.");
-                    cx.notify();
+                if picker.generation != generation {
                     return;
                 }
-                let staged = picker
-                    .screen
-                    .update(cx, |screen, cx| {
-                        screen.stage_composer_attachment(
-                            &picker.account,
-                            &picker.room_id,
-                            gif.file_name,
-                            gif.bytes.to_vec(),
-                            cx,
-                        )
-                    })
-                    .unwrap_or(false);
-                if staged {
-                    window.close_dialog(cx);
-                } else {
-                    picker.error = Some("This conversation cannot accept a GIF right now.");
-                    cx.notify();
+                picker.search = None;
+                match result {
+                    Ok(GifPage {
+                        results,
+                        next_offset,
+                    }) => {
+                        picker.displayed = Some((query, next_offset));
+                        picker.set_results(results, window, cx);
+                    }
+                    Err(error) => picker.error = Some(error),
                 }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn set_results(&self, results: Vec<GifResult>, window: &mut Window, cx: &mut Context<Self>) {
+        self.list.update(cx, |list, cx| {
+            let first = (!results.is_empty()).then_some(IndexPath::default());
+            list.delegate_mut().entries = results;
+            list.delegate_mut().generation = self.generation;
+            list.set_selected_index(first, window, cx);
+            cx.notify();
+        });
+    }
+
+    fn attach(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.is_some() || self.download.is_some() {
+            return;
+        }
+        let Some(gif) = self.list.read(cx).delegate().entries.get(index).cloned() else {
+            return;
+        };
+        let file_name = gif_filename(&gif.title);
+        let work = self.service.download(gif);
+        self.error = None;
+        let background = cx.background_executor().clone();
+        self.download = Some(cx.spawn_in(window, async move |picker, cx| {
+            let prepared = match work.await {
+                Ok(bytes) => {
+                    background
+                        .spawn(async move {
+                            validate_gif(&bytes).map_err(|_| GifError::InvalidGif)?;
+                            Ok(bytes)
+                        })
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+            let _ = picker.update_in(cx, |picker, window, cx| {
+                picker.download = None;
+                match prepared {
+                    Ok(bytes) => {
+                        let staged = picker
+                            .screen
+                            .update(cx, |screen, cx| {
+                                screen.stage_composer_attachment(
+                                    &picker.account,
+                                    &picker.room_id,
+                                    &file_name,
+                                    bytes,
+                                    cx,
+                                )
+                            })
+                            .unwrap_or(false);
+                        if staged {
+                            window.close_dialog(cx);
+                        } else {
+                            picker.error = Some(GifError::Disabled);
+                        }
+                    }
+                    Err(error) => picker.error = Some(error),
+                }
+                cx.notify();
             });
         }));
         cx.notify();
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.scope = None;
-        self.previews = None;
-        self.validation = None;
-        let previews = self
-            .list
-            .update(cx, |list, _| list.delegate_mut().previews.take());
-        for image in previews.into_iter().flatten().flatten() {
-            cx.drop_image(image, Some(window));
-        }
+        self.generation = self.generation.wrapping_add(1);
+        self.search = None;
+        self.download = None;
+        self.set_results(Vec::new(), window, cx);
         let screen = self.screen.clone();
         let account = self.account.clone();
         let room_id = self.room_id.clone();
@@ -231,79 +311,156 @@ impl GifPicker {
 
 impl Render for GifPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let downloading = self.download.is_some();
         let list = self.list.read(cx);
-        let selected = list
+        let has_results = !list.delegate().entries.is_empty();
+        let can_attach = list
             .selected_index()
-            .and_then(|index| list.delegate().choice(index.row));
+            .and_then(|index| list.delegate().entries.get(index.row))
+            .is_some_and(|gif| gif.original.is_some());
+        let next = self
+            .displayed
+            .as_ref()
+            .and_then(|(query, offset)| offset.map(|offset| (query.clone(), offset)));
+        let status = self.error.map(error_copy).or_else(|| {
+            if self.search.is_some() {
+                Some("Searching GIPHY…")
+            } else if self.displayed.is_some() && !has_results {
+                Some("No matching GIFs")
+            } else {
+                None
+            }
+        });
         div()
             .id("gif-picker")
             .test_support()
             .flex()
             .flex_col()
             .gap(px(space::SM))
+            .min_w_0()
             .child(
-                List::new(&self.list)
-                    .search_placeholder("Search GIFs")
-                    .max_h(window.viewport_size().height * 0.46),
+                div()
+                    .min_w_0()
+                    .flex()
+                    .gap(px(space::SM))
+                    .items_center()
+                    .child(
+                        div().min_w_0().flex_1().child(
+                            Input::new(&self.input)
+                                .disabled(downloading)
+                                .aria_label("Search GIPHY"),
+                        ),
+                    )
+                    .child(
+                        Button::new("search-giphy")
+                            .secondary()
+                            .label("Search")
+                            .disabled(downloading || self.input.read(cx).value().trim().is_empty())
+                            .on_click(
+                                cx.listener(|picker, _, window, cx| {
+                                    picker.submit_query(window, cx)
+                                }),
+                            ),
+                    ),
             )
-            .children(self.error.map(|error| {
+            .children(status.map(|message| {
                 div()
                     .id("gif-picker-status")
                     .test_support()
                     .role(Role::Status)
-                    .aria_label(error)
-                    .text_color(cx.theme().muted_foreground)
-                    .child(error)
+                    .aria_label(message)
+                    .child(message)
             }))
+            .when(has_results, |dialog| {
+                dialog.child(List::new(&self.list).max_h(window.viewport_size().height * 0.44))
+            })
             .child(
-                div().flex().justify_end().child(
-                    Button::new("gif-picker-attach")
-                        .primary()
-                        .label(if self.validation.is_some() {
-                            "Preparing GIF…"
-                        } else {
-                            "Attach GIF"
-                        })
-                        .disabled(self.validation.is_some() || selected.is_none())
-                        .on_click(cx.listener(|picker, _, window, cx| {
-                            let list = picker.list.read(cx);
-                            if let Some(gif) = list
-                                .selected_index()
-                                .and_then(|index| list.delegate().choice(index.row))
-                            {
-                                picker.attach(gif, window, cx);
-                            }
-                        })),
-                ),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap(px(space::SM))
+                    .child(
+                        div()
+                            .id("giphy-attribution")
+                            .role(Role::Image)
+                            .aria_label("Powered by GIPHY")
+                            .when_some(self.brand.clone(), |brand, image| {
+                                brand.child(
+                                    img(image)
+                                        .w(px(100.))
+                                        .h(px(36.))
+                                        .object_fit(ObjectFit::Contain),
+                                )
+                            })
+                            .when(self.brand.is_none(), |brand| {
+                                brand.child("Powered by GIPHY")
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(space::SM))
+                            .children(next.map(|(query, offset)| {
+                                Button::new("more-giphy-results")
+                                    .ghost()
+                                    .label("More results")
+                                    .disabled(downloading)
+                                    .on_click(cx.listener(move |picker, _, window, cx| {
+                                        picker.begin_search(query.clone(), offset, window, cx)
+                                    }))
+                            }))
+                            .child(
+                                Button::new("gif-picker-attach")
+                                    .primary()
+                                    .label(if downloading {
+                                        "Downloading GIF…"
+                                    } else {
+                                        "Attach GIF"
+                                    })
+                                    .disabled(downloading || !can_attach)
+                                    .on_click(cx.listener(|picker, _, window, cx| {
+                                        let selected = picker.list.read(cx).selected_index();
+                                        if let Some(selected) = selected {
+                                            picker.attach(selected.row, window, cx);
+                                        }
+                                    })),
+                            ),
+                    ),
             )
     }
 }
 
-impl GifResults {
-    fn choice(&self, row: usize) -> Option<&'static CatalogueGif> {
-        GIFS.get(*self.matching.get(row)?)
+fn error_copy(error: GifError) -> &'static str {
+    match error {
+        GifError::Disabled => "GIPHY is disabled or this conversation can no longer accept a GIF.",
+        GifError::InvalidKey => "GIPHY rejected the API key. Check it in Preferences.",
+        GifError::RateLimited => "GIPHY is limiting requests. Try again later.",
+        GifError::Connection => "GIPHY could not be reached. Check your connection and try again.",
+        GifError::InvalidQuery => "Enter search terms up to 50 characters.",
+        GifError::InvalidGif => "This GIF could not be opened. Choose another GIF.",
+        GifError::TooLarge => "This GIF is too large to attach.",
+        GifError::PreferencesUnavailable => "The local GIPHY settings could not be read.",
     }
+}
+
+fn gif_filename(title: &str) -> String {
+    let name: String = title
+        .chars()
+        .filter(|character| character.is_alphanumeric() || matches!(character, ' ' | '-' | '_'))
+        .take(64)
+        .collect();
+    let name = name.trim();
+    format!("{}.gif", if name.is_empty() { "reaction" } else { name })
 }
 
 impl ListDelegate for GifResults {
     type Item = ListItem;
 
-    fn perform_search(
-        &mut self,
-        query: &str,
-        window: &mut Window,
-        cx: &mut Context<ListState<Self>>,
-    ) -> Task<()> {
-        self.matching = GIFS
-            .iter()
-            .enumerate()
-            .filter_map(|(index, gif)| gif.matches(query).then_some(index))
-            .collect();
-        select_first_search_result(|results| !results.matching.is_empty(), window, cx)
-    }
-
     fn items_count(&self, _: usize, _: &App) -> usize {
-        self.matching.len()
+        self.entries.len()
     }
 
     fn set_selected_index(
@@ -320,76 +477,120 @@ impl ListDelegate for GifResults {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
-        let asset_index = *self.matching.get(index.row)?;
-        let gif = &GIFS[asset_index];
-        let preview = self
-            .previews
-            .as_ref()
-            .and_then(|previews| previews[asset_index].clone());
+        let item = self.entries.get(index.row)?;
+        let palette = color::for_dark_mode(cx.theme().is_dark());
         Some(
-            ListItem::new(("gif-result", asset_index))
-                .h(px(48.))
-                .accessibility_label(gif.name)
+            ListItem::new(("gif-result", index.row))
+                .h(px(72.))
+                .accessibility_label(item.title.clone())
                 .child(
                     div()
+                        .min_w_0()
                         .flex()
                         .items_center()
-                        .min_w_0()
                         .gap(px(space::MD))
-                        .children(preview.map(|image| {
-                            img(image)
-                                .id(format!("gif-preview-{}", gif.file_name))
-                                .w(px(60.))
-                                .h(px(38.))
-                                .rounded_sm()
-                                .object_fit(ObjectFit::Contain)
-                                .test_support()
-                        }))
-                        .child(div().min_w_0().truncate().child(gif.name))
-                        .when(
-                            self.previews
-                                .as_ref()
-                                .is_some_and(|previews| previews[asset_index].is_none()),
-                            |row| {
-                                row.child(
+                        .child(GifPreview {
+                            key: format!(
+                                "giphy-preview-{}-{}-{}",
+                                cx.entity_id(),
+                                self.generation,
+                                index.row
+                            )
+                            .into(),
+                            item: item.clone(),
+                            service: self.service.clone(),
+                        })
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .child(div().truncate().child(item.title.clone()))
+                                .children(item.credit.clone().map(|name| {
                                     div()
+                                        .truncate()
                                         .text_size(px(typography::META))
-                                        .text_color(cx.theme().muted_foreground)
-                                        .child("Preview unavailable"),
-                                )
-                            },
-                        ),
+                                        .text_color(rgb(palette.text_muted))
+                                        .child(name)
+                                })),
+                        )
+                        .children(item.source.as_ref().map(|url| {
+                            let url = url.to_string();
+                            Button::new(("gif-source", index.row))
+                                .compact()
+                                .ghost()
+                                .label("Source")
+                                .on_click(move |_, _, cx| open_external_url(&url, cx))
+                        })),
                 ),
         )
     }
+}
 
-    fn render_empty(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<ListState<Self>>,
-    ) -> impl IntoElement {
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(space::SM))
-            .p(px(space::SM))
-            .child(
-                div()
-                    .id("gif-picker-empty")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label("No matching GIFs")
-                    .child("No matching GIFs"),
-            )
-            .child(
-                Button::new("gif-picker-clear-search")
-                    .ghost()
-                    .label("Clear search")
-                    .on_click(cx.listener(|list, _, window, cx| {
-                        list.set_query("", window, cx);
-                        list.focus_handle(cx).focus(window, cx);
-                    })),
-            )
+#[derive(IntoElement)]
+struct GifPreview {
+    key: SharedString,
+    item: GifResult,
+    service: Rc<dyn GifIntegration>,
+}
+
+enum Preview {
+    Loading { _task: Task<()> },
+    Ready(Arc<RenderImage>),
+    Failed,
+}
+
+impl RenderOnce for GifPreview {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let image_id = self.key.clone();
+        let state = window.use_keyed_state(self.key, cx, move |window, cx| {
+            cx.on_release_in(window, |preview, window, cx| {
+                if let Preview::Ready(image) = preview {
+                    cx.drop_image(image.clone(), Some(window));
+                }
+            })
+            .detach();
+            if self.item.preview.is_none() {
+                return Preview::Failed;
+            }
+            let work = self.service.preview(self.item);
+            let background = cx.background_executor().clone();
+            let task = cx.spawn_in(window, async move |preview, cx| {
+                let image = match work.await {
+                    Ok(bytes) => {
+                        background
+                            .spawn(async move { AttachmentImage::Thumbnail.decode(&bytes).ok() })
+                            .await
+                    }
+                    Err(_) => None,
+                };
+                let _ = preview.update_in(cx, |preview, _, cx| {
+                    *preview = image.map_or(Preview::Failed, Preview::Ready);
+                    cx.notify();
+                });
+            });
+            Preview::Loading { _task: task }
+        });
+        let frame = div()
+            .w(px(98.))
+            .h(px(60.))
+            .flex_shrink_0()
+            .rounded_sm()
+            .overflow_hidden();
+        match state.read(cx) {
+            Preview::Ready(image) => frame.child(
+                img(image.clone())
+                    .id(image_id)
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
+            ),
+            Preview::Loading { .. } => frame,
+            Preview::Failed => frame
+                .flex()
+                .items_center()
+                .text_size(px(typography::META))
+                .child("Preview unavailable"),
+        }
     }
 }

@@ -68,6 +68,13 @@ profile picture, and manage your Matrix account. In **Notifications** you can
 pause alerts, resume them, and edit your daily working hours. Settings apply
 locally per account.
 
+To search for animated GIFs, open **Preferences → GIFs**, enable online GIF
+search, and save your own [GIPHY API key](https://developers.giphy.com/). Summit
+ships without a key and starts with online GIF search disabled. The setting is
+local to your desktop installation or browser origin. Open **GIF** in the
+composer, search, then select **Attach GIF**. Send the staged file as a Matrix
+image. Recipients use their Matrix client to open it and need no GIPHY key.
+
 Use the development views to inspect the synthetic workspace and shared components.
 
 ```sh

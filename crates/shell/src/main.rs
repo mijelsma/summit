@@ -6,6 +6,8 @@ mod appearance_store;
 #[cfg(target_family = "wasm")]
 mod browser_message_alerts;
 #[cfg(target_family = "wasm")]
+mod browser_reduced_motion;
+#[cfg(target_family = "wasm")]
 mod browser_storage;
 #[cfg(target_family = "wasm")]
 mod browser_updates;
@@ -70,6 +72,8 @@ fn run(launch: LaunchOptions) {
             #[cfg(target_family = "wasm")]
             load_web_fonts(cx);
             gpui_kit::init(cx);
+            #[cfg(target_family = "wasm")]
+            browser_reduced_motion::connect(cx);
             cx.bind_keys([KeyBinding::new(
                 if cfg!(target_os = "macos") {
                     "cmd-,"
@@ -143,6 +147,11 @@ fn run(launch: LaunchOptions) {
                                 Rc::new(MatrixHomeserverDiscovery),
                                 services,
                                 appearance_store,
+                                window,
+                                cx,
+                            )
+                            .with_gif_integration(
+                                Rc::new(matrix_workspace_matrix::GiphyIntegration::default()),
                                 window,
                                 cx,
                             )

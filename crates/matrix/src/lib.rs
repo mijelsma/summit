@@ -1,3 +1,6 @@
+mod giphy_integration;
+pub use giphy_integration::GiphyIntegration;
+
 mod account_artifact;
 mod account_devices;
 mod account_profile;

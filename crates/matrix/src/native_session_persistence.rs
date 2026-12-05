@@ -347,7 +347,7 @@ impl NativeSessionSecretStore for KeyringSessionSecretStore {
     }
 }
 
-async fn run_blocking<T: Send + 'static>(
+pub(crate) async fn run_blocking<T: Send + 'static>(
     operation: impl FnOnce() -> Result<T, SessionPersistenceError> + Send + 'static,
 ) -> Result<T, SessionPersistenceError> {
     let (sender, receiver) = oneshot::channel();

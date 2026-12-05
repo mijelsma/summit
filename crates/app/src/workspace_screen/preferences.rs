@@ -16,6 +16,7 @@ use super::{
     conversation_notifications::{
         ConversationNotifications, notification_rule_control, notification_rule_notice,
     },
+    gif_preferences::GifSettingsForm,
 };
 use crate::{
     appearance_settings::AppearanceSettings,
@@ -29,6 +30,7 @@ actions!(workspace, [OpenPreferences, OpenNotificationPreferences]);
 enum Category {
     Appearance,
     Notifications,
+    Gifs,
 }
 
 impl Category {
@@ -36,6 +38,7 @@ impl Category {
         match self {
             Self::Appearance => "Appearance",
             Self::Notifications => "Notifications",
+            Self::Gifs => "GIFs",
         }
     }
 
@@ -43,6 +46,7 @@ impl Category {
         match self {
             Self::Appearance => IconName::Palette,
             Self::Notifications => IconName::Bell,
+            Self::Gifs => IconName::Film,
         }
     }
 
@@ -50,6 +54,7 @@ impl Category {
         match self {
             Self::Appearance => "preferences-category-appearance",
             Self::Notifications => "preferences-category-notifications",
+            Self::Gifs => "preferences-category-gifs",
         }
     }
 }
@@ -61,6 +66,8 @@ struct PreferencesDialog {
     conversation_notifications: Option<Entity<ConversationNotifications>>,
     appearance_category: FocusHandle,
     notifications_category: FocusHandle,
+    gifs_category: FocusHandle,
+    gif_form: Option<Entity<GifSettingsForm>>,
     back: FocusHandle,
     sidebar_workspace: Option<WeakEntity<WorkspaceScreen>>,
     _account: Option<Subscription>,
@@ -130,6 +137,10 @@ impl WorkspaceScreen {
                 conversation_notifications,
                 appearance_category: cx.focus_handle(),
                 notifications_category: cx.focus_handle(),
+                gifs_category: cx.focus_handle(),
+                gif_form: self.gif_settings.as_ref().map(|settings| {
+                    cx.new(|cx| GifSettingsForm::new(settings.clone(), window, cx))
+                }),
                 back: cx.focus_handle(),
                 sidebar_workspace,
                 _account: account,
@@ -176,6 +187,7 @@ impl PreferencesDialog {
         match category {
             Category::Appearance => &self.appearance_category,
             Category::Notifications => &self.notifications_category,
+            Category::Gifs => &self.gifs_category,
         }
     }
 
@@ -209,7 +221,8 @@ impl PreferencesDialog {
         if is_compact(window) {
             if self.category.is_some()
                 && (self.appearance_category.is_focused(window)
-                    || self.notifications_category.is_focused(window))
+                    || self.notifications_category.is_focused(window)
+                    || self.gifs_category.is_focused(window))
             {
                 // The category list disappears when the compact page is open.
                 self.back.focus(window, cx);
@@ -257,7 +270,7 @@ impl Render for PreferencesDialog {
                                 .border_r_1()
                                 .border_color(rgb(palette.border))
                         })
-                        .children([Category::Appearance, Category::Notifications].map(
+                        .children([Category::Appearance, Category::Notifications, Category::Gifs].into_iter().filter(|category| *category != Category::Gifs || self.gif_form.is_some()).map(
                             |category| {
                                 Button::new(category.id())
                                     .ghost()
@@ -315,6 +328,7 @@ impl Render for PreferencesDialog {
                             .child("Choose how Summit looks on this device.")
                             .child(self.appearance.clone())
                             .into_any_element(),
+                        Category::Gifs => div().children(self.gif_form.clone()).into_any_element(),
                         Category::Notifications => div().flex().flex_col().gap(px(space::LG))
                             .child(WorkspaceConnection::message_alert_settings(self.connection.as_ref(), cx))
                             .children(self.conversation_notifications.as_ref().and_then(|settings| {
