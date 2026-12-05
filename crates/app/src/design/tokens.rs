@@ -167,6 +167,7 @@ pub mod dimension {
     pub(crate) const THEME_SWATCH: f32 = 28.;
     pub(crate) const THEME_PRESET_WIDTH: f32 = 132.;
     pub(crate) const PREFERENCES_SELECT_WIDTH: f32 = 284.;
+    pub(crate) const WORKING_DAY_LABEL_WIDTH: f32 = 106.;
     pub(crate) const WORKING_DAYS_WIDTH: f32 = 152.;
     pub(crate) const WORKING_TIME_WIDTH: f32 = 124.;
     pub(crate) const PREFERENCES_FIELD_HEIGHT: f32 = 36.;

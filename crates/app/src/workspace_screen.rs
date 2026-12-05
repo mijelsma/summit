@@ -76,8 +76,8 @@ use conversation_notifications::{
 use direct_message_filter::DirectMessageFilter;
 use gif_preferences::GifSettings;
 use live_rooms::LiveRooms;
-pub(crate) use preferences::OpenNotificationPreferences;
 pub use preferences::OpenPreferences;
+pub(crate) use preferences::{OpenAvailabilityPreferences, OpenNotificationPreferences};
 use space_navigation::SpaceNavigation;
 use timeline_layout::{TimelineLayoutCache, TimelineLayoutKey, TimelineRowLayout};
 use workspace_reload::WorkspaceReload;
@@ -1040,6 +1040,12 @@ impl Render for WorkspaceScreen {
                 cx.stop_propagation();
                 screen.open_preferences(window, cx);
             }))
+            .on_action(
+                cx.listener(|screen, _: &OpenAvailabilityPreferences, window, cx| {
+                    cx.stop_propagation();
+                    screen.open_availability_preferences(window, cx);
+                }),
+            )
             .on_action(
                 cx.listener(|screen, _: &OpenNotificationPreferences, window, cx| {
                     cx.stop_propagation();

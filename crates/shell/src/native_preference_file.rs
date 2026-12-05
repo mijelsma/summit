@@ -12,15 +12,18 @@ pub(crate) fn preferences_directory() -> Option<PathBuf> {
 }
 
 pub(crate) fn read_value(path: &Path) -> io::Result<Option<String>> {
-    const MAX_VALUE_BYTES: u64 = 32;
+    read_bounded_value(path, 32)
+}
+
+pub(crate) fn read_bounded_value(path: &Path, max_bytes: u64) -> io::Result<Option<String>> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
     let mut value = String::new();
-    file.take(MAX_VALUE_BYTES + 1).read_to_string(&mut value)?;
-    if value.len() as u64 > MAX_VALUE_BYTES {
+    file.take(max_bytes + 1).read_to_string(&mut value)?;
+    if value.len() as u64 > max_bytes {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
             "preference value exceeds the storage limit",

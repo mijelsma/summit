@@ -144,6 +144,7 @@ mod typing_notice_error;
 mod verification_emoji;
 mod working_days;
 mod working_hours;
+mod working_time_range;
 mod workspace_snapshot;
 mod workspace_thumbnail;
 
@@ -295,5 +296,6 @@ pub use typing_notice_error::TypingNoticeError;
 pub use verification_emoji::VerificationEmoji;
 pub use working_days::WorkingDays;
 pub use working_hours::WorkingHours;
+pub use working_time_range::WorkingTimeRange;
 pub use workspace_snapshot::WorkspaceSnapshot;
 pub use workspace_thumbnail::WorkspaceThumbnail;

@@ -403,22 +403,30 @@ fn keeps_the_selected_mode_when_saving_fails_and_allows_retry(cx: &mut TestAppCo
     .unwrap();
 }
 
+fn select_working_hours(
+    trigger: impl Into<gpui_kit::ElementId>,
+    choice: &str,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) {
+    window.click(trigger, cx);
+    window.render_frame(cx);
+    if matches!(choice, "Custom hours…" | "Off") {
+        window.scroll(
+            "popup-menu",
+            ScrollDelta::Pixels(point(px(0.), px(1400.))),
+            cx,
+        );
+        window.render_frame(cx);
+    }
+    let mut menu = window.within("popup-menu");
+    let item = menu.find_by_label(choice).path().last().unwrap().clone();
+    menu.click(item, cx);
+}
+
 #[gpui_kit::test]
 fn availability_saves_weekdays_and_times_inline_and_retries_a_failed_save(cx: &mut TestAppContext) {
-    use matrix_workspace_core::{WorkingDays, WorkingHours};
-
-    fn select(
-        trigger: &'static str,
-        choice: &str,
-        window: &mut gpui_kit::Window,
-        cx: &mut gpui_kit::App,
-    ) {
-        window.click(trigger, cx);
-        window.render_frame(cx);
-        let mut menu = window.within("popup-menu");
-        let item = menu.find_by_label(choice).path().last().unwrap().clone();
-        menu.click(item, cx);
-    }
+    use matrix_workspace_core::{WorkingDays, WorkingHours, WorkingTimeRange};
 
     let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
     let rooms =
@@ -445,13 +453,14 @@ fn availability_saves_weekdays_and_times_inline_and_retries_a_failed_save(cx: &m
         assert_eq!(end.disabled(), Some(true));
         assert!(days.bounds().right() <= start.bounds().left());
         assert!(start.bounds().right() <= end.bounds().left());
-        select("working-hours-days", "Weekdays", window, cx);
+        select_working_hours("working-hours-days", "Weekdays", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
-    let weekdays = WorkingHours::new(9 * 60, 17 * 60)
-        .unwrap()
-        .with_days(WorkingDays::Weekdays);
+    let weekdays = WorkingHours::Repeating {
+        range: WorkingTimeRange::new(9 * 60, 17 * 60).unwrap(),
+        days: WorkingDays::Weekdays,
+    };
     assert_eq!(working_hours(), Some(weekdays));
 
     backend.fail_next_save.set(true);
@@ -466,7 +475,7 @@ fn availability_saves_weekdays_and_times_inline_and_retries_a_failed_save(cx: &m
             window.find("working-hours-end").label(),
             Some("End time: 5:00 PM")
         );
-        select("working-hours-start", "9:30 AM", window, cx);
+        select_working_hours("working-hours-start", "9:30 AM", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -480,7 +489,10 @@ fn availability_saves_weekdays_and_times_inline_and_retries_a_failed_save(cx: &m
     cx.run_until_parked();
     assert_eq!(
         working_hours(),
-        WorkingHours::new(570, 17 * 60).map(|hours| hours.with_days(WorkingDays::Weekdays))
+        Some(WorkingHours::Repeating {
+            range: WorkingTimeRange::new(570, 17 * 60).unwrap(),
+            days: WorkingDays::Weekdays,
+        })
     );
 
     cx.update_window(window, |_, window, cx| {
@@ -489,9 +501,99 @@ fn availability_saves_weekdays_and_times_inline_and_retries_a_failed_save(cx: &m
             window.find("working-hours-start").label(),
             Some("Start time: 9:30 AM")
         );
-        select("working-hours-days", "Any time", window, cx);
+        select_working_hours("working-hours-days", "Any time", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
     assert_eq!(working_hours(), None);
+}
+
+#[gpui_kit::test]
+fn availability_edits_custom_hours_per_day_and_preserves_days_off(cx: &mut TestAppContext) {
+    use matrix_workspace_core::{WorkingDays, WorkingHours, WorkingTimeRange};
+
+    let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    let account = authenticated_account();
+    let range = WorkingTimeRange::new(540, 1020);
+    backend.preferences.borrow_mut().insert(
+        account.clone(),
+        MessageAlertPreferences {
+            enabled: true,
+            working_hours: Some(WorkingHours::Repeating {
+                range: range.unwrap(),
+                days: WorkingDays::Weekdays,
+            }),
+            ..Default::default()
+        },
+    );
+    let rooms =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services.with_message_alerts(backend.clone())
+    });
+    let working_hours = || backend.preferences.borrow()[&account].working_hours;
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        select_working_hours("working-hours-days", "Custom", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    let mut week = [range, range, range, range, range, None, None];
+    assert_eq!(working_hours(), Some(WorkingHours::Custom(week)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("working-hours-days").label(),
+            Some("Notification days: Custom")
+        );
+        assert_eq!(
+            window.find(("working-hours-start", 0usize)).label(),
+            Some("Monday Start time: 9:00 AM")
+        );
+        assert_eq!(
+            window.find(("working-hours-end", 6usize)).disabled(),
+            Some(true)
+        );
+        assert_eq!(
+            window.find(("working-hours-start", 5usize)).label(),
+            Some("Saturday Start time: Off")
+        );
+        select_working_hours(("working-hours-start", 2usize), "9:30 AM", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    week[2] = WorkingTimeRange::new(570, 1020);
+    assert_eq!(working_hours(), Some(WorkingHours::Custom(week)));
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        select_working_hours(("working-hours-end", 2usize), "Custom hours…", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("notification-schedule");
+        window.press("tab", cx);
+        window.press("cmd-a", cx);
+        window.input("17:25", cx);
+        window.click("save-notification-schedule", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    week[2] = WorkingTimeRange::new(570, 1045);
+    assert_eq!(working_hours(), Some(WorkingHours::Custom(week)));
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        select_working_hours(("working-hours-start", 2usize), "Off", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    week[2] = None;
+    assert_eq!(working_hours(), Some(WorkingHours::Custom(week)));
 }

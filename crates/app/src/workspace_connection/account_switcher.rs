@@ -575,13 +575,16 @@ pub(super) fn account_dialog_item(
     label: &'static str,
     connection: &Entity<WorkspaceConnection>,
     account: Option<&AuthenticatedAccount>,
-    open: fn(&WorkspaceConnection, &mut Window, &mut Context<WorkspaceConnection>),
+    open: impl Fn(&WorkspaceConnection, &mut Window, &mut Context<WorkspaceConnection>)
+    + Clone
+    + 'static,
 ) -> PopupMenuItem {
     let connection = connection.clone();
     let account = account.cloned();
     PopupMenuItem::new(label).on_click(move |_, window: &mut Window, cx: &mut App| {
         let connection = connection.clone();
         let account = account.clone();
+        let open = open.clone();
         // The menu restores its own focus on dismissal before the dialog takes focus.
         window.defer(cx, move |window, cx| {
             connection.update(cx, |view, cx| {

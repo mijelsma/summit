@@ -43,7 +43,14 @@ use crate::{
     workspace_connection::WorkspaceConnection,
 };
 
-actions!(workspace, [OpenPreferences, OpenNotificationPreferences]);
+actions!(
+    workspace,
+    [
+        OpenPreferences,
+        OpenAvailabilityPreferences,
+        OpenNotificationPreferences
+    ]
+);
 
 struct PreferencesDialog {
     category: Option<Category>,
@@ -83,6 +90,14 @@ impl WorkspaceScreen {
 
     pub fn open_preferences(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_preferences_at(None, window, cx);
+    }
+
+    pub(super) fn open_availability_preferences(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_preferences_at(Some(Category::Availability), window, cx);
     }
 
     pub(super) fn open_notification_preferences(
