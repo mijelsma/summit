@@ -21,13 +21,13 @@ use super::{
 #[derive(Default)]
 struct PresenceRequests {
     reads: RefCell<VecDeque<(AuthenticatedAccount, AccountPresenceFuture)>>,
-    writes: RefCell<
-        VecDeque<(
-            AuthenticatedAccount,
-            PresenceUpdate,
-            Result<(), PresenceError>,
-        )>,
-    >,
+    writes: RefCell<VecDeque<ExpectedPresenceWrite>>,
+}
+
+struct ExpectedPresenceWrite {
+    account: AuthenticatedAccount,
+    update: PresenceUpdate,
+    result: Result<(), PresenceError>,
 }
 
 impl AccountPresence for PresenceRequests {
@@ -46,14 +46,14 @@ impl AccountPresence for PresenceRequests {
         account: AuthenticatedAccount,
         update: PresenceUpdate,
     ) -> SavePresenceFuture {
-        let (expected, change, result) = self
+        let expected = self
             .writes
             .borrow_mut()
             .pop_front()
             .expect("presence update");
-        assert_eq!(account, expected);
-        assert_eq!(update, change);
-        Box::pin(async move { result })
+        assert_eq!(account, expected.account);
+        assert_eq!(update, expected.update);
+        Box::pin(async move { expected.result })
     }
 }
 
@@ -269,13 +269,20 @@ fn saves_and_clears_status_and_preserves_a_rejected_edit(cx: &mut TestAppContext
         requests
             .writes
             .borrow_mut()
-            .push_back((account.clone(), update, outcome));
+            .push_back(ExpectedPresenceWrite {
+                account: account.clone(),
+                update,
+                result: outcome,
+            });
     }
-    requests.writes.borrow_mut().push_back((
-        account.clone(),
-        PresenceUpdate::parse(None, Some("")).unwrap(),
-        Ok(()),
-    ));
+    requests
+        .writes
+        .borrow_mut()
+        .push_back(ExpectedPresenceWrite {
+            account: account.clone(),
+            update: PresenceUpdate::parse(None, Some("")).unwrap(),
+            result: Ok(()),
+        });
     let rooms =
         room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
     let window = open_restored_workspace_with_services(cx, rooms, |services| {
