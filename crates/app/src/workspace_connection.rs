@@ -4,6 +4,7 @@ mod devices_dialog;
 mod display_name_dialog;
 mod incoming_verifications;
 mod message_alerts;
+pub(crate) use message_alerts::MessageAlertControls;
 mod notification_menu;
 mod notification_schedule_dialog;
 mod profile_identity;

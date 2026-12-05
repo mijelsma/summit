@@ -1,101 +1,143 @@
-use gpui_kit::{AnyElement, Div, div, prelude::*, px};
-
-use crate::design::components::preference_form::{
-    checks, description, divider, hint, inactive_field, section, unavailable_button,
-    unavailable_select,
+use gpui_kit::{
+    Context, Div, Role, TestSupportExt as _,
+    assets::IconName,
+    component::{Icon, Sizable as _, button::Button},
+    div,
+    prelude::*,
+    px, rgb,
 };
-use crate::design::tokens::{color::Palette, space};
+use matrix_workspace_core::PRIVATE_MESSAGE_ALERT_TITLE;
 
-pub(super) fn notifications(
-    device_alerts: AnyElement,
-    conversation_rule: Option<Div>,
-    palette: Palette,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(space::XL))
-        .child(section("Messaging defaults").child(description(
-            "Choose whether to receive notifications on this device. Conversation rules sync with your Matrix account.",
-            palette,
-        )))
-        .child(
-            section("How to notify you")
-                .child(device_alerts)
-                .child(checks(&[("notify-mobile", "Mobile notifications")])),
-        )
-        .child(
-            section("What to notify you about")
-                .child(unavailable_select("notify-default", "Default notification rule", palette))
-                .children(conversation_rule),
-        )
-        .child(section("Also notify you about").child(checks(&[
-            ("notify-threads", "Thread replies"),
-            (
-                "notify-vips",
-                "Messages from priority contacts during a pause",
-            ),
-            ("notify-calls", "New calls"),
-            (
-                "notify-mobile-overrides",
-                "Use different rules for mobile devices",
-            ),
-        ])))
-        .child(section("What to show in Activity").child(checks(&[
-            ("activity-dms", "DMs and group DMs"),
-            ("activity-channels", "Channels set to all new messages"),
-            ("activity-reminders", "Reminders"),
-        ])))
-        .child(
-            section("Channel keywords")
-                .child(hint(
-                    "Summit does not edit account-wide Matrix keywords here yet.",
-                    palette,
-                ))
-                .child(
-                    inactive_field("Enter channel keywords…", palette)
-                        .min_h(px(space::XXL * 3.)),
-                )
-                .child(hint("Separate keywords with commas.", palette)),
-        )
-        .child(divider(palette))
-        .child(section("Reminders").child(unavailable_select("notify-reminder-time", "Default reminder time", palette)))
-        .child(
-            section("When you’re inactive on desktop")
-                .child(unavailable_select("notify-mobile-timing", "Send notifications to mobile devices", palette))
-                .child(checks(&[(
-                    "notify-mobile-summary",
-                    "Send a mobile summary after two weeks of inactivity",
-                )]))
-                .child(unavailable_button("notify-email", "Email notifications", palette)),
-        )
-        .child(divider(palette))
-        .child(
-            section("Sounds & appearance")
-                .child(hint(
-                    "Displayed alerts currently keep the message text private.",
-                    palette,
-                ))
-                .child(unavailable_button("notify-test-banner", "Show an example", palette))
-                .child(checks(&[
-                    (
-                        "notify-include-preview",
-                        "Include a message preview in notifications",
+use super::PreferencesDialog;
+use crate::design::{
+    components::preference_form::{
+        checks, description, divider, heading, hint, inactive_field, section, unavailable_select,
+    },
+    tokens::{color::Palette, radius, space},
+};
+use crate::workspace_connection::MessageAlertControls;
+
+impl PreferencesDialog {
+    pub(super) fn notifications(
+        &self,
+        alerts: MessageAlertControls,
+        conversation_rule: Option<Div>,
+        palette: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::XL))
+            .child(
+                section("Messaging defaults")
+                    .child(description(
+                        "Choose whether Summit shows message notifications on this device.",
+                        palette,
+                    ))
+                    .child(alerts.delivery),
+            )
+            .children(conversation_rule)
+            .child(
+                section("What to show in Activity")
+                    .child(hint("Activity filters are unavailable.", palette))
+                    .child(checks(&[
+                        ("activity-dms", "DMs and group conversations"),
+                        ("activity-channels", "Channels set to all new messages"),
+                        ("activity-reminders", "Reminders"),
+                    ])),
+            )
+            .child(
+                section("Channel keywords")
+                    .child(description(
+                        "Get notified about topics you follow in channels.",
+                        palette,
+                    ))
+                    .child(
+                        inactive_field("Keyword editing is unavailable in Summit.", palette)
+                            .min_h(px(space::XXL * 3.)),
                     ),
-                    ("notify-mute-messages", "Mute all message sounds"),
-                ]))
-                .child(unavailable_select("notify-sound-message", "Sound for new messages", palette))
-                .child(unavailable_select("notify-sound-send", "Sound when sending a message", palette))
-                .child(unavailable_select("notify-sound-active-room", "Sound for messages in the open conversation", palette))
-                .child(checks(&[("notify-mute-calls", "Mute call sounds")]))
-                .child(unavailable_select("notify-sound-call", "Sound for calls", palette))
-                .child(checks(&[
-                    ("notify-app-badge", "Show an app badge for new activity"),
-                    (
-                        "notify-app-bounce",
-                        "Bounce the app icon when receiving a notification",
+            )
+            .child(divider(palette))
+            .child(
+                section("Reminders")
+                    .child(heading("Default time for reminder notifications"))
+                    .child(unavailable_select(
+                        "notify-reminder-time",
+                        "Unavailable",
+                        palette,
+                    )),
+            )
+            .child(divider(palette))
+            .child(
+                section("Sounds & appearance")
+                    .children(alerts.warning)
+                    .child(self.notification_example(palette, cx))
+                    .child(hint("Banners keep message contents private.", palette))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(space::XS))
+                            .child(heading("Sound for new messages"))
+                            .child(alerts.sound),
+                    )
+                    .child(
+                        div().flex().flex_col().gap(px(space::MD)).children(
+                            [
+                                ("notify-sound-send", "Sound when sending a message"),
+                                ("notify-sound-active-room", "Sound in the open conversation"),
+                                ("notify-sound-call", "Sound for calls"),
+                            ]
+                            .map(|(id, label)| {
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(space::XS))
+                                    .child(label)
+                                    .child(unavailable_select(id, "Unavailable", palette))
+                            }),
+                        ),
                     ),
-                    ("notify-app-bounce-once", "Bounce only once"),
-                ])),
-        )
+            )
+    }
+
+    fn notification_example(&self, palette: Palette, cx: &Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::SM))
+            .child(
+                Button::new("notify-test-banner")
+                    .outline()
+                    .compact()
+                    .self_start()
+                    .label(if self.notification_example_visible {
+                        "Hide example"
+                    } else {
+                        "Show an example"
+                    })
+                    .on_click(cx.listener(|dialog, _, _, cx| {
+                        dialog.notification_example_visible = !dialog.notification_example_visible;
+                        cx.notify();
+                    })),
+            )
+            .children(self.notification_example_visible.then(|| {
+                div()
+                    .id("notification-example")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(PRIVATE_MESSAGE_ALERT_TITLE)
+                    .flex()
+                    .items_center()
+                    .gap(px(space::SM))
+                    .rounded(px(radius::MD))
+                    .border_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.surface_subtle))
+                    .p(px(space::MD))
+                    .child(Icon::new(IconName::Bell).small().flex_shrink_0())
+                    .child(heading(PRIVATE_MESSAGE_ALERT_TITLE))
+            }))
+    }
 }

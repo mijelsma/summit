@@ -2,13 +2,14 @@ use std::io::ErrorKind;
 
 use matrix_workspace_core::{
     InvalidMessageAlertSchedule, MessageAlertChange, MessageAlertPreferences,
-    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField, WorkingDays,
-    WorkingHours, WorkingTimeRange,
+    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField,
+    MessageAlertSound, WorkingDays, WorkingHours, WorkingTimeRange,
 };
 
 const OPT_IN: &str = "";
 const PAUSE: &str = ".pause";
 const HOURS: &str = ".hours";
+const SOUND: &str = ".sound";
 const CUSTOM_HOURS_PREFIX: &str = "custom:";
 
 #[cfg(not(target_family = "wasm"))]
@@ -54,6 +55,13 @@ pub(crate) fn load(
             enabled,
             paused_until,
             working_hours,
+            sound: match read(SOUND) {
+                Ok(Some(value)) if value == "system" => MessageAlertSound::SystemDefault,
+                // Missing settings preserve the legacy platform behavior.
+                Ok(None) if cfg!(target_family = "wasm") => MessageAlertSound::SystemDefault,
+                // Sound settings cannot make otherwise valid preferences unreadable.
+                _ => MessageAlertSound::Silent,
+            },
         }),
         (pause, hours) => Err(MessageAlertReadError::InvalidSchedule(
             InvalidMessageAlertSchedule {
@@ -163,6 +171,14 @@ fn record(change: MessageAlertChange) -> (&'static str, String) {
         MessageAlertChange::WorkingHours(hours) => {
             (HOURS, hours.map(hour_record).unwrap_or_default())
         }
+        MessageAlertChange::Sound(sound) => (
+            SOUND,
+            match sound {
+                MessageAlertSound::Silent => "silent",
+                MessageAlertSound::SystemDefault => "system",
+            }
+            .into(),
+        ),
     }
 }
 
@@ -254,6 +270,32 @@ mod tests {
     }
 
     #[test]
+    fn sound_writes_only_its_own_record_and_unknown_values_stay_silent() {
+        let records = std::cell::RefCell::new(HashMap::from([
+            (OPT_IN, "enabled".to_owned()),
+            (PAUSE, "1800000000".to_owned()),
+            (HOURS, "540-1020:weekdays".to_owned()),
+            (SOUND, "unknown".to_owned()),
+        ]));
+        let read = |key: &str| Ok(records.borrow().get(key).cloned());
+        assert_eq!(load(read).unwrap().sound, MessageAlertSound::Silent);
+        assert!(save(
+            MessageAlertChange::Sound(MessageAlertSound::SystemDefault),
+            read,
+            |key, value| {
+                assert_eq!(key, SOUND);
+                records.borrow_mut().insert(SOUND, value.to_owned());
+                true
+            }
+        ));
+        let prefs = load(read).unwrap();
+        assert_eq!(prefs.sound, MessageAlertSound::SystemDefault);
+        assert!(prefs.enabled);
+        assert_eq!(prefs.paused_until, Some(1_800_000_000));
+        assert_eq!(prefs.working_hours, parse_hours("540-1020:weekdays"));
+    }
+
+    #[test]
     fn opting_out_writes_only_the_opt_in_when_the_schedule_cannot_be_read() {
         assert!(save(
             MessageAlertChange::Enabled(false),
@@ -291,7 +333,8 @@ mod tests {
             Ok(MessageAlertPreferences {
                 enabled: true,
                 paused_until: Some(deadline),
-                working_hours: hours
+                working_hours: hours,
+                ..Default::default()
             })
         );
         let (key, value) = record(MessageAlertChange::ResumePause(deadline));
@@ -413,6 +456,7 @@ mod tests {
                 enabled: true,
                 paused_until: Some(1_800_000_000),
                 working_hours: None,
+                ..Default::default()
             })
         );
     }

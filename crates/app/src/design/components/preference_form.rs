@@ -77,17 +77,21 @@ pub(crate) fn radio_choices(
         }))
 }
 
-pub(crate) fn unavailable_button(
-    id: &'static str,
-    label: impl Into<SharedString>,
-    palette: Palette,
-) -> Button {
+fn field_button(id: &'static str, label: impl Into<SharedString>, palette: Palette) -> Button {
     Button::new(id)
         .outline()
         .compact()
         .self_start()
         .label(label)
         .border_color(rgb(palette.border))
+}
+
+pub(crate) fn unavailable_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    palette: Palette,
+) -> Button {
+    field_button(id, label, palette)
         .text_color(rgb(palette.text_muted))
         .disabled(true)
 }
@@ -97,7 +101,17 @@ pub(crate) fn unavailable_select(
     label: impl Into<SharedString>,
     palette: Palette,
 ) -> Button {
-    unavailable_button(id, label, palette)
+    select_button(id, label, palette)
+        .text_color(rgb(palette.text_muted))
+        .disabled(true)
+}
+
+pub(crate) fn select_button(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    palette: Palette,
+) -> Button {
+    field_button(id, label, palette)
         .w_full()
         .max_w(px(dimension::PREFERENCES_SELECT_WIDTH))
         .h(px(dimension::PREFERENCES_FIELD_HEIGHT))

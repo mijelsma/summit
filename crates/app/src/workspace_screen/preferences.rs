@@ -23,9 +23,7 @@ use gpui_kit::{
     px, rgb,
 };
 
-use self::{
-    category::Category, messages_and_media::messages_and_media, notifications::notifications,
-};
+use self::{category::Category, messages_and_media::messages_and_media};
 
 use super::{
     WorkspaceScreen,
@@ -61,6 +59,7 @@ struct PreferencesDialog {
     navigation_scroll: ScrollHandle,
     page_scroll: ScrollHandle,
     gif_form: Option<Entity<GifSettingsForm>>,
+    notification_example_visible: bool,
     back: FocusHandle,
     sidebar_workspace: Option<WeakEntity<WorkspaceScreen>>,
     _account: Option<Subscription>,
@@ -152,6 +151,7 @@ impl WorkspaceScreen {
                 gif_form: self.gif_settings.as_ref().map(|settings| {
                     cx.new(|cx| GifSettingsForm::new(settings.clone(), window, cx))
                 }),
+                notification_example_visible: false,
                 back: cx.focus_handle(),
                 sidebar_workspace,
                 _account: account,
@@ -208,6 +208,7 @@ impl PreferencesDialog {
     fn select_category(&mut self, category: Category, cx: &mut Context<Self>) {
         if self.category != Some(category) {
             self.page_scroll = ScrollHandle::new();
+            self.notification_example_visible = false;
             self.category = Some(category);
         }
         if category == Category::Notifications
@@ -265,7 +266,7 @@ impl PreferencesDialog {
                 WorkspaceConnection::working_hours_preferences(self.connection.as_ref(), cx),
                 palette,
             ),
-            Category::Notifications => notifications(
+            Category::Notifications => self.notifications(
                 WorkspaceConnection::message_alert_settings(self.connection.as_ref(), cx),
                 self.conversation_notifications
                     .as_ref()
@@ -279,7 +280,7 @@ impl PreferencesDialog {
                                 .gap(px(space::SM))
                                 .child(form::heading("Current conversation"))
                                 .child(form::hint(
-                                    "Mentions only includes your Matrix notification keywords.",
+                                    "This rule applies only to the open conversation. Mentions include your Matrix keywords.",
                                     palette,
                                 ))
                                 .child(control)
@@ -287,6 +288,7 @@ impl PreferencesDialog {
                         )
                     }),
                 palette,
+                cx,
             ),
             Category::Navigation => workspace_pages::navigation(palette),
             Category::Home => workspace_pages::home(palette),

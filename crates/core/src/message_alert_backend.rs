@@ -2,7 +2,7 @@ use std::{future::Future, pin::Pin};
 
 use crate::{
     AuthenticatedAccount, MessageAlertChange, MessageAlertPermission, MessageAlertPreferences,
-    MessageAlertReadError, MessageAlertScheduleField,
+    MessageAlertReadError, MessageAlertScheduleField, MessageAlertSound,
 };
 
 pub type MessageAlertPreferencesRead = Result<MessageAlertPreferences, MessageAlertReadError>;
@@ -45,5 +45,5 @@ pub trait MessageAlertBackend {
     /// Submit immediately after the caller applies the device-local policy.
     /// The OS owns delivery after submission. The backend receives no room,
     /// account, sender, or message information.
-    fn show(&self);
+    fn show(&self, sound: MessageAlertSound);
 }

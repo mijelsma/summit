@@ -419,7 +419,7 @@ fn keeps_the_selected_mode_when_saving_fails_and_allows_retry(cx: &mut TestAppCo
     .unwrap();
 }
 
-fn select_working_hours(
+fn select_preference_option(
     trigger: impl Into<gpui_kit::ElementId>,
     choice: &str,
     window: &mut gpui_kit::Window,
@@ -469,7 +469,7 @@ fn availability_saves_weekdays_and_times_inline_and_retries_a_failed_save(cx: &m
         assert_eq!(end.disabled(), Some(true));
         assert!(days.bounds().right() <= start.bounds().left());
         assert!(start.bounds().right() <= end.bounds().left());
-        select_working_hours("working-hours-days", "Weekdays", window, cx);
+        select_preference_option("working-hours-days", "Weekdays", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -491,7 +491,7 @@ fn availability_saves_weekdays_and_times_inline_and_retries_a_failed_save(cx: &m
             window.find("working-hours-end").label(),
             Some("End time: 5:00 PM")
         );
-        select_working_hours("working-hours-start", "9:30 AM", window, cx);
+        select_preference_option("working-hours-start", "9:30 AM", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -517,7 +517,7 @@ fn availability_saves_weekdays_and_times_inline_and_retries_a_failed_save(cx: &m
             window.find("working-hours-start").label(),
             Some("Start time: 9:30 AM")
         );
-        select_working_hours("working-hours-days", "Any time", window, cx);
+        select_preference_option("working-hours-days", "Any time", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -553,7 +553,7 @@ fn availability_edits_custom_hours_per_day_and_preserves_days_off(cx: &mut TestA
         window.render_frame(cx);
         window.click("workspace-preferences", cx);
         window.render_frame(cx);
-        select_working_hours("working-hours-days", "Custom", window, cx);
+        select_preference_option("working-hours-days", "Custom", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -578,7 +578,7 @@ fn availability_edits_custom_hours_per_day_and_preserves_days_off(cx: &mut TestA
             window.find(("working-hours-start", 5usize)).label(),
             Some("Saturday Start time: Off")
         );
-        select_working_hours(("working-hours-start", 2usize), "9:30 AM", window, cx);
+        select_preference_option(("working-hours-start", 2usize), "9:30 AM", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -587,7 +587,7 @@ fn availability_edits_custom_hours_per_day_and_preserves_days_off(cx: &mut TestA
 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        select_working_hours(("working-hours-end", 2usize), "Custom hours…", window, cx);
+        select_preference_option(("working-hours-end", 2usize), "Custom hours…", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -606,10 +606,86 @@ fn availability_edits_custom_hours_per_day_and_preserves_days_off(cx: &mut TestA
 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        select_working_hours(("working-hours-start", 2usize), "Off", window, cx);
+        select_preference_option(("working-hours-start", 2usize), "Off", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
     week[2] = None;
     assert_eq!(working_hours(), Some(WorkingHours::Custom(week)));
+}
+
+#[gpui_kit::test]
+fn notification_preferences_toggle_delivery_and_save_sound_without_sending_a_preview(
+    cx: &mut TestAppContext,
+) {
+    use matrix_workspace_core::{MessageAlertSound, PRIVATE_MESSAGE_ALERT_TITLE};
+
+    let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    let rooms =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services.with_message_alerts(backend.clone())
+    });
+    let account = authenticated_account();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-notifications", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(false));
+        assert!(window.try_find("notify-mobile-timing").is_none());
+        assert!(window.try_find("notify-default").is_none());
+        window.click("toggle-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(backend.preferences.borrow()[&account].enabled);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(true));
+        window.scroll(
+            "preferences-page-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-460.))),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click("notify-test-banner", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("notification-example").label(),
+            Some(PRIVATE_MESSAGE_ALERT_TITLE)
+        );
+        window.click("notify-test-banner", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("notification-example").is_none());
+        select_preference_option("notify-sound-message", "System default", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.preferences.borrow()[&account].sound,
+        MessageAlertSound::SystemDefault
+    );
+    assert_eq!(backend.delivered.get(), 0);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("notify-sound-message").label(),
+            Some("Sound for new messages: System default")
+        );
+        window.scroll(
+            "preferences-page-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(900.))),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click("toggle-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let saved = backend.preferences.borrow()[&account];
+    assert!(!saved.enabled);
+    assert_eq!(saved.sound, MessageAlertSound::SystemDefault);
 }

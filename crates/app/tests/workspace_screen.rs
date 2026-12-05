@@ -7255,7 +7255,7 @@ impl MessageAlertBackend for FixtureMessageAlerts {
         Box::pin(async move { permission })
     }
 
-    fn show(&self) {
+    fn show(&self, _: matrix_workspace_core::MessageAlertSound) {
         self.delivered.set(self.delivered.get() + 1);
     }
 }
@@ -7301,7 +7301,7 @@ fn repairs_only_the_unreadable_notification_field_and_reports_the_saved_result(
         MessageAlertPreferences {
             enabled: true,
             paused_until: Some(pause_deadline),
-            working_hours: None,
+            ..Default::default()
         },
     );
     backend.damaged.borrow_mut().insert(
@@ -7655,10 +7655,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     assert_eq!(backend.delivered.get(), 1);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("message-alert-setting-status").label(),
-            Some("Message alerts are on for this account.")
-        );
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(true));
         window.press("escape", cx);
         window.render_frame(cx);
         assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
@@ -7883,10 +7880,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     assert!(!backend.preferences.borrow()[&first].enabled);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("toggle-message-alerts").label(),
-            Some("Enable alerts")
-        );
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(false));
         window.click("toggle-message-alerts", cx);
         window.press("escape", cx);
     })
@@ -8047,10 +8041,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("message-alert-setting-status").label(),
-            Some("Message alerts are off for this account."),
-        );
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(false));
         window.press("escape", cx);
         window.render_frame(cx);
         open_account_picker(window, cx);
@@ -8078,10 +8069,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("preferences-back").focused(), Some(true));
-        assert_eq!(
-            window.find("message-alert-setting-status").label(),
-            Some("Message alerts are on for this account."),
-        );
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(true));
         window.press("escape", cx);
         window.render_frame(cx);
         assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
