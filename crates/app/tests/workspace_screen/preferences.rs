@@ -4,6 +4,44 @@ use matrix_workspace_client::OpenPreferences;
 use super::*;
 
 #[gpui_kit::test]
+fn preferences_keep_the_modal_backdrop_when_appearance_changes(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    cx.run_until_parked();
+    let backdrop = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("workspace-preferences", cx);
+            window.render_frame(cx);
+            window.click("preferences-category-appearance", cx);
+            let backdrop = cx.theme().overlay;
+            assert!((0.4..=0.5).contains(&backdrop.a));
+            backdrop
+        })
+        .unwrap();
+
+    for (button, dark) in [("appearance-dark", true), ("appearance-light", false)] {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(button, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(cx.theme().is_dark(), dark);
+            assert_eq!(cx.theme().overlay, backdrop);
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 fn keyboard_appearance_choice_is_restored_in_a_new_window(cx: &mut TestAppContext) {
     let shortcut = if cfg!(target_os = "macos") {
         "cmd-,"
