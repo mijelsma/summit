@@ -98,6 +98,14 @@ impl MessageAlerts {
         matches!(self.failed_change(), Some(MessageAlertChange::PauseUntil { deadline, .. }) if deadline <= Local::now().timestamp())
     }
 
+    fn can_start_change(&self, change: MessageAlertChange) -> bool {
+        // A stale Retry must not replace a discardable pause with an ordinary
+        // storage failure. A saved opt-out can still resolve the pause safely.
+        change == MessageAlertChange::Enabled(false)
+            || (self.discardable_pause().is_none()
+                && self.failed_change().is_none_or(|pending| pending == change))
+    }
+
     fn pause_conflict(&self, change: MessageAlertChange) -> MessageAlertChangeFailure {
         if matches!(change, MessageAlertChange::PauseUntil { .. })
             && self.failed_change() == Some(change)
@@ -390,14 +398,7 @@ impl WorkspaceConnection {
         if alerts.failure == Some(MessageAlertChangeFailure::ConflictingPause) {
             alerts.failure = None;
         }
-        // Retry the failed write before accepting an unrelated setting. Opting
-        // out is safe even if the earlier change could not be saved.
-        if change != MessageAlertChange::Enabled(false)
-            && (alerts.failed_pause_expired()
-                || alerts
-                    .failed_change()
-                    .is_some_and(|failed| failed != change))
-        {
+        if !alerts.can_start_change(change) {
             return false;
         }
         let failed_change = alerts.failed_change();
@@ -441,8 +442,7 @@ impl WorkspaceConnection {
                     let alerts = connection.active_message_alerts()?;
                     if !permitted
                         || alerts.account.as_ref() != Some(&account)
-                        || (change != MessageAlertChange::Enabled(false)
-                            && alerts.failed_pause_expired())
+                        || !alerts.can_start_change(change)
                     {
                         return None;
                     }
@@ -851,7 +851,7 @@ mod tests {
     fn a_conflicted_retry_stays_quiet_after_the_shorter_saved_pause_ends() {
         let account =
             AuthenticatedAccount::new("@sam:first.test".into(), "https://first.test".into());
-        let requested_at = Local.with_ymd_and_hms(2026, 1, 16, 11, 0, 0).unwrap();
+        let requested_at = Local.with_ymd_and_hms(2099, 1, 16, 11, 0, 0).unwrap();
         let day = requested_at.timestamp();
         let stored_deadline = day + 30 * 60;
         let after = Local.timestamp_opt(stored_deadline + 1, 0).unwrap();
@@ -869,7 +869,14 @@ mod tests {
         });
         assert!(alerts.pause_conflict(original) == MessageAlertChangeFailure::ConflictingPause);
         alerts.failure = Some(MessageAlertChangeFailure::Storage(original));
+        assert!(alerts.can_start_change(original));
         alerts.failure = Some(alerts.pause_conflict(original));
+        assert!(!alerts.can_start_change(original));
+        assert!(alerts.can_start_change(MessageAlertChange::Enabled(false)));
+        assert_eq!(
+            alerts.discardable_pause(),
+            Some((original, "Discard unsaved pause"))
+        );
         alerts.show_if_allowed(&account, after);
         assert_eq!(backend.0.get(), 0);
         assert_eq!(alerts.failed_change(), Some(original));
