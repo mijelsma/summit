@@ -144,6 +144,8 @@ pub mod dimension {
     pub(crate) const WORKSPACE_PICKER_WIDTH: f32 = 304.;
     pub(crate) const WORKSPACE_SEARCH_MAX_WIDTH: f32 = 560.;
     pub(crate) const WORKSPACE_TOP_BAR: f32 = 42.;
+    #[cfg(target_os = "macos")]
+    pub(crate) const MODAL_CHROME_DRAG_HEIGHT: f32 = 24.;
     pub(crate) const WORKSPACE_TOP_BAR_ACTION: f32 = 32.;
     pub(crate) const CONVERSATION_TAB_LABELS_WIDTH: f32 = 520.;
     pub(crate) const PREFERENCES_WIDTH: f32 = 680.;
