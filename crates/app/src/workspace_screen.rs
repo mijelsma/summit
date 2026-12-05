@@ -10,8 +10,8 @@ mod conversation_message_search;
 mod conversation_notifications;
 mod direct_message_filter;
 mod draft_persistence;
-mod gif_catalogue;
 mod gif_picker;
+mod gif_preferences;
 mod history_recovery_dialog;
 mod live_rooms;
 mod message_actions;
@@ -43,8 +43,9 @@ use gpui_kit::{
     div, point, prelude::*, px, rgb,
 };
 use matrix_workspace_core::{
-    AppearancePreferenceStore, ConversationDrafts, ConversationTimeline, HomeserverDiscovery,
-    Message, Room, RoomHistoryRequest, RoomKind, RoomNotificationRules, WorkspaceSnapshot,
+    AppearancePreferenceStore, ConversationDrafts, ConversationTimeline, GifIntegration,
+    HomeserverDiscovery, Message, Room, RoomHistoryRequest, RoomKind, RoomNotificationRules,
+    WorkspaceSnapshot,
 };
 
 use crate::{
@@ -73,6 +74,7 @@ use conversation_notifications::{
     ConversationNotifications, notification_rule_control, notification_rule_notice,
 };
 use direct_message_filter::DirectMessageFilter;
+use gif_preferences::GifSettings;
 use live_rooms::LiveRooms;
 pub(crate) use preferences::OpenNotificationPreferences;
 pub use preferences::OpenPreferences;
@@ -82,6 +84,8 @@ use workspace_reload::WorkspaceReload;
 
 pub struct WorkspaceScreen {
     appearance: Entity<AppearanceSettings>,
+    gif_settings: Option<Entity<GifSettings>>,
+    gif_settings_subscription: Option<Subscription>,
     narrow_navigation: NarrowNavigation,
     _navigation_resize: Subscription,
     _composer_events: Option<Subscription>,
@@ -161,6 +165,18 @@ impl WorkspaceScreen {
             window,
             cx,
         )
+    }
+
+    pub fn with_gif_integration(
+        mut self,
+        service: Rc<dyn GifIntegration>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let settings = cx.new(|cx| GifSettings::new(service, window, cx));
+        self.gif_settings_subscription = Some(cx.observe(&settings, |_, _, cx| cx.notify()));
+        self.gif_settings = Some(settings);
+        self
     }
 
     pub fn preview(
@@ -254,6 +270,8 @@ impl WorkspaceScreen {
 
         Self {
             appearance,
+            gif_settings: None,
+            gif_settings_subscription: None,
             narrow_navigation: NarrowNavigation::new(cx),
             _navigation_resize: navigation_resize,
             _composer_events: composer_events,

@@ -146,8 +146,15 @@ pub mod dimension {
     pub(crate) const WORKSPACE_TOP_BAR: f32 = 42.;
     pub(crate) const WORKSPACE_TOP_BAR_ACTION: f32 = 32.;
     pub(crate) const CONVERSATION_TAB_LABELS_WIDTH: f32 = 520.;
-    pub(crate) const PREFERENCES_WIDTH: f32 = 680.;
-    pub(crate) const PREFERENCES_NAV_WIDTH: f32 = 168.;
+    pub(crate) const PREFERENCES_WIDTH: f32 = 788.;
+    pub(crate) const PREFERENCES_NAV_WIDTH: f32 = 188.;
+    pub(crate) const PREFERENCES_HEIGHT: f32 = 556.;
+    pub(crate) const PREFERENCES_NAV_ROW: f32 = 32.;
+    pub(crate) const PREFERENCES_NAV_ICON: f32 = 16.;
+    pub(crate) const PREFERENCES_FIELD_WIDTH: f32 = 364.;
+    pub(crate) const GIF_PICKER_WIDTH: f32 = 536.;
+    pub(crate) const GIF_ROW_HEIGHT: f32 = 108.;
+    pub(crate) const GIF_GRID_HEIGHT: f32 = 300.;
     pub const RAIL_ICON: f32 = 20.;
     pub(crate) const RAIL_DESTINATION_MARK: f32 = 34.;
     pub const SIDEBAR: f32 = 248.;

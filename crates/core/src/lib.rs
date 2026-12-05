@@ -1,3 +1,17 @@
+mod gif_error;
+mod gif_integration;
+mod gif_page;
+mod gif_preference_change;
+mod gif_preferences;
+mod gif_result;
+
+pub use gif_error::GifError;
+pub use gif_integration::{GifFuture, GifIntegration};
+pub use gif_page::GifPage;
+pub use gif_preference_change::GifPreferenceChange;
+pub use gif_preferences::GifPreferences;
+pub use gif_result::GifResult;
+
 mod account_device;
 mod account_devices;
 mod account_directory;
