@@ -176,6 +176,7 @@ fn message_alert_request(
 ) -> impl std::ops::Deref<Target = UNNotificationRequest> {
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(PRIVATE_MESSAGE_ALERT_TITLE));
+    content.setBody(&NSString::from_str(""));
     if sound == MessageAlertSound::SystemDefault {
         content.setSound(Some(&UNNotificationSound::defaultSound()));
     }

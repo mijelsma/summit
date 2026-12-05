@@ -211,7 +211,7 @@ impl WorkspaceConnection {
                 .bg(rgb(palette.warning_soft))
                 .p(px(space::MD))
                 .child(
-                    Icon::new(IconName::Info)
+                    Icon::new(IconName::TriangleAlert)
                         .small()
                         .flex_shrink_0()
                         .text_color(rgb(palette.warning)),
