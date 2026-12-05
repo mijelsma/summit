@@ -13,7 +13,7 @@ pub(super) fn availability(working_hours: AnyElement, palette: Palette) -> Div {
         .child(
             section("Working hours")
                 .child(description(
-                    "Summit can deliver notifications during the hours you choose.",
+                    "Choose when Summit can send notifications on this device. Outside those hours, alerts are paused.",
                     palette,
                 ))
                 .child(heading("Allow notifications"))

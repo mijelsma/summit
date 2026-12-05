@@ -66,7 +66,8 @@ workspace** opens the sign-in dialog for another account.
 Select your avatar to open **Profile and account**, edit your display name or
 profile picture, and manage your Matrix account. Open **Preferences** from your
 avatar, the workspace header, or with Command+, on macOS and Ctrl+, on other
-platforms. **Availability** shows your daily working hours. **Notifications**
+platforms. **Availability** lets you choose notification days and hours for the
+active account on this device. **Notifications**
 contains this device’s alert controls and the current conversation’s Matrix
 notification rule. Use the avatar’s Notifications menu to pause or resume
 alerts. **Appearance** saves Light, Dark or System on this device. Controls for

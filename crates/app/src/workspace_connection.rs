@@ -9,6 +9,7 @@ mod notification_schedule_dialog;
 mod profile_identity;
 mod profile_picture_dialog;
 mod retained_data_dialog;
+mod working_hours_control;
 
 use std::{future::Future, rc::Rc};
 

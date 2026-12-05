@@ -2,7 +2,8 @@ use std::io::ErrorKind;
 
 use matrix_workspace_core::{
     InvalidMessageAlertSchedule, MessageAlertChange, MessageAlertPreferences,
-    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField, WorkingHours,
+    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField, WorkingDays,
+    WorkingHours,
 };
 
 const OPT_IN: &str = "";
@@ -29,12 +30,7 @@ pub(crate) fn load(
     });
     let working_hours = read_value(HOURS)?.and_then(|value| match value.as_deref() {
         None | Some("") => Ok(None),
-        Some(hours) => {
-            let (start, end) = hours.split_once('-').ok_or(())?;
-            WorkingHours::new(start.parse().map_err(|_| ())?, end.parse().map_err(|_| ())?)
-                .map(Some)
-                .ok_or(())
-        }
+        Some(hours) => parse_hours(hours).map(Some).ok_or(()),
     });
     match (paused_until, working_hours) {
         (Ok(paused_until), Ok(working_hours)) => Ok(MessageAlertPreferences {
@@ -49,6 +45,15 @@ pub(crate) fn load(
             },
         )),
     }
+}
+
+fn parse_hours(record: &str) -> Option<WorkingHours> {
+    let (interval, days) = match record.strip_suffix(":weekdays") {
+        Some(interval) => (interval, WorkingDays::Weekdays),
+        None => (record, WorkingDays::EveryDay),
+    };
+    let (start, end) = interval.split_once('-')?;
+    Some(WorkingHours::new(start.parse().ok()?, end.parse().ok()?)?.with_days(days))
 }
 
 pub(crate) fn repair(
@@ -97,7 +102,13 @@ fn record(change: MessageAlertChange) -> (&'static str, String) {
         MessageAlertChange::WorkingHours(hours) => (
             HOURS,
             hours
-                .map(|hours| format!("{}-{}", hours.start(), hours.end()))
+                .map(|hours| {
+                    let suffix = match hours.days() {
+                        WorkingDays::EveryDay => "",
+                        WorkingDays::Weekdays => ":weekdays",
+                    };
+                    format!("{}-{}{suffix}", hours.start(), hours.end())
+                })
                 .unwrap_or_default(),
         ),
     }
@@ -108,6 +119,22 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+
+    #[test]
+    fn weekday_hours_round_trip_in_one_record_and_legacy_hours_still_apply_daily() {
+        let hours = WorkingHours::new(540, 1020).unwrap();
+        let weekdays = hours.with_days(WorkingDays::Weekdays);
+        assert_eq!(parse_hours("540-1020"), Some(hours));
+        assert_eq!(parse_hours("540-1020:future"), None);
+        let (key, saved) = record(MessageAlertChange::WorkingHours(Some(weekdays)));
+        assert_eq!(key, HOURS);
+        assert_eq!(
+            load(|suffix| Ok((suffix == HOURS).then(|| saved.clone())))
+                .unwrap()
+                .working_hours,
+            Some(weekdays),
+        );
+    }
 
     #[test]
     fn opting_out_writes_only_the_opt_in_when_the_schedule_cannot_be_read() {

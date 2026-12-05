@@ -404,10 +404,21 @@ fn keeps_the_selected_mode_when_saving_fails_and_allows_retry(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn availability_edits_the_existing_account_schedule_and_restores_preferences(
-    cx: &mut TestAppContext,
-) {
-    use matrix_workspace_core::WorkingHours;
+fn availability_saves_weekdays_and_times_inline_and_retries_a_failed_save(cx: &mut TestAppContext) {
+    use matrix_workspace_core::{WorkingDays, WorkingHours};
+
+    fn select(
+        trigger: &'static str,
+        choice: &str,
+        window: &mut gpui_kit::Window,
+        cx: &mut gpui_kit::App,
+    ) {
+        window.click(trigger, cx);
+        window.render_frame(cx);
+        let mut menu = window.within("popup-menu");
+        let item = menu.find_by_label(choice).path().last().unwrap().clone();
+        menu.click(item, cx);
+    }
 
     let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
     let rooms =
@@ -415,38 +426,72 @@ fn availability_edits_the_existing_account_schedule_and_restores_preferences(
     let window = open_restored_workspace_with_services(cx, rooms, |services| {
         services.with_message_alerts(backend.clone())
     });
+    let working_hours = || {
+        backend
+            .read_preferences(&authenticated_account())
+            .unwrap()
+            .working_hours
+    };
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("workspace-preferences", cx);
         window.render_frame(cx);
-        window.click("preferences-edit-working-hours", cx);
-        window.render_frame(cx);
-        window.find("notification-schedule");
-        window.input("09:00", cx);
-        window.press("tab", cx);
-        window.input("17:30", cx);
-        window.click("save-notification-schedule", cx);
+        let days = window.find("working-hours-days");
+        let start = window.find("working-hours-start");
+        let end = window.find("working-hours-end");
+        assert_eq!(days.label(), Some("Notification days: Any time"));
+        assert_eq!(start.disabled(), Some(true));
+        assert_eq!(end.disabled(), Some(true));
+        assert!(days.bounds().right() <= start.bounds().left());
+        assert!(start.bounds().right() <= end.bounds().left());
+        select("working-hours-days", "Weekdays", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
-    assert_eq!(
-        backend
-            .read_preferences(&authenticated_account())
-            .unwrap()
-            .working_hours,
-        WorkingHours::new(9 * 60, 17 * 60 + 30),
-    );
+    let weekdays = WorkingHours::new(9 * 60, 17 * 60)
+        .unwrap()
+        .with_days(WorkingDays::Weekdays);
+    assert_eq!(working_hours(), Some(weekdays));
+
+    backend.fail_next_save.set(true);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("notification-schedule").is_none());
         assert_eq!(
-            window.find("preferences-edit-working-hours").focused(),
-            Some(true)
+            window.find("working-hours-days").label(),
+            Some("Notification days: Weekdays")
         );
-        window.press("escape", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("workspace-preferences").focused(), Some(true));
+        assert_eq!(
+            window.find("working-hours-end").label(),
+            Some("End time: 5:00 PM")
+        );
+        select("working-hours-start", "9:30 AM", window, cx);
     })
     .unwrap();
+    cx.run_until_parked();
+    assert_eq!(working_hours(), Some(weekdays));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("working-hours-error");
+        window.click("working-hours-retry", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        working_hours(),
+        WorkingHours::new(570, 17 * 60).map(|hours| hours.with_days(WorkingDays::Weekdays))
+    );
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("working-hours-start").label(),
+            Some("Start time: 9:30 AM")
+        );
+        select("working-hours-days", "Any time", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(working_hours(), None);
 }

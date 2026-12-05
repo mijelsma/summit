@@ -55,7 +55,6 @@ struct PreferencesDialog {
     page_scroll: ScrollHandle,
     gif_form: Option<Entity<GifSettingsForm>>,
     back: FocusHandle,
-    working_hours: FocusHandle,
     sidebar_workspace: Option<WeakEntity<WorkspaceScreen>>,
     _account: Option<Subscription>,
     _notification_rules: Option<Subscription>,
@@ -139,7 +138,6 @@ impl WorkspaceScreen {
                     cx.new(|cx| GifSettingsForm::new(settings.clone(), window, cx))
                 }),
                 back: cx.focus_handle(),
-                working_hours: cx.focus_handle(),
                 sidebar_workspace,
                 _account: account,
                 _notification_rules: notification_rules,
@@ -249,11 +247,7 @@ impl PreferencesDialog {
     ) -> AnyElement {
         match category {
             Category::Availability => workspace_pages::availability(
-                WorkspaceConnection::working_hours_preferences(
-                    self.connection.as_ref(),
-                    &self.working_hours,
-                    cx,
-                ),
+                WorkspaceConnection::working_hours_preferences(self.connection.as_ref(), cx),
                 palette,
             ),
             Category::Notifications => notifications(

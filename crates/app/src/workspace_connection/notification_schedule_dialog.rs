@@ -1,8 +1,7 @@
 use chrono::{Local, NaiveTime, Timelike as _};
 use gpui_kit::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Role,
-    SharedString, Subscription, TestSupportExt as _, Window,
-    assets::IconName,
+    AnyElement, Context, Entity, Focusable, IntoElement, Render, Role, SharedString, Subscription,
+    TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, Disableable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -12,13 +11,10 @@ use gpui_kit::{
     prelude::*,
     px, rgb,
 };
-use matrix_workspace_core::{AuthenticatedAccount, MessageAlertChange, WorkingHours};
+use matrix_workspace_core::{AuthenticatedAccount, MessageAlertChange, WorkingDays, WorkingHours};
 
 use super::{WorkspaceConnection, notification_menu::minutes_from_now};
-use crate::design::{
-    components::preference_form::{inactive_field, unavailable_select},
-    tokens::{color, space, typography},
-};
+use crate::design::tokens::{color, space, typography};
 
 const MAX_CUSTOM_MINUTES: u32 = 7 * 24 * 60;
 const PAUSE_CONFLICT: &str =
@@ -30,6 +26,7 @@ enum ScheduleInputs {
     Hours {
         start: Entity<InputState>,
         end: Entity<InputState>,
+        days: WorkingDays,
     },
 }
 
@@ -57,7 +54,7 @@ impl ScheduleInputs {
                     deadline: minutes_from_now(now, minutes),
                 })
             }
-            Self::Hours { start, end } => {
+            Self::Hours { start, end, days } => {
                 let start = start.read(cx).value();
                 let end = end.read(cx).value();
                 if start.trim().is_empty() && end.trim().is_empty() {
@@ -69,7 +66,9 @@ impl ScheduleInputs {
                     .ok_or(
                         "Enter two different times in 24-hour format, such as 09:00 and 17:30.",
                     )?;
-                Ok(MessageAlertChange::WorkingHours(Some(hours)))
+                Ok(MessageAlertChange::WorkingHours(Some(
+                    hours.with_days(*days),
+                )))
             }
         }
     }
@@ -101,71 +100,6 @@ impl WorkspaceConnection {
         }
     }
 
-    pub(crate) fn working_hours_preferences(
-        connection: Option<&Entity<Self>>,
-        focus: &FocusHandle,
-        cx: &App,
-    ) -> AnyElement {
-        let palette = color::for_dark_mode(cx.theme().is_dark());
-        let Some((connection, account)) = connection.and_then(|connection| {
-            connection
-                .read(cx)
-                .managed_account()
-                .cloned()
-                .map(|account| (connection, account))
-        }) else {
-            return div()
-                .child("Sign in to set working hours.")
-                .into_any_element();
-        };
-        let state = connection.read(cx);
-        let Some(preferences) = state.message_alert_preferences() else {
-            return div()
-                .child("Working hours are unavailable. Check your notification preferences.")
-                .into_any_element();
-        };
-        let connection = connection.clone();
-        let enabled = connection.read(cx).can_edit_working_hours();
-        let focus = focus.clone();
-        let edit = Button::new("preferences-edit-working-hours")
-            .outline()
-            .self_start()
-            .icon(IconName::Clock)
-            .label("Edit hours…")
-            .accessibility_label("Edit working hours")
-            .disabled(!enabled)
-            .track_focus(&focus)
-            .on_click(move |_, window, cx| {
-                connection.update(cx, |state, cx| {
-                    if state.managed_account() == Some(&account) {
-                        focus.focus(window, cx);
-                        state.open_notification_working_hours(window, cx);
-                    }
-                });
-            });
-        let mut schedule = div().flex().flex_wrap().items_center().gap(px(space::SM));
-        schedule = match preferences.working_hours {
-            Some(hours) => schedule
-                .child(unavailable_select("working-hours-days", "Every day", palette).w_auto())
-                .child(inactive_field(format_minute(hours.start()), palette))
-                .child("to")
-                .child(inactive_field(format_minute(hours.end()), palette)),
-            None => schedule.child(inactive_field("Any time", palette)),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(space::SM))
-            .child(schedule.child(edit))
-            .child(
-                div()
-                    .text_size(px(typography::META))
-                    .text_color(rgb(palette.text_muted))
-                    .child("Applies every day in your local time."),
-            )
-            .into_any_element()
-    }
-
     pub(super) fn open_notification_working_hours(
         &self,
         window: &mut Window,
@@ -188,7 +122,14 @@ impl WorkspaceConnection {
             });
         }
         self.open_notification_schedule(
-            ScheduleInputs::Hours { start, end },
+            ScheduleInputs::Hours {
+                start,
+                end,
+                days: preferences
+                    .working_hours
+                    .map(WorkingHours::days)
+                    .unwrap_or_default(),
+            },
             "Working hours",
             window,
             cx,
@@ -299,12 +240,15 @@ impl Render for NotificationScheduleDialog {
         let palette = color::for_dark_mode(cx.theme().is_dark());
         let (fields, submit): (AnyElement, _) = match &self.inputs {
             ScheduleInputs::Minutes(input) => (field("Duration in minutes", input).into_any_element(), "Pause"),
-            ScheduleInputs::Hours { start, end } => (
+            ScheduleInputs::Hours { start, end, days } => (
                 div().flex().flex_col().gap(px(space::SM))
                     .child(field("Start", start))
                     .child(field("End", end))
                     .child(div().text_size(px(typography::META)).text_color(rgb(palette.text_muted))
-                        .child("Applies every day in your local time. Clear both times to remove working hours."))
+                        .child(match days {
+                            WorkingDays::EveryDay => "Applies every day in your local time. Clear both times to remove working hours.",
+                            WorkingDays::Weekdays => "Applies to weekdays in your local time. Clear both times to remove working hours.",
+                        }))
                     .into_any_element(),
                 "Save hours",
             ),

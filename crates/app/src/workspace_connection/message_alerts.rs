@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use chrono::{DateTime, Local, Timelike as _};
+use chrono::{DateTime, Datelike as _, Local, Timelike as _};
 
 use gpui_kit::{
     AnyElement, App, Context, Entity, IntoElement, Role, Task, TestSupportExt as _,
@@ -246,7 +246,7 @@ fn outside_working_hours(preferences: MessageAlertPreferences, now: DateTime<Loc
     let minute = (now.hour() * 60 + now.minute()) as u16;
     preferences
         .working_hours
-        .is_some_and(|hours| !hours.includes(minute))
+        .is_some_and(|hours| !hours.includes(now.weekday().num_days_from_monday(), minute))
 }
 
 impl WorkspaceConnection {
