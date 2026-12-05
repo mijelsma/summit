@@ -14,7 +14,8 @@ use gpui_kit::{
 };
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
-    MessageAlertPermission, MessageAlertPreferences,
+    MessageAlertPermission, MessageAlertPreferences, MessageAlertPreferencesRead,
+    MessageAlertReadError, MessageAlertScheduleField,
 };
 
 use super::WorkspaceConnection;
@@ -28,10 +29,16 @@ enum MessageAlertChangeFailure {
     ConflictingPause,
 }
 
+enum MessageAlertWriteOutcome {
+    Saved(MessageAlertPreferencesRead),
+    NotSaved(MessageAlertPreferencesRead),
+}
+
 pub(super) struct MessageAlerts {
     backend: Rc<dyn MessageAlertBackend>,
     account: Option<AuthenticatedAccount>,
-    preferences: Option<MessageAlertPreferences>,
+    preferences: MessageAlertPreferencesRead,
+    repair_status: Option<&'static str>,
     operation: Option<Task<()>>,
     failure: Option<MessageAlertChangeFailure>,
 }
@@ -41,15 +48,23 @@ impl MessageAlerts {
         Self {
             backend,
             account: None,
-            preferences: None,
+            preferences: Err(MessageAlertReadError::Unavailable),
+            repair_status: None,
             operation: None,
             failure: None,
         }
     }
 
+    fn current_read(&self) -> MessageAlertPreferencesRead {
+        let account = self
+            .account
+            .as_ref()
+            .ok_or(MessageAlertReadError::Unavailable)?;
+        self.backend.current_preferences(account, self.preferences)
+    }
+
     fn current_preferences(&self) -> Option<MessageAlertPreferences> {
-        self.backend
-            .current_preferences(self.account.as_ref()?, self.preferences?)
+        self.current_read().ok()
     }
 
     fn show_if_allowed(&self, account: &AuthenticatedAccount, now: DateTime<Local>) {
@@ -77,11 +92,15 @@ impl MessageAlerts {
         matches!(self.failed_change(), Some(MessageAlertChange::PauseUntil { deadline, .. }) if deadline <= Local::now().timestamp())
     }
 
-    fn status(&self, permission: MessageAlertPermission) -> (&'static str, &'static str) {
+    fn status(
+        &self,
+        permission: MessageAlertPermission,
+        preferences: MessageAlertPreferencesRead,
+    ) -> (&'static str, &'static str) {
         match (
             self.operation.is_some(),
             self.failed_change().is_some(),
-            self.current_preferences(),
+            preferences,
             permission,
         ) {
             (true, _, _, _) => ("Updating…", "Updating notification settings…"),
@@ -93,7 +112,11 @@ impl MessageAlerts {
                 "Save failed",
                 "Could not save your notification choice. Try again.",
             ),
-            (_, _, None, _) => ("Load failed", "Could not load your notification choice."),
+            (_, _, Err(MessageAlertReadError::InvalidSchedule(_)), _) => (
+                "Repair needed",
+                "Alerts are quiet until you repair the saved schedule.",
+            ),
+            (_, _, Err(_), _) => ("Load failed", "Could not load your notification choice."),
             (_, _, _, MessageAlertPermission::Blocked) => (
                 "Blocked",
                 "Notifications are blocked in your device or browser settings.",
@@ -105,7 +128,7 @@ impl MessageAlerts {
             (_, _, _, MessageAlertPermission::Unavailable) => {
                 ("Unavailable", LOCAL_ALERTS_UNAVAILABLE)
             }
-            (_, _, Some(preferences), MessageAlertPermission::Granted) if preferences.enabled => {
+            (_, _, Ok(preferences), MessageAlertPermission::Granted) if preferences.enabled => {
                 let now = Local::now();
                 if preferences.is_paused_at(now.timestamp()) {
                     ("Paused", "Message alerts are paused for this account.")
@@ -118,9 +141,7 @@ impl MessageAlerts {
                     ("On", "Message alerts are on for this account.")
                 }
             }
-            (_, _, Some(preferences), MessageAlertPermission::Requestable)
-                if preferences.enabled =>
-            {
+            (_, _, Ok(preferences), MessageAlertPermission::Requestable) if preferences.enabled => {
                 (
                     "Needs permission",
                     "Allow notifications to resume alerts for this account.",
@@ -149,7 +170,8 @@ impl WorkspaceConnection {
     pub(super) fn message_alert_summary(&self) -> &'static str {
         self.active_message_alerts()
             .map_or("Unavailable", |alerts| {
-                let (summary, _) = alerts.status(alerts.backend.permission());
+                let (summary, _) =
+                    alerts.status(alerts.backend.permission(), alerts.current_read());
                 summary
             })
     }
@@ -223,7 +245,8 @@ impl WorkspaceConnection {
             return;
         };
         alerts.account = account;
-        alerts.preferences = None;
+        alerts.preferences = Err(MessageAlertReadError::Unavailable);
+        alerts.repair_status = None;
         alerts.operation = None;
         alerts.failure = None;
         self.load_message_alerts(cx);
@@ -238,6 +261,7 @@ impl WorkspaceConnection {
         };
         let load = alerts.backend.load_preferences(account.clone());
         let refresh_permission = alerts.backend.refresh_permission();
+        alerts.repair_status = None;
         alerts.operation = Some(cx.spawn(async move |connection, cx| {
             let preferences = load.await;
             if let Some(permission) = refresh_permission {
@@ -285,55 +309,79 @@ impl WorkspaceConnection {
         {
             return false;
         }
-        let Some(mut preferences) = alerts.current_preferences() else {
-            return false;
+        let failed_change = alerts.failed_change();
+        let reload = match alerts.current_read() {
+            Ok(mut preferences) => {
+                if failed_change.is_none()
+                    && matches!(change, MessageAlertChange::PauseUntil { .. })
+                    && (!preferences.enabled
+                        || alerts.backend.permission() != MessageAlertPermission::Granted)
+                {
+                    return false;
+                }
+                if !change.apply(&mut preferences) {
+                    alerts.failure = Some(MessageAlertChangeFailure::ConflictingPause);
+                    cx.notify();
+                    return false;
+                }
+                None
+            }
+            // A temporarily failed post-write readback must not block Retry.
+            Err(MessageAlertReadError::Unavailable) if failed_change == Some(change) => {
+                Some(alerts.backend.load_preferences(account.clone()))
+            }
+            Err(_) => return false,
         };
-        if alerts.failed_change().is_none()
-            && matches!(change, MessageAlertChange::PauseUntil { .. })
-            && (!preferences.enabled
-                || alerts.backend.permission() != MessageAlertPermission::Granted)
-        {
-            return false;
-        }
-        if !change.apply(&mut preferences) {
-            alerts.failure = Some(MessageAlertChangeFailure::ConflictingPause);
-            cx.notify();
-            return false;
-        }
         let permission = matches!(change, MessageAlertChange::Enabled(true))
             .then(|| alerts.backend.request_permission());
         let account = account.clone();
+        alerts.repair_status = None;
         alerts.operation = Some(cx.spawn(async move |connection, cx| {
             let permitted = match permission {
                 Some(permission) => permission.await == MessageAlertPermission::Granted,
                 None => true,
             };
+            let reloaded = match reload {
+                Some(load) => Some(load.await),
+                None => None,
+            };
             let save = connection
                 .update(cx, |connection, _| {
                     let alerts = connection.active_message_alerts()?;
-                    if !permitted || alerts.account.as_ref() != Some(&account) {
+                    if !permitted
+                        || alerts.account.as_ref() != Some(&account)
+                        || (change != MessageAlertChange::Enabled(false)
+                            && alerts.failed_pause_expired())
+                    {
                         return None;
                     }
                     // Browser storage can change while this task waits to run.
-                    let Some(mut preferences) = alerts.current_preferences() else {
-                        return Some(Err(MessageAlertChangeFailure::Storage(change)));
+                    let current = reloaded.unwrap_or_else(|| alerts.current_read());
+                    let Ok(mut preferences) = current else {
+                        return Some(Err(MessageAlertWriteOutcome::NotSaved(current)));
                     };
                     if !change.apply(&mut preferences) {
-                        return Some(Err(MessageAlertChangeFailure::ConflictingPause));
+                        return Some(Err(MessageAlertWriteOutcome::NotSaved(current)));
                     }
-                    let write = alerts.backend.save_preference(account.clone(), change);
-                    Some(Ok((write, preferences)))
+                    let backend = alerts.backend.clone();
+                    let write = backend.save_preference(account.clone(), change);
+                    Some(Ok((write, backend)))
                 })
                 .ok()
                 .flatten();
             let saved = match save {
-                Some(Ok((write, preferences))) => Some(
-                    write
-                        .await
-                        .then_some(preferences)
-                        .ok_or(MessageAlertChangeFailure::Storage(change)),
-                ),
-                Some(Err(failure)) => Some(Err(failure)),
+                Some(Ok((write, backend))) => {
+                    let written = write.await;
+                    // The lock protects the persisted change against the latest records.
+                    // Refresh the cache from those records, even if the change was refused.
+                    let current = backend.load_preferences(account.clone()).await;
+                    Some(if written {
+                        MessageAlertWriteOutcome::Saved(current)
+                    } else {
+                        MessageAlertWriteOutcome::NotSaved(current)
+                    })
+                }
+                Some(Err(outcome)) => Some(outcome),
                 None => None,
             };
             let _ = connection.update(cx, |connection, cx| {
@@ -344,11 +392,21 @@ impl WorkspaceConnection {
                 {
                     alerts.operation = None;
                     match saved {
-                        Some(Ok(preferences)) => {
-                            alerts.preferences = Some(preferences);
+                        Some(MessageAlertWriteOutcome::Saved(preferences)) => {
+                            alerts.preferences = preferences;
                             alerts.failure = None;
                         }
-                        Some(Err(failure)) => alerts.failure = Some(failure),
+                        Some(MessageAlertWriteOutcome::NotSaved(current)) => {
+                            let conflicts = current
+                                .ok()
+                                .is_some_and(|mut prefs| !change.apply(&mut prefs));
+                            alerts.preferences = current;
+                            alerts.failure = Some(if conflicts {
+                                MessageAlertChangeFailure::ConflictingPause
+                            } else {
+                                MessageAlertChangeFailure::Storage(change)
+                            });
+                        }
                         // A refused opt-in leaves the saved policy authoritative.
                         None if !permitted => alerts.failure = None,
                         None => {}
@@ -359,6 +417,58 @@ impl WorkspaceConnection {
         }));
         cx.notify();
         true
+    }
+
+    fn repair_message_alert_schedule(
+        &mut self,
+        account: &AuthenticatedAccount,
+        field: MessageAlertScheduleField,
+        cx: &mut Context<Self>,
+    ) {
+        if self.managed_account() != Some(account) {
+            return;
+        }
+        let Some(alerts) = self.message_alerts.as_mut().filter(|alerts| {
+            alerts.account.as_ref() == Some(account) && alerts.operation.is_none()
+        }) else {
+            return;
+        };
+        if !matches!(alerts.current_read(), Err(MessageAlertReadError::InvalidSchedule(problem)) if problem.contains(field))
+        {
+            return;
+        }
+        alerts.repair_status = None;
+        let backend = alerts.backend.clone();
+        let account = account.clone();
+        alerts.operation = Some(cx.spawn(async move |connection, cx| {
+            let saved = backend.repair_schedule(account.clone(), field).await;
+            let current = backend.load_preferences(account.clone()).await;
+            let confirmed = saved
+                && match current {
+                    Ok(_) => true,
+                    Err(MessageAlertReadError::InvalidSchedule(problem)) => {
+                        !problem.contains(field)
+                    }
+                    Err(_) => false,
+                };
+            let _ = connection.update(cx, |connection, cx| {
+                if let Some(alerts) = connection
+                    .message_alerts
+                    .as_mut()
+                    .filter(|alerts| alerts.account.as_ref() == Some(&account))
+                {
+                    alerts.operation = None;
+                    alerts.preferences = current;
+                    alerts.repair_status = Some(if confirmed {
+                        "Schedule repair saved."
+                    } else {
+                        "Could not confirm the schedule repair."
+                    });
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
     }
 
     pub(crate) fn show_message_alert(&self, account: &AuthenticatedAccount) {
@@ -413,12 +523,17 @@ impl WorkspaceConnection {
             return div().child(LOCAL_ALERTS_UNAVAILABLE).into_any_element();
         };
         let permission = alerts.backend.permission();
-        let preferences = alerts.current_preferences();
+        let read = alerts.current_read();
+        let preferences = read.ok();
+        let invalid_schedule = match read {
+            Err(MessageAlertReadError::InvalidSchedule(problem)) => Some(problem),
+            _ => None,
+        };
         let failed_change = alerts.failed_change();
         let expired = alerts.failed_pause_expired();
         let enabled = preferences.is_some_and(|preferences| preferences.enabled);
         let working = alerts.operation.is_some();
-        let (_, status) = alerts.status(permission);
+        let (_, status) = alerts.status(permission, read);
         let unavailable = matches!(
             permission,
             MessageAlertPermission::Blocked
@@ -428,6 +543,38 @@ impl WorkspaceConnection {
         let retry_load = preferences.is_none() && failed_change.is_none();
         let resume = enabled && permission == MessageAlertPermission::Requestable;
         let turn_on = resume || !enabled;
+        let repair_connection = connection.clone();
+        let repair_account = account.clone();
+        let repairs = [
+            (
+                MessageAlertScheduleField::Pause,
+                "repair-notification-pause",
+                "Reset saved pause",
+            ),
+            (
+                MessageAlertScheduleField::WorkingHours,
+                "repair-notification-hours",
+                "Reset working hours",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(field, id, label)| {
+            invalid_schedule
+                .filter(|problem| problem.contains(field))
+                .map(|_| {
+                    let connection = repair_connection.clone();
+                    let account = repair_account.clone();
+                    Button::new(id)
+                        .outline()
+                        .label(label)
+                        .disabled(working)
+                        .on_click(move |_, _, cx| {
+                            connection.update(cx, |connection, cx| {
+                                connection.repair_message_alert_schedule(&account, field, cx);
+                            })
+                        })
+                })
+        });
         let stop = connection.clone();
         let connection = connection.clone();
         let stop_account = account.clone();
@@ -509,6 +656,15 @@ impl WorkspaceConnection {
                     .text_color(rgb(palette.text_muted))
                     .child(status),
             )
+            .children(alerts.repair_status.map(|repair_status| {
+                div()
+                    .id("notification-repair-status")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(repair_status)
+                    .text_color(rgb(palette.text_muted))
+                    .child(repair_status)
+            }))
             .child(
                 div()
                     .flex()
@@ -516,7 +672,8 @@ impl WorkspaceConnection {
                     .justify_end()
                     .gap(px(space::SM))
                     .children(disable)
-                    .child(button),
+                    .children(repairs)
+                    .children(invalid_schedule.is_none().then_some(button)),
             )
             .into_any_element()
     }
@@ -538,8 +695,8 @@ mod tests {
         fn load_preferences(
             &self,
             _: AuthenticatedAccount,
-        ) -> MessageAlertFuture<Option<MessageAlertPreferences>> {
-            Box::pin(async { None })
+        ) -> MessageAlertFuture<MessageAlertPreferencesRead> {
+            Box::pin(async { Err(MessageAlertReadError::Unavailable) })
         }
 
         fn save_preference(
@@ -580,7 +737,7 @@ mod tests {
             working_hours: WorkingHours::new(9 * 60, 17 * 60),
             ..MessageAlertPreferences::default()
         };
-        alerts.preferences = Some(preferences);
+        alerts.preferences = Ok(preferences);
         let awaiting_submission = |alerts: &MessageAlerts| {
             alerts.show_if_allowed(&account, clock.get());
         };
@@ -592,14 +749,14 @@ mod tests {
         assert_eq!(backend.0.get(), 1);
 
         clock.set(eligible);
-        alerts.preferences = Some(MessageAlertPreferences {
+        alerts.preferences = Ok(MessageAlertPreferences {
             paused_until: Some(quiet.timestamp()),
             ..preferences
         });
         awaiting_submission(&alerts);
         assert_eq!(backend.0.get(), 1);
 
-        alerts.preferences = Some(preferences);
+        alerts.preferences = Ok(preferences);
         alerts.account = Some(next.clone());
         awaiting_submission(&alerts);
         assert_eq!(backend.0.get(), 1);
