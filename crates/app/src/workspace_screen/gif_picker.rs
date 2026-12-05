@@ -366,7 +366,7 @@ impl Render for GifPicker {
             .and_then(|index| self.results.get(index))
             .is_some_and(|gif| gif.original.is_some());
         let status = self.error.map(error_copy).or_else(|| {
-            if self.search.is_some() && !has_results {
+            if !has_results && (self.search_delay.is_some() || self.search.is_some()) {
                 Some("Searching GIPHY…")
             } else if self.query.is_some() && !has_results {
                 Some("No matching GIFs")

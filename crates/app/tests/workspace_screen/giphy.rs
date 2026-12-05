@@ -450,6 +450,11 @@ fn debounces_gif_search_and_reuses_results_and_previews_while_scrolling(cx: &mut
         })
         .unwrap();
         cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.find_by_label("Searching GIPHY…");
+        })
+        .unwrap();
         cx.executor().advance_clock(Duration::from_millis(pause));
         cx.run_until_parked();
         assert!(provider.searches.borrow().is_empty());
@@ -462,6 +467,7 @@ fn debounces_gif_search_and_reuses_results_and_previews_while_scrolling(cx: &mut
     );
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        assert!(window.try_find("gif-picker-status").is_none());
         window.find_by_label("Cat 1 by Fixture artist");
     })
     .unwrap();
