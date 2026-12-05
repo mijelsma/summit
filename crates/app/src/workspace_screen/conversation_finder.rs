@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
     KeyDownEvent, Render, Role, Subscription, Task, TestSupportExt as _, WeakEntity, Window,
@@ -11,15 +13,15 @@ use gpui_kit::{
     prelude::*,
     px, rgb,
 };
-use matrix_workspace_core::{AuthenticatedAccount, Room, RoomKind};
+use matrix_workspace_core::{AuthenticatedAccount, RoomKind};
 
-use super::WorkspaceScreen;
+use super::{WorkspaceScreen, conversation_search_index::ConversationSearchIndex};
 use crate::{
+    conversation_avatars::ConversationAvatars,
     design::{
-        components::{SidebarDestination, select_first_search_result},
+        components::{SidebarDestination, direct_conversation_avatar, select_first_search_result},
         tokens::{color::Palette, dimension, space, typography},
     },
-    presentation::conversation_label,
 };
 
 pub(super) struct ConversationFinder {
@@ -31,17 +33,10 @@ pub(super) struct ConversationFinder {
     return_focus: Option<FocusHandle>,
 }
 
-struct ConversationChoice {
-    id: String,
-    name: String,
-    normalized_name: String,
-    kind: RoomKind,
-}
-
 struct ConversationResults {
     scope: ConversationSearchScope,
-    choices: Vec<ConversationChoice>,
-    matching: Vec<usize>,
+    index: ConversationSearchIndex,
+    avatars: Option<Rc<ConversationAvatars>>,
 }
 
 pub(super) enum ConversationFinderTrigger {
@@ -104,10 +99,7 @@ impl WorkspaceScreen {
         } else {
             let screen = cx.entity();
             let account = self.active_account(cx).cloned();
-            let results = ConversationResults::new(
-                self.workspace.rooms(),
-                ConversationSearchScope::NewMessage,
-            );
+            let results = self.conversation_results(ConversationSearchScope::NewMessage, cx);
             let return_focus = window.focused(cx);
             let finder = cx.new(|cx| {
                 ConversationFinder::new(&screen, account, results, return_focus, window, cx)
@@ -228,6 +220,24 @@ impl WorkspaceScreen {
         }
     }
 
+    fn conversation_results(
+        &self,
+        scope: ConversationSearchScope,
+        cx: &App,
+    ) -> ConversationResults {
+        ConversationResults {
+            scope,
+            index: ConversationSearchIndex::new(
+                self.workspace
+                    .rooms()
+                    .iter()
+                    .filter(|room| scope.includes(room.kind)),
+                self.space_navigation.channel_paths(),
+            ),
+            avatars: self.conversation_avatars(cx).map(Rc::new),
+        }
+    }
+
     fn open_conversation_finder(
         &self,
         scope: ConversationSearchScope,
@@ -242,7 +252,7 @@ impl WorkspaceScreen {
         }
         let screen = cx.entity();
         let account = self.active_account(cx).cloned();
-        let results = ConversationResults::new(self.workspace.rooms(), scope);
+        let results = self.conversation_results(scope, cx);
         let finder =
             cx.new(|cx| ConversationFinder::new(&screen, account, results, None, window, cx));
         let focus = finder.read(cx).results.read(cx).focus_handle(cx);
@@ -272,7 +282,7 @@ impl ConversationFinder {
         cx: &mut Context<Self>,
     ) -> Self {
         let list = cx.new(|cx| {
-            let first = results.first_index();
+            let first = (results.index.len() > 0).then_some(IndexPath::default());
             let mut list = ListState::new(results, window, cx).searchable(true);
             list.set_selected_index(first, window, cx);
             list
@@ -282,7 +292,7 @@ impl ConversationFinder {
             window,
             |finder, list, event, window, cx| match event {
                 ListEvent::Confirm(index) => {
-                    if let Some(choice) = list.read(cx).delegate().choice(index.row) {
+                    if let Some((choice, _)) = list.read(cx).delegate().index.result(index.row) {
                         finder.choose(choice.id.clone(), window, cx);
                     }
                 }
@@ -447,56 +457,6 @@ impl Render for ConversationFinder {
     }
 }
 
-impl ConversationResults {
-    fn new(rooms: &[Room], scope: ConversationSearchScope) -> Self {
-        let choices: Vec<_> = rooms
-            .iter()
-            .filter(|room| scope.includes(room.kind))
-            .map(|room| ConversationChoice {
-                id: room.id.clone(),
-                name: conversation_label(room),
-                normalized_name: room.name.to_lowercase(),
-                kind: room.kind,
-            })
-            .collect();
-        let matching = (0..choices.len()).collect();
-        Self {
-            scope,
-            choices,
-            matching,
-        }
-    }
-
-    fn first_index(&self) -> Option<IndexPath> {
-        (!self.matching.is_empty()).then_some(IndexPath::default())
-    }
-
-    fn choice(&self, row: usize) -> Option<&ConversationChoice> {
-        self.choices.get(*self.matching.get(row)?)
-    }
-
-    fn filter(&mut self, query: &str) {
-        let normalized = query.trim().trim_start_matches('#').trim().to_lowercase();
-        let words: Vec<_> = normalized.split_whitespace().collect();
-        self.matching = self
-            .choices
-            .iter()
-            .enumerate()
-            .filter(|(_, choice)| {
-                words
-                    .iter()
-                    .all(|word| choice.normalized_name.contains(word))
-            })
-            .map(|(index, _)| index)
-            .collect();
-        self.matching.sort_by_key(|index| {
-            !self.choices[*index]
-                .normalized_name
-                .starts_with(&normalized)
-        });
-    }
-}
-
 impl ListDelegate for ConversationResults {
     type Item = ListItem;
 
@@ -506,12 +466,12 @@ impl ListDelegate for ConversationResults {
         window: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Task<()> {
-        self.filter(query);
-        select_first_search_result(|results| !results.matching.is_empty(), window, cx)
+        self.index.filter(query);
+        select_first_search_result(|results| results.index.len() > 0, window, cx)
     }
 
     fn items_count(&self, _: usize, _: &App) -> usize {
-        self.matching.len()
+        self.index.len()
     }
 
     fn set_selected_index(
@@ -528,16 +488,27 @@ impl ListDelegate for ConversationResults {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
-        let choice = self.choice(index.row)?;
-        let kind = match choice.kind {
-            RoomKind::Channel => "Channel",
-            RoomKind::Direct => "DM",
-            RoomKind::Group => "Group",
+        let (choice, context) = self.index.result(index.row)?;
+        let palette = crate::design::tokens::color::for_dark_mode(cx.theme().is_dark());
+        let avatar = (choice.kind == RoomKind::Direct).then(|| {
+            direct_conversation_avatar(
+                &choice.name,
+                &choice.id,
+                choice.avatar.as_ref(),
+                self.avatars.clone(),
+                palette,
+            )
+        });
+        let kind = result_kind(choice.kind);
+        let label = if context.is_empty() {
+            format!("Open {}, {kind}", choice.name)
+        } else {
+            format!("Open {}, {kind}, {context}", choice.name)
         };
         Some(
             ListItem::new(("conversation-finder-result", index.row))
-                .h(px(dimension::CONVERSATION_ROW_NARROW))
-                .accessibility_label(format!("Open {}, {kind}", choice.name))
+                .h(px(dimension::CONVERSATION_SEARCH_ROW))
+                .accessibility_label(label)
                 .child(
                     div()
                         .w_full()
@@ -545,7 +516,24 @@ impl ListDelegate for ConversationResults {
                         .items_center()
                         .justify_between()
                         .gap(px(space::SM))
-                        .child(div().min_w(px(0.)).truncate().child(choice.name.clone()))
+                        .children(avatar)
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .child(div().truncate().child(choice.name.clone()))
+                                .when(!context.is_empty(), |labels| {
+                                    labels.child(
+                                        div()
+                                            .truncate()
+                                            .text_size(px(typography::META))
+                                            .text_color(cx.theme().muted_foreground)
+                                            .child(context.to_owned()),
+                                    )
+                                }),
+                        )
                         .child(
                             div()
                                 .flex_shrink_0()
@@ -562,7 +550,7 @@ impl ListDelegate for ConversationResults {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> impl IntoElement {
-        let label = self.scope.empty_label(!self.choices.is_empty());
+        let label = self.scope.empty_label(self.index.has_choices());
         div()
             .id("conversation-finder-empty")
             .test_support()
@@ -571,6 +559,14 @@ impl ListDelegate for ConversationResults {
             .p(px(space::LG))
             .text_color(cx.theme().muted_foreground)
             .child(label)
+    }
+}
+
+fn result_kind(kind: RoomKind) -> &'static str {
+    match kind {
+        RoomKind::Channel => "Channel",
+        RoomKind::Direct => "DM",
+        RoomKind::Group => "Group",
     }
 }
 

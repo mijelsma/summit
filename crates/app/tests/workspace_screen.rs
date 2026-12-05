@@ -10917,6 +10917,101 @@ fn activity_tracks_unread_rooms_and_invitations_across_desktop_and_narrow(cx: &m
 }
 
 #[gpui_kit::test]
+fn finder_shows_duplicate_channels_in_context_and_uses_dm_photos(cx: &mut TestAppContext) {
+    let adapter = room_requests([Box::pin(async {
+        Ok(vec![
+            Room::new("!product-general:example.org", "Algemeen", "", 0, vec![]),
+            Room::new("!ops-general:example.org", "Algemeen", "", 0, vec![]),
+            Room::new("!projects-general:example.org", "Algemeen", "", 0, vec![]),
+            Room::new("!sales-general:example.org", "Algemeen", "", 0, vec![]),
+            Room::new("!dm:example.org", "Sam Lee", "", 0, vec![])
+                .with_kind(matrix_workspace_core::RoomKind::Direct)
+                .with_direct_peer_avatar(MemberAvatar::from_mxc("mxc://example.org/new")),
+        ])
+    }) as FixtureRoomListFuture]);
+    let space = |id: &str, name: &str, children: &[&str]| MatrixSpace {
+        id: id.into(),
+        name: name.into(),
+        child_ids: children.iter().map(|id| (*id).into()).collect(),
+    };
+    adapter.spaces.borrow_mut().extend([
+        space(
+            "!product:example.org",
+            "Product",
+            &["!product-general:example.org", "!projects:example.org"],
+        ),
+        space(
+            "!projects:example.org",
+            "Projects",
+            &["!projects-general:example.org"],
+        ),
+        space(
+            "!operations:example.org",
+            "Operations",
+            &["!ops-general:example.org"],
+        ),
+        space(
+            "!sales:example.org",
+            "Sales",
+            &["!sales-general:example.org", "!ops-general:example.org"],
+        ),
+    ]);
+    adapter.history.borrow_mut().push_back((
+        "!projects-general:example.org",
+        Box::pin(async { Ok(RoomHistoryPage::default()) }),
+    ));
+    let avatars = Rc::new(FixtureMemberAvatars::new());
+    let window = open_restored_workspace_with_services(cx, adapter.clone(), |services| {
+        services.with_member_avatars(avatars.clone())
+    });
+    cx.simulate_window_resize(window, size(px(620.), px(780.)));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("top-bar-conversation-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        for path in [
+            "Product",
+            "Product / Projects",
+            "Operations",
+            "Sales · !sales-general:example.org",
+        ] {
+            assert_eq!(
+                window
+                    .find_all_by_label(&format!("Open #Algemeen, Channel, {path}"))
+                    .len(),
+                1,
+                "{path}"
+            );
+        }
+        window
+            .within("workspace-conversation-finder")
+            .find("avatar-photo");
+        window.input("algemeen product projects", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Open #Algemeen, Channel, Product / Projects");
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        adapter.requested_history.borrow()[0].0,
+        "!projects-general:example.org"
+    );
+}
+
+#[gpui_kit::test]
 fn groups_spaces_and_reveals_nested_channels_without_losing_drafts(cx: &mut TestAppContext) {
     let adapter = room_requests([Box::pin(async {
         Ok(vec![
