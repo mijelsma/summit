@@ -98,7 +98,7 @@ impl MessageAlertBackend for MacMessageAlerts {
                         |suffix, value| write_value(&record(suffix), value).is_ok(),
                     )
                 };
-                if change == MessageAlertChange::Enabled(false) {
+                if matches!(change, MessageAlertChange::Enabled(_)) {
                     return save();
                 }
                 with_preference_write(&directory, &key, save)

@@ -51,7 +51,7 @@ impl MessageAlertBackend for BrowserMessageAlerts {
                     )
                 })
             };
-            if change == MessageAlertChange::Enabled(false) {
+            if matches!(change, MessageAlertChange::Enabled(_)) {
                 return save();
             }
             match StorageLocks::available() {
