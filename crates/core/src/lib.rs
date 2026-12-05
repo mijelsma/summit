@@ -1,6 +1,7 @@
 mod account_device;
 mod account_devices;
 mod account_directory;
+mod account_presence;
 mod account_profile;
 mod appearance_preference;
 mod appearance_preference_store;
@@ -73,6 +74,9 @@ mod outgoing_text;
 mod password_authenticator;
 mod password_sign_in_error;
 mod password_sign_in_request;
+mod presence_availability;
+mod presence_error;
+mod presence_snapshot;
 mod profile_error;
 mod profile_picture;
 mod profile_picture_edit;
@@ -130,6 +134,7 @@ pub use account_devices::{
     AccountDevices, DeviceChangeFuture, DeviceListFuture, DeviceRevocationFuture,
 };
 pub use account_directory::{AccountActivationFuture, AccountDirectory, SavedAccountsFuture};
+pub use account_presence::{AccountPresence, AccountPresenceFuture};
 pub use account_profile::{
     AccountProfile, LoadDisplayNameFuture, LoadProfilePictureFuture, LoadWorkspaceThumbnailFuture,
     SaveDisplayNameFuture, SaveProfilePictureFuture,
@@ -209,6 +214,9 @@ pub use outgoing_text::OutgoingText;
 pub use password_authenticator::{PasswordAuthenticator, PasswordSignInFuture};
 pub use password_sign_in_error::PasswordSignInError;
 pub use password_sign_in_request::PasswordSignInRequest;
+pub use presence_availability::PresenceAvailability;
+pub use presence_error::PresenceError;
+pub use presence_snapshot::PresenceSnapshot;
 pub use profile_error::ProfileError;
 pub use profile_picture::{PROFILE_PICTURE_EDGE, PROFILE_PICTURE_FILE_LIMIT, ProfilePicture};
 pub use profile_picture_edit::ProfilePictureEdit;

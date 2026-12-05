@@ -6,6 +6,7 @@ mod incoming_verifications;
 mod message_alerts;
 mod notification_menu;
 mod notification_schedule_dialog;
+mod profile_identity;
 mod profile_picture_dialog;
 mod retained_data_dialog;
 
@@ -23,10 +24,10 @@ use gpui_kit::{
     px, rgb,
 };
 use matrix_workspace_core::{
-    AccountDevices, AccountProfile, AuthenticatedAccount, CancelSsoRedirect, DeviceVerifier,
-    HomeserverDiscovery, LocalMatrixData, PasswordAuthenticator, PasswordSignInError,
-    PasswordSignInRequest, SessionSignOut, SignInAttempt, SignInProvider, SsoAuthenticator,
-    SsoSignInOutcome,
+    AccountDevices, AccountPresence, AccountProfile, AuthenticatedAccount, CancelSsoRedirect,
+    DeviceVerifier, HomeserverDiscovery, LocalMatrixData, PasswordAuthenticator,
+    PasswordSignInError, PasswordSignInRequest, SessionSignOut, SignInAttempt, SignInProvider,
+    SsoAuthenticator, SsoSignInOutcome,
 };
 
 use crate::{
@@ -81,6 +82,7 @@ pub(crate) struct WorkspaceConnection {
     account_menu_focus: FocusHandle,
     sign_in_focus: FocusHandle,
     profile: Option<Rc<dyn AccountProfile>>,
+    presence: Option<Rc<dyn AccountPresence>>,
     account_picture: account_picture::AccountPictures,
     _account_picture_scope: Option<Subscription>,
     devices: Option<Rc<dyn AccountDevices>>,
@@ -107,6 +109,7 @@ impl WorkspaceConnection {
             local_matrix_data,
             account_directory,
             profile,
+            presence,
             devices,
             device_verifier,
             message_alerts,
@@ -172,6 +175,7 @@ impl WorkspaceConnection {
             account_menu_focus: cx.focus_handle(),
             sign_in_focus: cx.focus_handle(),
             profile,
+            presence,
             account_picture: account_picture::AccountPictures::default(),
             _account_picture_scope: account_picture_scope,
             devices,
