@@ -6970,6 +6970,127 @@ fn unread_dm_filter_preserves_the_open_draft_and_recovers_focus_on_sync(cx: &mut
 }
 
 #[gpui_kit::test]
+fn long_workspace_names_leave_intermediate_sidebar_actions_in_reach(cx: &mut TestAppContext) {
+    let long_workspace = AuthenticatedAccount::new(
+        "@reviewer:example.test".into(),
+        "https://matrix.workspace-with-a-long-homeserver-name.example.test/".into(),
+    );
+    let rooms = room_requests([
+        Box::pin(async { Ok(Vec::new()) }) as FixtureRoomListFuture,
+        Box::pin(async { Ok(vec![joined_channel()]) }),
+    ]);
+    rooms
+        .expected_accounts
+        .borrow_mut()
+        .push(long_workspace.clone());
+    rooms.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(async { Ok(RoomHistoryPage::default()) }),
+    ));
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services.with_account_directory(Rc::new(FixtureAccountDirectory {
+            accounts: vec![authenticated_account(), long_workspace],
+            fail_next: Cell::new(false),
+        }))
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_picker(window, cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let composer = window
+            .find_by_label("Message #studio")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.click(composer, cx);
+        window.input("Keep the workspace draft", cx);
+    })
+    .unwrap();
+
+    for width in [900., 760., 620.] {
+        cx.simulate_window_resize(window, size(px(width), px(650.)));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            if width == 620. {
+                window.click("open-channel-navigation", cx);
+                window.render_frame(cx);
+            }
+            let sidebar = window.find("conversation-sidebar").bounds();
+            let mut cursor = sidebar.left();
+            for id in [
+                "workspace-switcher",
+                "workspace-preferences",
+                "workspace-new-message",
+                "workspace-account-menu",
+            ] {
+                let button = window.find(id).bounds();
+                assert!(
+                    button.left() >= cursor,
+                    "{id} overlaps the previous control at {width} px"
+                );
+                assert!(
+                    button.size.width > px(0.) && button.right() <= sidebar.right(),
+                    "{id} extends outside the {sidebar:?} sidebar at {width} px: {button:?}"
+                );
+                cursor = button.right();
+            }
+            if width == 620. {
+                window.press("escape", cx);
+                window.render_frame(cx);
+                assert_eq!(window.find("open-channel-navigation").focused(), Some(true));
+            }
+        })
+        .unwrap();
+    }
+    cx.simulate_window_resize(window, size(px(900.), px(650.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_picker(window, cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.find("preferences-content");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        window.find_by_label("Sign out");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        window.click("workspace-new-message", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("new-message-heading");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-new-message").focused(), Some(true));
+        assert_eq!(
+            window.find_by_label("Message #studio").value(),
+            Some("Keep the workspace draft")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut TestAppContext) {
     let first = authenticated_account();
     let second =
