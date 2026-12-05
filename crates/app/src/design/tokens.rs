@@ -113,7 +113,7 @@ pub mod color {
         avatar_lilac_text: 0xd5c4ff,
     };
 
-    pub(crate) const MODAL_BACKDROP: u32 = 0x00000073;
+    pub(crate) const MODAL_BACKDROP: u32 = 0x00000085;
 
     pub(crate) const THEME_SWATCHES: [(&str, u32); 8] = [
         ("Summit Plum", 0x6a3771),

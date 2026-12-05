@@ -20,7 +20,7 @@ fn preferences_keep_the_modal_backdrop_when_appearance_changes(cx: &mut TestAppC
             window.render_frame(cx);
             window.click("preferences-category-appearance", cx);
             let backdrop = cx.theme().overlay;
-            assert!((0.4..=0.5).contains(&backdrop.a));
+            assert!((0.51..=0.53).contains(&backdrop.a));
             backdrop
         })
         .unwrap();
