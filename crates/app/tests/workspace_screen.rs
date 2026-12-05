@@ -4068,8 +4068,8 @@ fn finds_and_sends_a_bundled_gif_without_losing_the_draft(cx: &mut TestAppContex
         Box::pin(async { Err(SendAttachmentError::RequestFailed) }) as SendAttachmentFuture,
         Box::pin(async {
             Ok(
-                Message::new("$gif", "@alice:example.org", "09:12", "thank-you.gif")
-                    .with_attachment(AttachmentInfo::new("thank-you.gif", None)),
+                Message::new("$gif", "@alice:example.org", "09:12", "wait-what.gif")
+                    .with_attachment(AttachmentInfo::new("wait-what.gif", None)),
             )
         }),
     ]);
@@ -4107,7 +4107,17 @@ fn finds_and_sends_a_bundled_gif_without_losing_the_draft(cx: &mut TestAppContex
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.find_by_label("Celebrate");
+        window.find_by_label("Wait, what?");
+        window.click("gif-picker-play", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("gif-picker-play").label(), Some("Stop preview"));
+        window.click("gif-picker-play", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("gif-picker-play").label(), Some("Play preview"));
         window.press("escape", cx);
     })
     .unwrap();
@@ -4126,15 +4136,16 @@ fn finds_and_sends_a_bundled_gif_without_losing_the_draft(cx: &mut TestAppContex
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.input("gratitude", cx);
+        window.input("verbaasd", cx);
     })
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.find_by_label("Thank you");
-        window.find("gif-preview-thank-you.gif");
-        assert!(window.try_find_by_label("Celebrate").is_none());
+        window.find_by_label("Wait, what?");
+        assert!(window.try_find("gif-picker-play").is_none());
+        window.find("gif-preview-wait-what.gif");
+        assert!(window.try_find_by_label("Nope").is_none());
         window.press("enter", cx);
     })
     .unwrap();
@@ -4169,7 +4180,7 @@ fn finds_and_sends_a_bundled_gif_without_losing_the_draft(cx: &mut TestAppContex
     assert_eq!(requests[0].transaction_id(), requests[1].transaction_id());
     assert!(requests.iter().all(|request| {
         request.room_id() == "!studio:example.org"
-            && request.info().name() == "thank-you.gif"
+            && request.info().name() == "wait-what.gif"
             && request.bytes().starts_with(b"GIF89a")
     }));
 }

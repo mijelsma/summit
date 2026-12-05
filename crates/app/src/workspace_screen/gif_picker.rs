@@ -34,13 +34,20 @@ struct GifPicker {
     scope: Option<Subscription>,
     _events: Subscription,
     previews: Option<Task<()>>,
-    validation: Option<Task<()>>,
+    preparation: Option<Task<()>>,
     error: Option<&'static str>,
 }
 
 struct GifResults {
     matching: Vec<usize>,
     previews: Option<Vec<Option<Arc<RenderImage>>>>,
+    animation: Option<(&'static str, Arc<RenderImage>)>,
+}
+
+#[derive(Clone, Copy)]
+enum GifAction {
+    Play,
+    Attach,
 }
 
 impl WorkspaceScreen {
@@ -87,6 +94,7 @@ impl GifPicker {
                 let results = GifResults {
                     matching: (0..GIFS.len()).collect(),
                     previews: None,
+                    animation: None,
                 };
                 let mut state = ListState::new(results, window, cx).searchable(true);
                 state.set_selected_index(Some(IndexPath::default()), window, cx);
@@ -99,11 +107,24 @@ impl GifPicker {
                     |picker, list, event, window, cx| match event {
                         ListEvent::Confirm(index) => {
                             if let Some(gif) = list.read(cx).delegate().choice(index.row) {
-                                picker.attach(gif, window, cx);
+                                picker.prepare(gif, GifAction::Attach, window, cx);
                             }
                         }
                         ListEvent::Cancel => window.close_dialog(cx),
-                        ListEvent::Select(_) => cx.notify(),
+                        ListEvent::Select(_) => {
+                            let selected = picker.selected_gif(cx).map(|gif| gif.file_name);
+                            picker.list.update(cx, |list, cx| {
+                                let results = list.delegate_mut();
+                                if results
+                                    .animation
+                                    .as_ref()
+                                    .is_some_and(|(file, _)| Some(*file) != selected)
+                                {
+                                    results.stop_animation(window, cx);
+                                }
+                            });
+                            cx.notify();
+                        }
                     },
                 );
             let scope = cx.observe_in(&screen, window, |picker, screen, window, cx| {
@@ -143,7 +164,7 @@ impl GifPicker {
                 scope: Some(scope),
                 _events: events,
                 previews: Some(previews),
-                validation: None,
+                preparation: None,
                 error: None,
             }
         });
@@ -152,7 +173,7 @@ impl GifPicker {
             let closing = form.clone();
             dialog
                 .title("Find a GIF")
-                .width(px(450.))
+                .width(px(490.))
                 .max_w(window.viewport_size().width - px(space::XL))
                 .on_ok(|_, _, _| false)
                 .on_close(move |_, window, cx| {
@@ -163,56 +184,97 @@ impl GifPicker {
         window.defer(cx, move |window, cx| focus.focus(window, cx));
     }
 
-    fn attach(&mut self, gif: &'static CatalogueGif, window: &mut Window, cx: &mut Context<Self>) {
-        if self.validation.is_some() {
+    fn selected_gif(&self, cx: &App) -> Option<&'static CatalogueGif> {
+        let list = self.list.read(cx);
+        list.selected_index()
+            .and_then(|index| list.delegate().choice(index.row))
+    }
+
+    fn prepare(
+        &mut self,
+        gif: &'static CatalogueGif,
+        action: GifAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.preparation.is_some() {
             return;
         }
         self.error = None;
+        if matches!(action, GifAction::Attach) && self.list.read(cx).delegate().is_playing(gif) {
+            self.attach(gif, window, cx);
+            return;
+        }
         let background = cx.background_executor().clone();
-        self.validation = Some(cx.spawn_in(window, async move |picker, cx| {
-            let valid =
-                background
-                    .spawn(async move {
-                        gif.is_gif() && AttachmentImage::Preview.decode(gif.bytes).is_ok()
-                    })
-                    .await;
+        self.preparation = Some(cx.spawn_in(window, async move |picker, cx| {
+            let image = background
+                .spawn(async move {
+                    if !gif.is_gif() {
+                        return None;
+                    }
+                    AttachmentImage::Preview.decode(gif.bytes).ok()
+                })
+                .await;
             let _ = picker.update_in(cx, |picker, window, cx| {
-                picker.validation = None;
-                if !valid {
-                    picker.error = Some("This GIF could not be opened. Choose another GIF.");
+                picker.preparation = None;
+                if matches!(action, GifAction::Play)
+                    && picker
+                        .selected_gif(cx)
+                        .is_none_or(|selected| selected.file_name != gif.file_name)
+                {
                     cx.notify();
                     return;
                 }
-                let staged = picker
-                    .screen
-                    .update(cx, |screen, cx| {
-                        screen.stage_composer_attachment(
-                            &picker.account,
-                            &picker.room_id,
-                            gif.file_name,
-                            gif.bytes.to_vec(),
-                            cx,
-                        )
-                    })
-                    .unwrap_or(false);
-                if staged {
-                    window.close_dialog(cx);
-                } else {
-                    picker.error = Some("This conversation cannot accept a GIF right now.");
+                let Some(image) = image else {
+                    picker.error = Some("This GIF could not be opened. Choose another GIF.");
                     cx.notify();
+                    return;
+                };
+                match action {
+                    GifAction::Play => picker.list.update(cx, |list, cx| {
+                        let results = list.delegate_mut();
+                        results.stop_animation(window, cx);
+                        results.animation = Some((gif.file_name, image));
+                        cx.notify();
+                    }),
+                    GifAction::Attach => picker.attach(gif, window, cx),
                 }
+                cx.notify();
             });
         }));
         cx.notify();
     }
 
+    fn attach(&mut self, gif: &'static CatalogueGif, window: &mut Window, cx: &mut Context<Self>) {
+        let staged = self
+            .screen
+            .update(cx, |screen, cx| {
+                screen.stage_composer_attachment(
+                    &self.account,
+                    &self.room_id,
+                    gif.file_name,
+                    gif.bytes.to_vec(),
+                    cx,
+                )
+            })
+            .unwrap_or(false);
+        if staged {
+            window.close_dialog(cx);
+        } else {
+            self.error = Some("This conversation cannot accept a GIF right now.");
+            cx.notify();
+        }
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.scope = None;
         self.previews = None;
-        self.validation = None;
-        let previews = self
-            .list
-            .update(cx, |list, _| list.delegate_mut().previews.take());
+        self.preparation = None;
+        let previews = self.list.update(cx, |list, cx| {
+            let results = list.delegate_mut();
+            results.stop_animation(window, cx);
+            results.previews.take()
+        });
         for image in previews.into_iter().flatten().flatten() {
             cx.drop_image(image, Some(window));
         }
@@ -231,10 +293,9 @@ impl GifPicker {
 
 impl Render for GifPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let list = self.list.read(cx);
-        let selected = list
-            .selected_index()
-            .and_then(|index| list.delegate().choice(index.row));
+        let selected = self.selected_gif(cx);
+        let playing = selected.is_some_and(|gif| self.list.read(cx).delegate().is_playing(gif));
+        let preparing = self.preparation.is_some();
         div()
             .id("gif-picker")
             .test_support()
@@ -256,30 +317,66 @@ impl Render for GifPicker {
                     .child(error)
             }))
             .child(
-                div().flex().justify_end().child(
-                    Button::new("gif-picker-attach")
-                        .primary()
-                        .label(if self.validation.is_some() {
-                            "Preparing GIF…"
-                        } else {
-                            "Attach GIF"
-                        })
-                        .disabled(self.validation.is_some() || selected.is_none())
-                        .on_click(cx.listener(|picker, _, window, cx| {
-                            let list = picker.list.read(cx);
-                            if let Some(gif) = list
-                                .selected_index()
-                                .and_then(|index| list.delegate().choice(index.row))
-                            {
-                                picker.attach(gif, window, cx);
-                            }
-                        })),
-                ),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap(px(space::SM))
+                    .when(!cx.reduce_motion(), |footer| {
+                        footer.child(
+                            Button::new("gif-picker-play")
+                                .ghost()
+                                .label(if playing {
+                                    "Stop preview"
+                                } else {
+                                    "Play preview"
+                                })
+                                .disabled(preparing || selected.is_none())
+                                .on_click(cx.listener(move |picker, _, window, cx| {
+                                    if playing {
+                                        picker.list.update(cx, |list, cx| {
+                                            list.delegate_mut().stop_animation(window, cx);
+                                            cx.notify();
+                                        });
+                                        cx.notify();
+                                    } else if let Some(gif) = picker.selected_gif(cx) {
+                                        picker.prepare(gif, GifAction::Play, window, cx);
+                                    }
+                                })),
+                        )
+                    })
+                    .child(
+                        Button::new("gif-picker-attach")
+                            .primary()
+                            .label(if preparing {
+                                "Preparing GIF…"
+                            } else {
+                                "Attach GIF"
+                            })
+                            .disabled(preparing || selected.is_none())
+                            .on_click(cx.listener(|picker, _, window, cx| {
+                                if let Some(gif) = picker.selected_gif(cx) {
+                                    picker.prepare(gif, GifAction::Attach, window, cx);
+                                }
+                            })),
+                    ),
             )
     }
 }
 
 impl GifResults {
+    fn is_playing(&self, gif: &CatalogueGif) -> bool {
+        self.animation
+            .as_ref()
+            .is_some_and(|(file, _)| *file == gif.file_name)
+    }
+
+    fn stop_animation(&mut self, window: &mut Window, cx: &mut App) {
+        if let Some((_, image)) = self.animation.take() {
+            cx.drop_image(image, Some(window));
+        }
+    }
+
     fn choice(&self, row: usize) -> Option<&'static CatalogueGif> {
         GIFS.get(*self.matching.get(row)?)
     }
@@ -294,6 +391,7 @@ impl ListDelegate for GifResults {
         window: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Task<()> {
+        self.stop_animation(window, cx);
         self.matching = GIFS
             .iter()
             .enumerate()
@@ -323,12 +421,18 @@ impl ListDelegate for GifResults {
         let asset_index = *self.matching.get(index.row)?;
         let gif = &GIFS[asset_index];
         let preview = self
-            .previews
+            .animation
             .as_ref()
-            .and_then(|previews| previews[asset_index].clone());
+            .filter(|(file, _)| *file == gif.file_name)
+            .map(|(_, image)| image.clone())
+            .or_else(|| {
+                self.previews
+                    .as_ref()
+                    .and_then(|previews| previews[asset_index].clone())
+            });
         Some(
             ListItem::new(("gif-result", asset_index))
-                .h(px(48.))
+                .h(px(72.))
                 .accessibility_label(gif.name)
                 .child(
                     div()
@@ -339,8 +443,8 @@ impl ListDelegate for GifResults {
                         .children(preview.map(|image| {
                             img(image)
                                 .id(format!("gif-preview-{}", gif.file_name))
-                                .w(px(60.))
-                                .h(px(38.))
+                                .w(px(98.))
+                                .h(px(62.))
                                 .rounded_sm()
                                 .object_fit(ObjectFit::Contain)
                                 .test_support()
