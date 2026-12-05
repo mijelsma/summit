@@ -47,20 +47,30 @@ impl GifIntegration for FixtureGiphy {
                     next_offset: None,
                 });
             }
-            let url = "https://i.giphy.com/fixture.gif".parse().unwrap();
+            let titles = if offset == 0 {
+                vec![
+                    "Popcorn reaction",
+                    "Wave",
+                    "Surprise",
+                    "Smile",
+                    "Dance",
+                    "Cheers",
+                    "Laugh",
+                    "Hi",
+                ]
+            } else {
+                vec!["Second reaction"]
+            };
             Ok(GifPage {
-                results: vec![GifResult {
-                    title: if offset == 0 {
-                        "Popcorn reaction"
-                    } else {
-                        "Second reaction"
-                    }
-                    .into(),
-                    credit: Some("Fixture artist".into()),
-                    source: None,
-                    preview: Some(url),
-                    original: Some("https://i.giphy.com/fixture.gif".parse().unwrap()),
-                }],
+                results: titles
+                    .into_iter()
+                    .map(|title| GifResult {
+                        title: title.into(),
+                        credit: Some("Fixture artist".into()),
+                        preview: Some("https://i.giphy.com/fixture.gif".parse().unwrap()),
+                        original: Some("https://i.giphy.com/fixture.gif".parse().unwrap()),
+                    })
+                    .collect(),
                 next_offset: (offset == 0).then_some(8),
             })
         })
@@ -123,8 +133,42 @@ fn gif_preferences_require_an_opt_in_and_key_and_allow_removing_it(cx: &mut Test
         assert!(window.try_find("composer-gif-picker").is_none());
         window.click("workspace-preferences", cx);
         window.render_frame(cx);
-        window.click("preferences-category-gifs", cx);
+        let initial_size = window.find("preferences-content").bounds().size;
+        let appearance_label = window
+            .within("preferences-category-appearance")
+            .find("category-label")
+            .bounds();
+        let appearance_icon = window
+            .within("preferences-category-appearance")
+            .find("category-icon")
+            .bounds();
+        for category in [
+            "preferences-category-notifications",
+            "preferences-category-messages-and-media",
+        ] {
+            assert_eq!(
+                window
+                    .within(category)
+                    .find("category-label")
+                    .bounds()
+                    .left(),
+                appearance_label.left()
+            );
+            assert_eq!(
+                window
+                    .within(category)
+                    .find("category-icon")
+                    .bounds()
+                    .left(),
+                appearance_icon.left()
+            );
+        }
+        window.click("preferences-category-messages-and-media", cx);
         window.render_frame(cx);
+        assert_eq!(
+            window.find("preferences-content").bounds().size,
+            initial_size
+        );
         window.click("enable-online-gifs", cx);
     })
     .unwrap();
@@ -281,16 +325,30 @@ fn searches_explicitly_and_retries_gif_delivery_with_the_same_matrix_transaction
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.find_by_label("Popcorn reaction");
-        window.click("more-giphy-results", cx);
+        let first = window
+            .find_by_label("Popcorn reaction by Fixture artist")
+            .bounds();
+        let second = window.find_by_label("Wave by Fixture artist").bounds();
+        assert_eq!(first.top(), second.top());
+        assert!(second.left() > first.left());
+        assert!(window.try_find("more-giphy-results").is_none());
+        window.scroll(
+            "gif-results-grid",
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-600.))),
+            cx,
+        );
+        window.render_frame(cx);
     })
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.find_by_label("Second reaction");
+        window.find_by_label("Second reaction by Fixture artist");
         assert_eq!(provider.downloads.get(), 0);
-        window.click("gif-picker-attach", cx);
+        window.click(("gif-result", 8usize), cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("gif-results-grid").focused(), Some(true));
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();

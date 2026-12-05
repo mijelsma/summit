@@ -1,12 +1,13 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, Context, Entity, IntoElement, Render, Role, Subscription, Task, TestSupportExt as _,
-    Window,
+    App, Context, Entity, FontWeight, IntoElement, Render, Role, Subscription, Task,
+    TestSupportExt as _, Window,
     component::{
-        ActiveTheme as _, Disableable as _, Selectable as _,
+        ActiveTheme as _, Disableable as _,
         button::{Button, ButtonVariants as _},
         input::{Input, InputEvent, InputState},
+        switch::Switch,
     },
     div,
     prelude::*,
@@ -16,8 +17,10 @@ use matrix_workspace_core::{
     GifError, GifFuture, GifIntegration, GifPreferenceChange, GifPreferences,
 };
 
-use crate::design::tokens::{color, space, typography};
+use crate::design::tokens::{color, dimension, space, typography};
 
+const OPT_IN: &str = "Online GIFs zoeken via GIPHY";
+const API_KEY: &str = "GIPHY API-sleutel";
 const PRIVACY: &str = "Bij zoeken en laden van previews ontvangt GIPHY je IP-adres en zoekopdrachten. Je chatberichten en Matrix-ID worden niet meegestuurd. Ontvangers laden de verstuurde GIF via Matrix.";
 
 pub(super) struct GifSettings {
@@ -99,7 +102,7 @@ impl GifSettingsForm {
     ) -> Self {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("GIPHY API-sleutel")
+                .placeholder("Voer je API-sleutel in")
                 .masked(true)
         });
         let settings_changes = cx.observe(&settings, |_, _, cx| cx.notify());
@@ -147,18 +150,15 @@ impl Render for GifSettingsForm {
             .flex()
             .flex_col()
             .gap(px(space::MD))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("GIFs"))
             .child(
-                Button::new("enable-online-gifs")
-                    .outline()
-                    .selected(state.enabled)
+                Switch::new("enable-online-gifs")
+                    .checked(state.enabled)
                     .disabled(pending)
-                    .label(if state.enabled {
-                        "Online GIFs zoeken via GIPHY · Aan"
-                    } else {
-                        "Online GIFs zoeken via GIPHY · Uit"
-                    })
-                    .on_click(cx.listener(move |form, _, window, cx| {
-                        form.change(GifPreferenceChange::Enable(!state.enabled), window, cx);
+                    .color(rgb(palette.accent))
+                    .label(OPT_IN)
+                    .on_change(cx.listener(|form, enabled: &bool, window, cx| {
+                        form.change(GifPreferenceChange::Enable(*enabled), window, cx);
                     })),
             )
             .child(
@@ -168,9 +168,40 @@ impl Render for GifSettingsForm {
                     .child(PRIVACY),
             )
             .child(
-                Input::new(&self.input)
-                    .disabled(pending)
-                    .aria_label("GIPHY API-sleutel"),
+                div()
+                    .mt(px(space::SM))
+                    .border_t_1()
+                    .border_color(rgb(palette.border))
+                    .pt(px(space::LG))
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::SM))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(space::SM))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(API_KEY))
+                            .when(state.has_key, |heading| {
+                                heading.child(
+                                    div()
+                                        .text_size(px(typography::META))
+                                        .text_color(rgb(palette.success))
+                                        .child("Opgeslagen"),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(dimension::PREFERENCES_FIELD_WIDTH))
+                            .child(
+                                Input::new(&self.input)
+                                    .disabled(pending)
+                                    .aria_label(API_KEY),
+                            ),
+                    ),
             )
             .child(
                 div()
@@ -179,7 +210,7 @@ impl Render for GifSettingsForm {
                     .gap(px(space::SM))
                     .child(
                         Button::new("save-giphy-key")
-                            .primary()
+                            .secondary()
                             .label(if state.has_key {
                                 "Sleutel wijzigen"
                             } else {
@@ -206,7 +237,7 @@ impl Render for GifSettingsForm {
                 let message = if error == GifError::InvalidKey {
                     "Voer een geldige GIPHY API-sleutel in."
                 } else {
-                    "De lokale opslag voor de GIPHY-instellingen is niet beschikbaar."
+                    "De lokale opslag voor de GIPHY-voorkeuren is niet beschikbaar."
                 };
                 div()
                     .id("gif-preferences-status")

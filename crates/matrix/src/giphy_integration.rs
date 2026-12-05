@@ -132,8 +132,6 @@ struct Pagination {
 #[derive(Deserialize)]
 struct SearchResult {
     title: Option<String>,
-    url: Option<String>,
-    source: Option<String>,
     username: Option<String>,
     user: Option<Creator>,
     images: Renditions,
@@ -193,10 +191,6 @@ fn decode_results(bytes: &[u8]) -> Result<GifPage, GifError> {
                 title: bounded_text(result.title).unwrap_or_else(|| "GIF".into()),
                 credit: bounded_text(result.user.and_then(|creator| creator.display_name))
                     .or_else(|| bounded_text(result.username)),
-                source: [result.source, result.url]
-                    .into_iter()
-                    .flatten()
-                    .find_map(|value| Url::parse(&value).ok().filter(is_https)),
                 preview: fixed_height_small
                     .and_then(Rendition::media_url)
                     .or_else(|| fixed_width_small.and_then(Rendition::media_url)),
@@ -248,10 +242,6 @@ mod tests {
             ]}"#).unwrap();
         assert_eq!(page.next_offset, Some(10));
         assert_eq!(page.results[0].credit.as_deref(), Some("Artist"));
-        assert_eq!(
-            page.results[0].source.as_ref().unwrap().host_str(),
-            Some("example.org")
-        );
         assert_eq!(
             page.results[0].original.as_ref().unwrap().query(),
             Some("context=send")

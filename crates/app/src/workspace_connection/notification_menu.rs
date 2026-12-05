@@ -141,7 +141,7 @@ impl WorkspaceConnection {
             ));
         }
         menu.item(
-            PopupMenuItem::new("Notification settings")
+            PopupMenuItem::new("Notification preferences")
                 .action(Box::new(OpenNotificationPreferences)),
         )
     }

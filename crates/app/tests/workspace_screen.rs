@@ -7820,7 +7820,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         open_account_menu(window, cx);
-        choose_alert_menu("Blocked", "Notification settings", window, cx);
+        choose_alert_menu("Blocked", "Notification preferences", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -7848,7 +7848,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         open_account_menu(window, cx);
-        choose_alert_menu("Off", "Notification settings", window, cx);
+        choose_alert_menu("Off", "Notification preferences", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -7992,7 +7992,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
             "30 minutes",
             "Custom…",
             "Edit working hours…",
-            "Notification settings",
+            "Notification preferences",
         ] {
             assert!(submenu.try_find_by_label(hidden).is_none());
         }
@@ -8096,7 +8096,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         open_account_menu(window, cx);
-        choose_alert_menu("Pause not saved", "Notification settings", window, cx);
+        choose_alert_menu("Pause not saved", "Notification preferences", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -8313,7 +8313,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
-        choose_alert_menu("On", "Notification settings", window, cx);
+        choose_alert_menu("On", "Notification preferences", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -8410,7 +8410,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         window.click("cancel-notification-schedule", cx);
         window.render_frame(cx);
         open_account_menu(window, cx);
-        choose_alert_menu("Save failed", "Notification settings", window, cx);
+        choose_alert_menu("Save failed", "Notification preferences", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
