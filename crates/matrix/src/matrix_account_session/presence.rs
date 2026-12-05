@@ -66,16 +66,19 @@ impl AccountPresence for MatrixAccountSession {
                     .map_err(presence_error);
                 // An invalid or lost reply can follow an applied PUT. Read
                 // back the requested fields before asking the user to retry.
-                if let Err(error) = result
-                    && (error != PresenceError::RequestFailed
-                        || !read(&client).await.is_ok_and(|confirmed| {
+                match result {
+                    Ok(_) => {}
+                    Err(PresenceError::RequestFailed)
+                        if read(&client).await.is_ok_and(|confirmed| {
                             (new_availability.is_none() || confirmed.presence == state)
                                 && new_status.as_deref().is_none_or(|status| {
                                     confirmed.status_msg.as_deref().unwrap_or_default() == status
                                 })
-                        }))
-                {
-                    return Err(error);
+                        }) => {}
+                    Err(PresenceError::RequestFailed) => {
+                        return Err(PresenceError::UnconfirmedWrite);
+                    }
+                    Err(error) => return Err(error),
                 }
                 if active_client(&authenticated_client, &account).is_none() {
                     return Err(PresenceError::AccountUnavailable);

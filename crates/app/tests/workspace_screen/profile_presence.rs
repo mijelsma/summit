@@ -376,3 +376,71 @@ fn saves_and_clears_status_and_preserves_a_rejected_edit(cx: &mut TestAppContext
     assert!(requests.reads.borrow().is_empty());
     assert!(requests.writes.borrow().is_empty());
 }
+
+#[gpui_kit::test]
+fn clears_a_status_after_its_write_could_not_be_confirmed(cx: &mut TestAppContext) {
+    let account = authenticated_account();
+    let requests = Rc::new(PresenceRequests::default());
+    for _ in 0..2 {
+        let read: AccountPresenceFuture =
+            Box::pin(async { Ok(PresenceSnapshot::new(PresenceAvailability::Active, None)) });
+        requests
+            .reads
+            .borrow_mut()
+            .push_back((account.clone(), read));
+    }
+    for (status, result) in [
+        ("Draft status", Err(PresenceError::UnconfirmedWrite)),
+        ("", Ok(())),
+    ] {
+        requests
+            .writes
+            .borrow_mut()
+            .push_back(ExpectedPresenceWrite {
+                account: account.clone(),
+                update: PresenceUpdate::parse(None, Some(status)).unwrap(),
+                result,
+            });
+    }
+    let rooms =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services.with_presence(requests.clone())
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        choose_account_action("Edit status…", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("Draft status", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("profile-status-error").label(),
+            Some("Couldn’t confirm the save. Your edit is still here.")
+        );
+        for _ in "Draft status".chars() {
+            window.press("backspace", cx);
+        }
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(
+        requests.writes.borrow().is_empty(),
+        "the editor must send an explicit clear"
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("profile-status-dialog").is_none());
+    })
+    .unwrap();
+}

@@ -13,8 +13,7 @@ use gpui_kit::{
     px, rgb,
 };
 use matrix_workspace_core::{
-    AccountPresence, AuthenticatedAccount, PresenceAvailability, PresenceError, PresenceSnapshot,
-    PresenceUpdate,
+    AccountPresence, AuthenticatedAccount, PresenceAvailability, PresenceError, PresenceUpdate,
 };
 
 use super::{WorkspaceConnection, profile_identity::availability_label};
@@ -25,12 +24,17 @@ struct ProfileStatusDialog {
     connection: WeakEntity<WorkspaceConnection>,
     service: Rc<dyn AccountPresence>,
     input: Entity<InputState>,
-    snapshot: Option<PresenceSnapshot>,
+    baseline: Option<EditorBaseline>,
     selected: Option<PresenceAvailability>,
     request: Option<Task<()>>,
     error: Option<PresenceError>,
     _input_changes: Subscription,
     account_changes: Option<Subscription>,
+}
+
+struct EditorBaseline {
+    availability: PresenceAvailability,
+    known_status: Option<String>,
 }
 
 impl WorkspaceConnection {
@@ -93,7 +97,7 @@ impl ProfileStatusDialog {
             connection: connection.downgrade(),
             service,
             input,
-            snapshot: None,
+            baseline: None,
             selected: None,
             request: None,
             error: None,
@@ -114,7 +118,7 @@ impl ProfileStatusDialog {
     }
 
     fn saving(&self) -> bool {
-        self.snapshot.is_some() && self.request.is_some()
+        self.baseline.is_some() && self.request.is_some()
     }
 
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -135,7 +139,10 @@ impl ProfileStatusDialog {
                         form.input.update(cx, |input, cx| {
                             input.set_value(snapshot.status().unwrap_or_default(), window, cx)
                         });
-                        form.snapshot = Some(snapshot);
+                        form.baseline = Some(EditorBaseline {
+                            availability: snapshot.availability(),
+                            known_status: Some(snapshot.status().unwrap_or_default().into()),
+                        });
                         form.input.read(cx).focus_handle(cx).focus(window, cx);
                     }
                     Err(error) => form.error = Some(error),
@@ -147,14 +154,14 @@ impl ProfileStatusDialog {
     }
 
     fn changes<'a>(&self, text: &'a str) -> (Option<PresenceAvailability>, Option<&'a str>) {
-        let Some(snapshot) = &self.snapshot else {
+        let Some(baseline) = &self.baseline else {
             return (None, None);
         };
         (
             // The currently displayed server value may differ from this
             // client's sync default. Only a user selection confirms intent.
             self.selected,
-            (text.trim() != snapshot.status().unwrap_or_default()).then_some(text),
+            (baseline.known_status.as_deref() != Some(text.trim())).then_some(text),
         )
     }
 
@@ -177,6 +184,7 @@ impl ProfileStatusDialog {
             }
         };
         self.error = None;
+        let editing_status = status.is_some();
         let write = self.service.save_presence(self.account.clone(), update);
         self.request = Some(cx.spawn_in(window, async move |form, cx| {
             let result = write.await;
@@ -191,6 +199,14 @@ impl ProfileStatusDialog {
                         window.close_dialog(cx);
                     }
                     Err(error) => {
+                        if error == PresenceError::UnconfirmedWrite
+                            && editing_status
+                            && let Some(baseline) = &mut form.baseline
+                        {
+                            // The old text is no longer a safe baseline. A
+                            // deliberate blank must still send an explicit clear.
+                            baseline.known_status = None;
+                        }
                         form.error = Some(error);
                         cx.notify();
                     }
@@ -206,12 +222,12 @@ impl Render for ProfileStatusDialog {
         let palette = color::for_dark_mode(cx.theme().is_dark());
         let saving = self.saving();
         let busy = self.request.is_some();
-        let can_edit = self.snapshot.is_some() && !busy;
+        let can_edit = self.baseline.is_some() && !busy;
         let text = self.input.read(cx).value();
         let (availability, status) = self.changes(&text);
         let selected = self
             .selected
-            .or_else(|| self.snapshot.as_ref().map(PresenceSnapshot::availability));
+            .or_else(|| self.baseline.as_ref().map(|baseline| baseline.availability));
         let error = self.error.map(|error| match error {
             PresenceError::AccountUnavailable => "Sign in again to change your availability.",
             PresenceError::Unsupported => "This homeserver doesn’t allow this presence change.",
@@ -220,10 +236,13 @@ impl Render for ProfileStatusDialog {
             PresenceError::RateLimited => {
                 "Your homeserver is limiting status changes. Wait a moment and try again."
             }
-            PresenceError::RequestFailed if self.snapshot.is_none() => {
+            PresenceError::RequestFailed if self.baseline.is_none() => {
                 "Couldn’t load your status. Try again."
             }
             PresenceError::RequestFailed => "Couldn’t save your changes. Your edit is still here.",
+            PresenceError::UnconfirmedWrite => {
+                "Couldn’t confirm the save. Your edit is still here."
+            }
         });
         div()
             .id("profile-status-dialog")
@@ -310,7 +329,7 @@ impl Render for ProfileStatusDialog {
                             })),
                     )
                     .child(
-                        if self.snapshot.is_none()
+                        if self.baseline.is_none()
                             && matches!(
                                 self.error,
                                 Some(PresenceError::RequestFailed | PresenceError::RateLimited)

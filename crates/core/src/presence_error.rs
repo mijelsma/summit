@@ -3,6 +3,7 @@ pub enum PresenceError {
     AccountUnavailable,
     Unsupported,
     RequestFailed,
+    UnconfirmedWrite,
     RateLimited,
     InvalidStatus,
     StatusTooLong,

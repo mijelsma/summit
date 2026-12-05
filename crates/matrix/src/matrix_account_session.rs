@@ -1913,12 +1913,14 @@ mod tests {
             ),
             (
                 "online",
-                PresenceUpdate::parse(Some(PresenceAvailability::Away), None).unwrap(),
-                "unavailable",
-                longer_remote_text.as_str(),
+                PresenceUpdate::parse(None, Some("Unconfirmed text")).unwrap(),
+                "online",
+                "Unconfirmed text",
                 ResponseTemplate::new(502).set_body_string("Request outcome unavailable"),
-                Some(serde_json::json!({"presence":"offline","status_msg":longer_remote_text})),
-                Err(PresenceError::RequestFailed),
+                Some(ResponseTemplate::new(403).set_body_json(
+                    serde_json::json!({"errcode":"M_FORBIDDEN","error":"Read-back denied"}),
+                )),
+                Err(PresenceError::UnconfirmedWrite),
                 "online",
             ),
             (
@@ -1927,7 +1929,21 @@ mod tests {
                 "unavailable",
                 longer_remote_text.as_str(),
                 ResponseTemplate::new(502).set_body_string("Request outcome unavailable"),
-                Some(serde_json::json!({"presence":"unavailable","status_msg":longer_remote_text})),
+                Some(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"presence":"offline","status_msg":longer_remote_text}),
+                )),
+                Err(PresenceError::UnconfirmedWrite),
+                "online",
+            ),
+            (
+                "online",
+                PresenceUpdate::parse(Some(PresenceAvailability::Away), None).unwrap(),
+                "unavailable",
+                longer_remote_text.as_str(),
+                ResponseTemplate::new(502).set_body_string("Request outcome unavailable"),
+                Some(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"presence":"unavailable","status_msg":longer_remote_text}),
+                )),
                 Ok(()),
                 "unavailable",
             ),
@@ -1958,12 +1974,12 @@ mod tests {
             let read = Mock::given(method("GET"))
                 .and(path(endpoint))
                 .respond_with(move |_: &wiremock::Request| {
-                    let record = if reads.fetch_add(1, Ordering::Relaxed) == 0 {
-                        &initial
-                    } else {
-                        readback.as_ref().unwrap_or(&initial)
-                    };
-                    ResponseTemplate::new(200).set_body_json(record)
+                    if reads.fetch_add(1, Ordering::Relaxed) != 0
+                        && let Some(response) = &readback
+                    {
+                        return response.clone();
+                    }
+                    ResponseTemplate::new(200).set_body_json(&initial)
                 })
                 .expect(expected_reads)
                 .mount_as_scoped(&server)
