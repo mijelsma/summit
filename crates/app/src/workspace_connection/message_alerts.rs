@@ -4,9 +4,9 @@ use chrono::{DateTime, Datelike as _, Local, Timelike as _};
 
 use gpui_kit::{Context, Task};
 use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
-    MessageAlertKind, MessageAlertPermission, MessageAlertPreferences, MessageAlertPreferencesRead,
-    MessageAlertReadError, MessageAlertScheduleField,
+    AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
+    MessageAlertFuture, MessageAlertKind, MessageAlertPermission, MessageAlertPreferences,
+    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField,
 };
 
 use super::WorkspaceConnection;
@@ -68,6 +68,7 @@ impl MessageAlerts {
         account: &AuthenticatedAccount,
         now: DateTime<Local>,
         kind: MessageAlertKind,
+        build_preview: impl FnOnce() -> Option<String>,
     ) {
         if self.account.as_ref() == Some(account)
             && let Some(preferences) = self.current_preferences()
@@ -79,8 +80,18 @@ impl MessageAlerts {
             && !preferences.is_paused_at(now.timestamp())
             && !outside_working_hours(preferences, now)
         {
-            self.backend.show(preferences.sound);
+            let preview = preferences.show_preview.then(build_preview).flatten();
+            self.backend.show(MessageAlert::NewMessage {
+                sound: preferences.effective_sound(),
+                preview: preview.as_deref(),
+            });
         }
+    }
+
+    fn can_show_example(&self, permission: MessageAlertPermission) -> bool {
+        self.operation.is_none()
+            && self.failed_change().is_none()
+            && permission == MessageAlertPermission::Granted
     }
 
     fn failed_change(&self) -> Option<MessageAlertChange> {
@@ -560,11 +571,26 @@ impl WorkspaceConnection {
         &self,
         account: &AuthenticatedAccount,
         kind: MessageAlertKind,
+        build_preview: impl FnOnce() -> Option<String>,
     ) {
         if self.managed_account() == Some(account)
             && let Some(alerts) = &self.message_alerts
         {
-            alerts.show_if_allowed(account, Local::now(), kind);
+            alerts.show_if_allowed(account, Local::now(), kind, build_preview);
+        }
+    }
+
+    fn show_message_alert_example(&self, account: &AuthenticatedAccount) {
+        if self.managed_account() == Some(account)
+            && let Some(alerts) = self.active_message_alerts()
+            && alerts.can_show_example(alerts.backend.permission())
+            && let Some(preferences) = alerts.current_preferences()
+        {
+            // This explicit action tests platform delivery even during quiet hours.
+            alerts.backend.show(MessageAlert::Example {
+                sound: preferences.effective_sound(),
+                show_preview: preferences.show_preview,
+            });
         }
     }
 
@@ -606,6 +632,7 @@ mod tests {
     struct RecordingAlerts {
         delivered: Cell<u32>,
         sound: Cell<Option<MessageAlertSound>>,
+        preview: std::cell::RefCell<Option<String>>,
     }
 
     impl MessageAlertBackend for RecordingAlerts {
@@ -632,8 +659,9 @@ mod tests {
             Box::pin(async { MessageAlertPermission::Granted })
         }
 
-        fn show(&self, sound: MessageAlertSound) {
-            self.sound.set(Some(sound));
+        fn show(&self, alert: MessageAlert<'_>) {
+            self.sound.set(Some(alert.sound()));
+            self.preview.replace(alert.preview().map(str::to_owned));
             self.delivered.set(self.delivered.get() + 1);
         }
     }
@@ -658,7 +686,12 @@ mod tests {
         };
         alerts.preferences = Ok(preferences);
         let awaiting_submission = |alerts: &MessageAlerts| {
-            alerts.show_if_allowed(&account, clock.get(), MessageAlertKind::ChannelMessage);
+            alerts.show_if_allowed(
+                &account,
+                clock.get(),
+                MessageAlertKind::ChannelMessage,
+                || None,
+            );
         };
         awaiting_submission(&alerts);
         assert_eq!(backend.delivered.get(), 1);
@@ -680,8 +713,51 @@ mod tests {
         alerts.account = Some(next.clone());
         awaiting_submission(&alerts);
         assert_eq!(backend.delivered.get(), 1);
-        alerts.show_if_allowed(&next, clock.get(), MessageAlertKind::ChannelMessage);
+        alerts.show_if_allowed(&next, clock.get(), MessageAlertKind::ChannelMessage, || {
+            None
+        });
         assert_eq!(backend.delivered.get(), 2);
+    }
+
+    #[test]
+    fn incoming_message_privacy_and_mute_apply_at_delivery() {
+        let now = Local.with_ymd_and_hms(2099, 1, 16, 11, 0, 0).unwrap();
+        let account =
+            AuthenticatedAccount::new("@sam:example.test".into(), "https://example.test".into());
+        let backend = Rc::new(RecordingAlerts::default());
+        let mut alerts = MessageAlerts::new(backend.clone());
+        alerts.account = Some(account.clone());
+        let preferences = MessageAlertPreferences {
+            enabled: true,
+            sound: MessageAlertSound::SystemDefault,
+            ..Default::default()
+        };
+        alerts.preferences = Ok(preferences);
+        alerts.show_if_allowed(&account, now, MessageAlertKind::ChannelMessage, || {
+            panic!("a private banner must not request the excerpt")
+        });
+        assert_eq!(backend.delivered.get(), 1);
+        assert_eq!(backend.sound.get(), Some(MessageAlertSound::SystemDefault));
+        assert!(backend.preview.borrow().is_none());
+
+        alerts.preferences = Ok(MessageAlertPreferences {
+            show_preview: true,
+            mute_sounds: true,
+            ..preferences
+        });
+        alerts.show_if_allowed(&account, now, MessageAlertKind::ChannelMessage, || {
+            Some("Synthetic preview".into())
+        });
+        assert_eq!(backend.delivered.get(), 2);
+        assert_eq!(backend.sound.get(), Some(MessageAlertSound::Silent));
+        assert_eq!(
+            backend.preview.borrow().as_deref(),
+            Some("Synthetic preview")
+        );
+
+        alerts.show_if_allowed(&account, now, MessageAlertKind::ChannelMessage, || None);
+        assert_eq!(backend.delivered.get(), 3);
+        assert!(backend.preview.borrow().is_none());
     }
 
     #[test]
@@ -698,15 +774,25 @@ mod tests {
             ..Default::default()
         };
         alerts.preferences = Ok(filtered);
-        alerts.show_if_allowed(&account, now, MessageAlertKind::ChannelMessage);
+        alerts.show_if_allowed(&account, now, MessageAlertKind::ChannelMessage, || None);
         assert_eq!(backend.delivered.get(), 0);
-        alerts.show_if_allowed(&account, now, MessageAlertKind::MentionOrDirectMessage);
+        alerts.show_if_allowed(
+            &account,
+            now,
+            MessageAlertKind::MentionOrDirectMessage,
+            || None,
+        );
         assert_eq!(backend.delivered.get(), 1);
         alerts.preferences = Ok(MessageAlertPreferences {
             enabled: false,
             ..filtered
         });
-        alerts.show_if_allowed(&account, now, MessageAlertKind::MentionOrDirectMessage);
+        alerts.show_if_allowed(
+            &account,
+            now,
+            MessageAlertKind::MentionOrDirectMessage,
+            || None,
+        );
         assert_eq!(backend.delivered.get(), 1);
     }
 
@@ -740,11 +826,11 @@ mod tests {
             alerts.discardable_pause(),
             Some((original, "Discard unsaved pause"))
         );
-        alerts.show_if_allowed(&account, after, MessageAlertKind::ChannelMessage);
+        alerts.show_if_allowed(&account, after, MessageAlertKind::ChannelMessage, || None);
         assert_eq!(backend.delivered.get(), 0);
         assert_eq!(alerts.failed_change(), Some(original));
         alerts.failure = None;
-        alerts.show_if_allowed(&account, after, MessageAlertKind::ChannelMessage);
+        alerts.show_if_allowed(&account, after, MessageAlertKind::ChannelMessage, || None);
         assert_eq!(backend.delivered.get(), 1);
         assert_eq!(
             alerts.current_preferences().unwrap().paused_until,

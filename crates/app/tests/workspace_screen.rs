@@ -7163,6 +7163,13 @@ struct FixtureMessageAlerts {
     cached_policy: Cell<bool>,
     requests: Cell<usize>,
     delivered: Cell<usize>,
+    last_delivery: RefCell<
+        Option<(
+            &'static str,
+            Option<String>,
+            matrix_workspace_core::MessageAlertSound,
+        )>,
+    >,
 }
 
 impl MessageAlertBackend for FixtureMessageAlerts {
@@ -7261,8 +7268,13 @@ impl MessageAlertBackend for FixtureMessageAlerts {
         Box::pin(async move { permission })
     }
 
-    fn show(&self, _: matrix_workspace_core::MessageAlertSound) {
+    fn show(&self, alert: matrix_workspace_core::MessageAlert<'_>) {
         self.delivered.set(self.delivered.get() + 1);
+        self.last_delivery.replace(Some((
+            alert.title(),
+            alert.preview().map(str::to_owned),
+            alert.sound(),
+        )));
     }
 }
 
@@ -7279,6 +7291,7 @@ impl FixtureMessageAlerts {
             cached_policy: Cell::new(false),
             requests: Cell::new(0),
             delivered: Cell::new(0),
+            last_delivery: RefCell::default(),
         }
     }
 
@@ -7567,6 +7580,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
                         room_id: "!studio:example.org".into(),
                         event_id: event.into(),
                         kind: matrix_workspace_core::MessageAlertKind::ChannelMessage,
+                        can_preview: false,
                     }],
                     ..RoomSyncBatch::default()
                 }))

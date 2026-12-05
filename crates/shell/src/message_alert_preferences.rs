@@ -11,6 +11,8 @@ const PAUSE: &str = ".pause";
 const HOURS: &str = ".hours";
 const SOUND: &str = ".sound";
 const SCOPE: &str = ".scope";
+const SHOW_PREVIEW: &str = ".show-preview";
+const MUTE_SOUNDS: &str = ".mute-sounds";
 const CUSTOM_HOURS_PREFIX: &str = "custom:";
 
 #[cfg(not(target_family = "wasm"))]
@@ -61,6 +63,12 @@ pub(crate) fn load(
                 Ok(Some(value)) if value == "everything" => MessageAlertScope::Everything,
                 // A failed read must not expand an account's notification scope.
                 _ => MessageAlertScope::MentionsAndDirectMessages,
+            },
+            show_preview: matches!(read(SHOW_PREVIEW), Ok(Some(value)) if value == "true"),
+            mute_sounds: match read(MUTE_SOUNDS) {
+                Ok(None) => false,
+                // An unreadable record should never unmute a device.
+                value => !matches!(value, Ok(Some(value)) if value == "false"),
             },
             sound: match read(SOUND) {
                 Ok(Some(value)) if value == "system" => MessageAlertSound::SystemDefault,
@@ -186,6 +194,8 @@ fn record(change: MessageAlertChange) -> (&'static str, String) {
             }
             .into(),
         ),
+        MessageAlertChange::ShowPreview(show) => (SHOW_PREVIEW, show.to_string()),
+        MessageAlertChange::MuteSounds(mute) => (MUTE_SOUNDS, mute.to_string()),
         MessageAlertChange::Sound(sound) => (
             SOUND,
             match sound {
@@ -344,6 +354,38 @@ mod tests {
                 true
             }
         ));
+    }
+
+    #[test]
+    fn appearance_choices_round_trip_without_changing_the_selected_sound() {
+        let mut records = HashMap::from([(SOUND, "system".to_owned())]);
+        let legacy = load(|key| Ok(records.get(key).cloned())).unwrap();
+        assert!(!legacy.show_preview && !legacy.mute_sounds);
+        assert_eq!(legacy.effective_sound(), MessageAlertSound::SystemDefault);
+
+        for change in [
+            MessageAlertChange::ShowPreview(true),
+            MessageAlertChange::MuteSounds(true),
+        ] {
+            let (key, value) = record(change);
+            records.insert(key, value);
+        }
+        let muted = load(|key| Ok(records.get(key).cloned())).unwrap();
+        assert!(muted.show_preview && muted.mute_sounds);
+        assert_eq!(muted.sound, MessageAlertSound::SystemDefault);
+        assert_eq!(muted.effective_sound(), MessageAlertSound::Silent);
+        let (key, value) = record(MessageAlertChange::MuteSounds(false));
+        records.insert(key, value);
+        let unmuted = load(|key| Ok(records.get(key).cloned())).unwrap();
+        assert!(unmuted.show_preview);
+        assert_eq!(unmuted.effective_sound(), MessageAlertSound::SystemDefault);
+
+        let damaged = load(|key| match key {
+            SHOW_PREVIEW | MUTE_SOUNDS => Err(ErrorKind::InvalidData),
+            _ => Ok(records.get(key).cloned()),
+        })
+        .unwrap();
+        assert!(!damaged.show_preview && damaged.mute_sounds);
     }
 
     #[test]

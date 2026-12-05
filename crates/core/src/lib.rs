@@ -72,6 +72,7 @@ mod member_avatar;
 mod member_avatars;
 mod mention_target;
 mod message;
+mod message_alert;
 mod message_alert_backend;
 mod message_alert_change;
 mod message_alert_kind;
@@ -219,9 +220,9 @@ pub use member_avatar::MemberAvatar;
 pub use member_avatars::MemberAvatars;
 pub use mention_target::MentionTarget;
 pub use message::Message;
+pub use message_alert::MessageAlert;
 pub use message_alert_backend::{
     MessageAlertBackend, MessageAlertFuture, MessageAlertPreferencesRead,
-    PRIVATE_MESSAGE_ALERT_TITLE,
 };
 pub use message_alert_change::MessageAlertChange;
 pub use message_alert_kind::MessageAlertKind;

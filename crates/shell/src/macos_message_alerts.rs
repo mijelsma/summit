@@ -8,9 +8,9 @@ use std::{
 use gpui_kit::{App, BackgroundExecutor};
 use mac_usernotifications::{AuthorizationStatus, blocking};
 use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
-    MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, MessageAlertSound, PRIVATE_MESSAGE_ALERT_TITLE,
+    AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
+    MessageAlertFuture, MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
+    MessageAlertScheduleField, MessageAlertSound,
 };
 use matrix_workspace_matrix::account_storage_key;
 use objc2_foundation::NSString;
@@ -147,11 +147,11 @@ impl MessageAlertBackend for MacMessageAlerts {
         self.query(true)
     }
 
-    fn show(&self, sound: MessageAlertSound) {
+    fn show(&self, alert: MessageAlert<'_>) {
         // The permission query installs the foreground notification delegate.
         // Submit inline so policy, account and time cannot change in a Summit queue.
         UNUserNotificationCenter::currentNotificationCenter()
-            .addNotificationRequest_withCompletionHandler(&message_alert_request(sound), None);
+            .addNotificationRequest_withCompletionHandler(&message_alert_request(alert), None);
     }
 }
 
@@ -172,16 +172,20 @@ fn with_preference_write(directory: &Path, key: &str, write: impl FnOnce() -> bo
 }
 
 fn message_alert_request(
-    sound: MessageAlertSound,
+    alert: MessageAlert<'_>,
 ) -> impl std::ops::Deref<Target = UNNotificationRequest> {
     let content = UNMutableNotificationContent::new();
-    content.setTitle(&NSString::from_str(PRIVATE_MESSAGE_ALERT_TITLE));
-    content.setBody(&NSString::from_str(""));
-    if sound == MessageAlertSound::SystemDefault {
+    content.setTitle(&NSString::from_str(alert.title()));
+    content.setBody(&NSString::from_str(alert.preview().unwrap_or_default()));
+    if alert.sound() == MessageAlertSound::SystemDefault {
         content.setSound(Some(&UNNotificationSound::defaultSound()));
     }
+    let identifier = match alert {
+        MessageAlert::NewMessage { .. } => "matrix-workspace-message",
+        MessageAlert::Example { .. } => "matrix-workspace-test-notification",
+    };
     UNNotificationRequest::requestWithIdentifier_content_trigger(
-        &NSString::from_str("matrix-workspace-message"),
+        &NSString::from_str(identifier),
         &content,
         None,
     )
@@ -255,23 +259,35 @@ mod tests {
     }
 
     #[test]
-    fn message_alert_has_no_conversation_data_or_scheduled_trigger() {
-        let request = message_alert_request(MessageAlertSound::Silent);
-        assert_eq!(request.identifier().to_string(), "matrix-workspace-message");
+    fn message_alert_payload_uses_privacy_and_sound_choices() {
+        let private = message_alert_request(MessageAlert::NewMessage {
+            sound: MessageAlertSound::Silent,
+            preview: None,
+        });
+        assert_eq!(private.identifier().to_string(), "matrix-workspace-message");
+        assert_eq!(private.content().title().to_string(), "New Matrix message");
+        assert!(private.content().body().is_empty());
+        assert!(private.trigger().is_none());
+        assert!(private.content().sound().is_none());
+
+        let example = message_alert_request(MessageAlert::Example {
+            sound: MessageAlertSound::SystemDefault,
+            show_preview: true,
+        });
         assert_eq!(
-            request.content().title().to_string(),
-            PRIVATE_MESSAGE_ALERT_TITLE
+            example.identifier().to_string(),
+            "matrix-workspace-test-notification"
         );
-        assert!(request.content().body().is_empty());
-        assert!(request.trigger().is_none());
-        assert!(request.content().sound().is_none());
-        let audible = message_alert_request(MessageAlertSound::SystemDefault);
-        assert!(audible.content().sound().is_some());
         assert_eq!(
-            audible.content().title().to_string(),
-            PRIVATE_MESSAGE_ALERT_TITLE
+            example.content().title().to_string(),
+            "Summit test notification"
         );
-        assert!(audible.content().body().is_empty());
+        assert_eq!(
+            example.content().body().to_string(),
+            "Your notification previews look like this."
+        );
+        assert!(example.content().sound().is_some());
+        assert!(example.trigger().is_none());
     }
 
     #[test]

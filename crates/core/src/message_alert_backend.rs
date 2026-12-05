@@ -1,15 +1,14 @@
 use std::{future::Future, pin::Pin};
 
 use crate::{
-    AuthenticatedAccount, MessageAlertChange, MessageAlertPermission, MessageAlertPreferences,
-    MessageAlertReadError, MessageAlertScheduleField, MessageAlertSound,
+    AuthenticatedAccount, MessageAlert, MessageAlertChange, MessageAlertPermission,
+    MessageAlertPreferences, MessageAlertReadError, MessageAlertScheduleField,
 };
 
 pub type MessageAlertPreferencesRead = Result<MessageAlertPreferences, MessageAlertReadError>;
 pub type MessageAlertFuture<T> = Pin<Box<dyn Future<Output = T>>>;
-pub const PRIVATE_MESSAGE_ALERT_TITLE: &str = "New Matrix message";
 
-/// Device-local preference and platform access for private message alerts.
+/// Device-local preferences and platform delivery for message alerts.
 pub trait MessageAlertBackend {
     fn load_preferences(
         &self,
@@ -43,7 +42,6 @@ pub trait MessageAlertBackend {
     /// Browsers must start the permission request synchronously from a user action.
     fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission>;
     /// Submit immediately after the caller applies the device-local policy.
-    /// The OS owns delivery after submission. The backend receives no room,
-    /// account, sender, or message information.
-    fn show(&self, sound: MessageAlertSound);
+    /// The OS owns delivery after submission. Pass only display-ready data.
+    fn show(&self, alert: MessageAlert<'_>);
 }

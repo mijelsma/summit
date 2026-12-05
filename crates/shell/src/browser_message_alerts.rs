@@ -1,9 +1,9 @@
 use matrix_workspace_matrix::BrowserStorageLocks;
 
 use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
-    MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, MessageAlertSound, PRIVATE_MESSAGE_ALERT_TITLE,
+    AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
+    MessageAlertFuture, MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
+    MessageAlertScheduleField, MessageAlertSound,
 };
 use matrix_workspace_matrix::account_storage_key;
 use wasm_bindgen::JsValue;
@@ -121,13 +121,16 @@ impl MessageAlertBackend for BrowserMessageAlerts {
         })
     }
 
-    fn show(&self, sound: MessageAlertSound) {
+    fn show(&self, alert: MessageAlert<'_>) {
         if self.permission() == MessageAlertPermission::Granted {
             let options = NotificationOptions::new();
-            if sound == MessageAlertSound::Silent {
+            if alert.sound() == MessageAlertSound::Silent {
                 options.set_silent(Some(true));
             }
-            let _ = Notification::new_with_options(PRIVATE_MESSAGE_ALERT_TITLE, &options);
+            if let Some(preview) = alert.preview() {
+                options.set_body(preview);
+            }
+            let _ = Notification::new_with_options(alert.title(), &options);
         }
     }
 }

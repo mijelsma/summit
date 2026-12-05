@@ -388,13 +388,15 @@ impl WorkspaceScreen {
         } else {
             None
         };
-        if let Some(kind) = live.message_alerts.consume(
+        if let Some(alert) = live.message_alerts.consume(
             message_alerts,
             visible_room,
             status.is_none() && !reconnecting,
         ) && let Some(connection) = &self.connection
         {
-            connection.read(cx).show_message_alert(account, kind);
+            connection
+                .read(cx)
+                .show_message_alert(account, alert.kind, || alert.preview_from(&timelines));
         }
         if let Some(room) = self.workspace.selected_room()
             && let Some(update) = typing_updates

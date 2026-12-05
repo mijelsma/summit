@@ -615,12 +615,10 @@ fn availability_edits_custom_hours_per_day_and_preserves_days_off(cx: &mut TestA
 }
 
 #[gpui_kit::test]
-fn notification_preferences_toggle_delivery_and_save_sound_without_sending_a_preview(
+fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_choices(
     cx: &mut TestAppContext,
 ) {
-    use matrix_workspace_core::{
-        MessageAlertScope, MessageAlertSound, PRIVATE_MESSAGE_ALERT_TITLE,
-    };
+    use matrix_workspace_core::{MessageAlertScope, MessageAlertSound};
 
     let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
     let rooms =
@@ -670,14 +668,14 @@ fn notification_preferences_toggle_delivery_and_save_sound_without_sending_a_pre
             cx,
         );
         window.render_frame(cx);
+        assert_eq!(window.find("notify-message-preview").checked(), Some(false));
+        assert_eq!(window.find("notify-mute-sounds").checked(), Some(false));
         window.click("notify-test-banner", cx);
-        window.render_frame(cx);
+        assert_eq!(backend.delivered.get(), 1);
         assert_eq!(
-            window.find("notification-example").label(),
-            Some(PRIVATE_MESSAGE_ALERT_TITLE)
+            backend.last_delivery.borrow().as_ref(),
+            Some(&("Summit test notification", None, MessageAlertSound::Silent))
         );
-        window.click("notify-test-banner", cx);
-        window.render_frame(cx);
         assert!(window.try_find("notification-example").is_none());
         select_preference_option("notify-sound-message", "System default", window, cx);
     })
@@ -687,12 +685,35 @@ fn notification_preferences_toggle_delivery_and_save_sound_without_sending_a_pre
         backend.preferences.borrow()[&account].sound,
         MessageAlertSound::SystemDefault
     );
-    assert_eq!(backend.delivered.get(), 0);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        window.click("notify-message-preview", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("notify-mute-sounds", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("notify-message-preview").checked(), Some(true));
+        assert_eq!(window.find("notify-mute-sounds").checked(), Some(true));
         assert_eq!(
             window.find("notify-sound-message").label(),
             Some("Sound for new messages: System default")
+        );
+        window.click("notify-test-banner", cx);
+        assert_eq!(backend.delivered.get(), 2);
+        assert_eq!(
+            backend.last_delivery.borrow().as_ref(),
+            Some(&(
+                "Summit test notification",
+                Some("Your notification previews look like this.".into()),
+                MessageAlertSound::Silent
+            ))
         );
         window.scroll(
             "preferences-page-scroll",
@@ -708,4 +729,23 @@ fn notification_preferences_toggle_delivery_and_save_sound_without_sending_a_pre
     assert!(!saved.enabled);
     assert_eq!(saved.sound, MessageAlertSound::SystemDefault);
     assert_eq!(saved.scope, MessageAlertScope::MentionsAndDirectMessages);
+    assert!(saved.show_preview && saved.mute_sounds);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.scroll(
+            "preferences-page-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-900.))),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click("notify-test-banner", cx);
+        assert_eq!(backend.delivered.get(), 3);
+        backend.permission.set(MessageAlertPermission::Blocked);
+        window.render_frame(cx);
+        assert_eq!(window.find("notify-test-banner").disabled(), Some(true));
+        window.click("notify-test-banner", cx);
+        assert_eq!(backend.delivered.get(), 3);
+        assert_eq!(backend.requests.get(), 1);
+    })
+    .unwrap();
 }

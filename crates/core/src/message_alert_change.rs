@@ -8,6 +8,8 @@ pub enum MessageAlertChange {
     WorkingHours(Option<WorkingHours>),
     Sound(MessageAlertSound),
     Scope(MessageAlertScope),
+    ShowPreview(bool),
+    MuteSounds(bool),
 }
 
 impl MessageAlertChange {
@@ -33,6 +35,8 @@ impl MessageAlertChange {
             Self::WorkingHours(hours) => preferences.working_hours = hours,
             Self::Sound(sound) => preferences.sound = sound,
             Self::Scope(scope) => preferences.scope = scope,
+            Self::ShowPreview(show) => preferences.show_preview = show,
+            Self::MuteSounds(mute) => preferences.mute_sounds = mute,
         }
         true
     }

@@ -1,9 +1,9 @@
 use std::{collections::HashMap, time::Duration};
 
 use matrix_sdk::{
-    Client, Error,
+    Client, EncryptionState, Error,
     config::SyncSettings,
-    deserialized_responses::RawAnySyncOrStrippedTimelineEvent,
+    deserialized_responses::{RawAnySyncOrStrippedTimelineEvent, TimelineEventKind},
     ruma::{push::Action, serde::Raw},
     sync::State,
 };
@@ -86,23 +86,38 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
             });
             typing_updates.extend(project_room_typing(&room, &joined.ephemeral).await);
         }
-        let mut timeline = project_timeline(joined.timeline.events, &redaction_rules(&room));
-        timeline.public_receipts = sync_receipts(&room, &joined.ephemeral).await;
+        let mut candidates = HashMap::new();
         if !room.is_space()
             && let Some(decisions) = update.notifications.remove(&room_id)
         {
             let is_direct = !room.direct_targets().is_empty();
-            let candidates: HashMap<_, _> = decisions
-                .into_iter()
-                .filter_map(|decision| {
-                    let kind = alert_kind(&decision.actions, is_direct)?;
-                    let RawAnySyncOrStrippedTimelineEvent::Sync(event) = decision.event else {
-                        return None;
-                    };
-                    let event_id = event.get_field::<String>("event_id").ok().flatten()?;
-                    Some((event_id, kind))
-                })
-                .collect();
+            candidates.extend(decisions.into_iter().filter_map(|decision| {
+                let kind = alert_kind(&decision.actions, is_direct)?;
+                let RawAnySyncOrStrippedTimelineEvent::Sync(event) = decision.event else {
+                    return None;
+                };
+                let event_id = event.get_field::<String>("event_id").ok().flatten()?;
+                Some((event_id, (kind, None)))
+            }));
+        }
+        let can_preview_room = !candidates.is_empty()
+            && matches!(room.encryption_state(), EncryptionState::NotEncrypted);
+        let events = joined.timeline.events.into_iter().inspect(|event| {
+            // Notification decisions identify eligible events. Only the actual
+            // sync timeline tells us whether an event arrived as plaintext.
+            if can_preview_room
+                && let Some((_, can_preview)) = event
+                    .event_id()
+                    .and_then(|id| candidates.get_mut(id.as_str()))
+            {
+                // Conflicting copies of an event must not widen its visibility.
+                *can_preview =
+                    Some(can_preview.unwrap_or(true) && is_plaintext_message(&event.kind));
+            }
+        });
+        let mut timeline = project_timeline(events, &redaction_rules(&room));
+        timeline.public_receipts = sync_receipts(&room, &joined.ephemeral).await;
+        if !candidates.is_empty() {
             // Only alert for messages we can show. Matching the projected row
             // also excludes state events, edits, and encrypted events we cannot decrypt.
             message_alerts.extend(
@@ -114,10 +129,12 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
                             && !timeline.redactions.contains(&message.id)
                     })
                     .filter_map(|message| {
+                        let (kind, can_preview) = candidates.remove(&message.id)?;
                         Some(IncomingMessageAlert {
                             room_id: room_id.to_string(),
                             event_id: message.id.clone(),
-                            kind: *candidates.get(&message.id)?,
+                            kind,
+                            can_preview: can_preview == Some(true),
                         })
                     }),
             );
@@ -144,6 +161,11 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
         message_alerts,
         notification_rules_changed,
     })
+}
+
+fn is_plaintext_message(kind: &TimelineEventKind) -> bool {
+    matches!(kind, TimelineEventKind::PlainText { event }
+        if event.get_field::<String>("type").ok().flatten().as_deref() == Some("m.room.message"))
 }
 
 fn alert_kind(actions: &[Action], is_direct: bool) -> Option<MessageAlertKind> {
@@ -176,6 +198,19 @@ mod tests {
     use matrix_sdk::ruma::push::Tweak;
 
     use super::*;
+
+    #[test]
+    fn no_excerpt_is_allowed_for_opaque_or_non_message_events() {
+        use matrix_sdk::ruma::serde::Raw;
+        use serde_json::json;
+
+        let event_kind = |event_type: &str| TimelineEventKind::PlainText {
+            event: Raw::from_json_string(json!({"type": event_type}).to_string()).unwrap(),
+        };
+        assert!(is_plaintext_message(&event_kind("m.room.message")));
+        assert!(!is_plaintext_message(&event_kind("m.room.encrypted")));
+        assert!(!is_plaintext_message(&event_kind("m.reaction")));
+    }
 
     #[test]
     fn only_notifying_matrix_decisions_can_become_device_alerts() {

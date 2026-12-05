@@ -59,7 +59,6 @@ struct PreferencesDialog {
     navigation_scroll: ScrollHandle,
     page_scroll: ScrollHandle,
     gif_form: Option<Entity<GifSettingsForm>>,
-    notification_example_visible: bool,
     back: FocusHandle,
     sidebar_workspace: Option<WeakEntity<WorkspaceScreen>>,
     _account: Option<Subscription>,
@@ -151,7 +150,6 @@ impl WorkspaceScreen {
                 gif_form: self.gif_settings.as_ref().map(|settings| {
                     cx.new(|cx| GifSettingsForm::new(settings.clone(), window, cx))
                 }),
-                notification_example_visible: false,
                 back: cx.focus_handle(),
                 sidebar_workspace,
                 _account: account,
@@ -208,7 +206,6 @@ impl PreferencesDialog {
     fn select_category(&mut self, category: Category, cx: &mut Context<Self>) {
         if self.category != Some(category) {
             self.page_scroll = ScrollHandle::new();
-            self.notification_example_visible = false;
             self.category = Some(category);
         }
         if category == Category::Notifications
@@ -266,7 +263,7 @@ impl PreferencesDialog {
                 WorkspaceConnection::working_hours_preferences(self.connection.as_ref(), cx),
                 palette,
             ),
-            Category::Notifications => self.notifications(
+            Category::Notifications => notifications::notifications(
                 WorkspaceConnection::message_alert_settings(self.connection.as_ref(), cx),
                 self.conversation_notifications
                     .as_ref()
@@ -288,7 +285,6 @@ impl PreferencesDialog {
                         )
                     }),
                 palette,
-                cx,
             ),
             Category::Navigation => workspace_pages::navigation(palette),
             Category::Home => workspace_pages::home(palette),

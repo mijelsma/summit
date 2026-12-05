@@ -7,9 +7,19 @@ pub struct MessageAlertPreferences {
     pub working_hours: Option<WorkingHours>,
     pub sound: MessageAlertSound,
     pub scope: MessageAlertScope,
+    pub show_preview: bool,
+    pub mute_sounds: bool,
 }
 
 impl MessageAlertPreferences {
+    pub fn effective_sound(self) -> MessageAlertSound {
+        if self.mute_sounds {
+            MessageAlertSound::Silent
+        } else {
+            self.sound
+        }
+    }
+
     pub fn is_paused_at(self, unix_seconds: i64) -> bool {
         self.paused_until.is_some_and(|until| until > unix_seconds)
     }

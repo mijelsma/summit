@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use matrix_workspace_core::{IncomingMessageAlert, MessageAlertKind};
+use matrix_workspace_core::IncomingMessageAlert;
 
 const RECENT_EVENTS: usize = 256;
 
@@ -14,15 +14,20 @@ impl MessageAlertHistory {
         candidates: Vec<IncomingMessageAlert>,
         visible_room: Option<&str>,
         caught_up: bool,
-    ) -> Option<MessageAlertKind> {
-        let mut alert = None;
+    ) -> Option<IncomingMessageAlert> {
+        let mut alert: Option<IncomingMessageAlert> = None;
         for candidate in candidates {
-            let key = (candidate.room_id, candidate.event_id);
+            let key = (candidate.room_id.clone(), candidate.event_id.clone());
             if self.0.contains(&key) {
                 continue;
             }
-            if caught_up && visible_room != Some(key.0.as_str()) {
-                alert = alert.max(Some(candidate.kind));
+            if caught_up
+                && visible_room != Some(key.0.as_str())
+                && alert
+                    .as_ref()
+                    .is_none_or(|current| candidate.kind > current.kind)
+            {
+                alert = Some(candidate);
             }
             if self.0.len() == RECENT_EVENTS {
                 self.0.pop_front();
@@ -36,12 +41,14 @@ impl MessageAlertHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use matrix_workspace_core::MessageAlertKind;
 
     fn event(room_id: &str, event_id: &str) -> IncomingMessageAlert {
         IncomingMessageAlert {
             room_id: room_id.into(),
             event_id: event_id.into(),
             kind: MessageAlertKind::ChannelMessage,
+            can_preview: false,
         }
     }
 
@@ -61,7 +68,7 @@ mod tests {
         let new = vec![event("!other", "$new"), priority.clone()];
         assert_eq!(
             history.consume(new.clone(), Some("!visible"), true),
-            Some(MessageAlertKind::MentionOrDirectMessage)
+            Some(priority.clone())
         );
         priority.kind = MessageAlertKind::ChannelMessage;
         assert_eq!(history.consume(new, None, true), None);

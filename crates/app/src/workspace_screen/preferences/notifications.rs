@@ -1,31 +1,19 @@
-use gpui_kit::{
-    Context, Div, Role, TestSupportExt as _,
-    assets::IconName,
-    component::{Icon, Sizable as _, button::Button},
-    div,
-    prelude::*,
-    px, rgb,
-};
-use matrix_workspace_core::PRIVATE_MESSAGE_ALERT_TITLE;
+use gpui_kit::{Div, div, prelude::*, px};
 
-use super::PreferencesDialog;
 use crate::design::{
     components::preference_form::{
         checks, description, divider, heading, hint, inactive_field, section, unavailable_select,
     },
-    tokens::{color::Palette, radius, space},
+    tokens::{color::Palette, space},
 };
 use crate::workspace_connection::MessageAlertControls;
 
-impl PreferencesDialog {
-    pub(super) fn notifications(
-        &self,
-        alerts: MessageAlertControls,
-        conversation_rule: Option<Div>,
-        palette: Palette,
-        cx: &Context<Self>,
-    ) -> Div {
-        div()
+pub(super) fn notifications(
+    alerts: MessageAlertControls,
+    conversation_rule: Option<Div>,
+    palette: Palette,
+) -> Div {
+    div()
             .flex()
             .flex_col()
             .gap(px(space::XL))
@@ -86,8 +74,15 @@ impl PreferencesDialog {
             .child(
                 section("Sounds & appearance")
                     .children(alerts.warning)
-                    .child(self.notification_example(palette, cx))
-                    .child(hint("Banners keep message contents private.", palette))
+                    .child(alerts.example)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(space::SM))
+                            .child(alerts.show_preview)
+                            .child(alerts.mute_sounds),
+                    )
                     .child(
                         div()
                             .flex()
@@ -114,44 +109,4 @@ impl PreferencesDialog {
                         ),
                     ),
             )
-    }
-
-    fn notification_example(&self, palette: Palette, cx: &Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(space::SM))
-            .child(
-                Button::new("notify-test-banner")
-                    .outline()
-                    .compact()
-                    .self_start()
-                    .label(if self.notification_example_visible {
-                        "Hide example"
-                    } else {
-                        "Show an example"
-                    })
-                    .on_click(cx.listener(|dialog, _, _, cx| {
-                        dialog.notification_example_visible = !dialog.notification_example_visible;
-                        cx.notify();
-                    })),
-            )
-            .children(self.notification_example_visible.then(|| {
-                div()
-                    .id("notification-example")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(PRIVATE_MESSAGE_ALERT_TITLE)
-                    .flex()
-                    .items_center()
-                    .gap(px(space::SM))
-                    .rounded(px(radius::MD))
-                    .border_1()
-                    .border_color(rgb(palette.border))
-                    .bg(rgb(palette.surface_subtle))
-                    .p(px(space::MD))
-                    .child(Icon::new(IconName::Bell).small().flex_shrink_0())
-                    .child(heading(PRIVATE_MESSAGE_ALERT_TITLE))
-            }))
-    }
 }

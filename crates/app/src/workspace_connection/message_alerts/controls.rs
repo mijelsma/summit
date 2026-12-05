@@ -30,6 +30,9 @@ pub(crate) struct MessageAlertControls {
     pub warning: Option<Div>,
     pub sound: AnyElement,
     pub scope: AnyElement,
+    pub example: Button,
+    pub show_preview: Checkbox,
+    pub mute_sounds: Checkbox,
 }
 
 impl WorkspaceConnection {
@@ -110,6 +113,19 @@ impl WorkspaceConnection {
             .map(|_| (connection, &account));
         let sound = SOUND_SELECTOR.render(preferences, editor, palette);
         let scope = SCOPE_SELECTOR.render(preferences, editor, palette);
+        let show_preview = preview_checkbox()
+            .checked(preferences.is_some_and(|preferences| preferences.show_preview));
+        let mute_sounds =
+            mute_checkbox().checked(preferences.is_some_and(|preferences| preferences.mute_sounds));
+        let example = example_button()
+            .disabled(preferences.is_none() || !alerts.can_show_example(permission))
+            .on_click({
+                let connection = connection.clone();
+                let account = account.clone();
+                move |_, _, cx| connection.read(cx).show_message_alert_example(&account)
+            });
+        let show_preview = preference_toggle(show_preview, editor, MessageAlertChange::ShowPreview);
+        let mute_sounds = preference_toggle(mute_sounds, editor, MessageAlertChange::MuteSounds);
         let delivery = (!recover).then(|| {
             let connection = connection.clone();
             let account = account.clone();
@@ -257,8 +273,48 @@ impl WorkspaceConnection {
             warning,
             sound,
             scope,
+            example,
+            show_preview,
+            mute_sounds,
         }
     }
+}
+
+fn example_button() -> Button {
+    Button::new("notify-test-banner")
+        .outline()
+        .compact()
+        .self_start()
+        .label("Show an example")
+}
+
+fn preview_checkbox() -> Checkbox {
+    Checkbox::new("notify-message-preview")
+        .small()
+        .label("Include a message preview in each notification")
+}
+
+fn mute_checkbox() -> Checkbox {
+    Checkbox::new("notify-mute-sounds")
+        .small()
+        .label("Mute all messaging sounds")
+}
+
+fn preference_toggle(
+    checkbox: Checkbox,
+    editor: Option<(&Entity<WorkspaceConnection>, &AuthenticatedAccount)>,
+    change: fn(bool) -> MessageAlertChange,
+) -> Checkbox {
+    let Some((connection, account)) = editor else {
+        return checkbox.disabled(true);
+    };
+    let connection = connection.clone();
+    let account = account.clone();
+    checkbox.on_change(move |checked, _, cx| {
+        connection.update(cx, |connection, cx| {
+            connection.change_message_alerts(&account, change(*checked), cx);
+        });
+    })
 }
 
 fn device_label() -> &'static str {
@@ -281,6 +337,9 @@ fn unavailable(message: &'static str, palette: Palette) -> MessageAlertControls 
         warning: None,
         sound: SOUND_SELECTOR.render(None, None, palette),
         scope: SCOPE_SELECTOR.render(None, None, palette),
+        example: example_button().disabled(true),
+        show_preview: preview_checkbox().disabled(true),
+        mute_sounds: mute_checkbox().disabled(true),
     }
 }
 
