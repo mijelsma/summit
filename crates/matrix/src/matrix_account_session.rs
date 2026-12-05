@@ -1904,6 +1904,18 @@ mod tests {
                 PresenceUpdate::parse(Some(PresenceAvailability::Away), None).unwrap(),
                 "unavailable",
                 longer_remote_text.as_str(),
+                ResponseTemplate::new(429).set_body_json(
+                    serde_json::json!({"errcode":"M_LIMIT_EXCEEDED","error":"Rate limited"}),
+                ),
+                None,
+                Err(PresenceError::RateLimited),
+                "online",
+            ),
+            (
+                "online",
+                PresenceUpdate::parse(Some(PresenceAvailability::Away), None).unwrap(),
+                "unavailable",
+                longer_remote_text.as_str(),
                 ResponseTemplate::new(502).set_body_string("Request outcome unavailable"),
                 Some(serde_json::json!({"presence":"offline","status_msg":longer_remote_text})),
                 Err(PresenceError::RequestFailed),

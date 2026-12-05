@@ -120,6 +120,7 @@ fn presence_error(error: Error) -> PresenceError {
         .map(|error| error.status_code.as_u16())
     {
         Some(401) => PresenceError::AccountUnavailable,
+        Some(429) => PresenceError::RateLimited,
         Some(403 | 404 | 405 | 501) => PresenceError::Unsupported,
         _ => PresenceError::RequestFailed,
     }

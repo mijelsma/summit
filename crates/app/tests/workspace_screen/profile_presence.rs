@@ -255,6 +255,8 @@ fn saves_and_clears_status_and_preserves_a_rejected_edit(cx: &mut TestAppContext
         (PresenceAvailability::Active, None),
         (PresenceAvailability::Away, Some("Reading")),
         (PresenceAvailability::Away, Some("Reading")),
+        (PresenceAvailability::Away, Some("Reading")),
+        (PresenceAvailability::Away, Some("Reading")),
     ] {
         let read: AccountPresenceFuture =
             Box::pin(async move { Ok(PresenceSnapshot::new(state, status)) });
@@ -263,7 +265,11 @@ fn saves_and_clears_status_and_preserves_a_rejected_edit(cx: &mut TestAppContext
             .borrow_mut()
             .push_back((account.clone(), read));
     }
-    for outcome in [Err(PresenceError::RequestFailed), Ok(())] {
+    for outcome in [
+        Err(PresenceError::RequestFailed),
+        Err(PresenceError::RateLimited),
+        Ok(()),
+    ] {
         let update =
             PresenceUpdate::parse(Some(PresenceAvailability::Away), Some("Reading")).unwrap();
         requests
@@ -275,6 +281,14 @@ fn saves_and_clears_status_and_preserves_a_rejected_edit(cx: &mut TestAppContext
                 result: outcome,
             });
     }
+    requests
+        .writes
+        .borrow_mut()
+        .push_back(ExpectedPresenceWrite {
+            account: account.clone(),
+            update: PresenceUpdate::parse(Some(PresenceAvailability::Away), None).unwrap(),
+            result: Ok(()),
+        });
     requests
         .writes
         .borrow_mut()
@@ -314,6 +328,16 @@ fn saves_and_clears_status_and_preserves_a_rejected_edit(cx: &mut TestAppContext
     })
     .unwrap();
     cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("profile-status-error").label(),
+            Some("Your homeserver is limiting status changes. Wait a moment and try again.")
+        );
+        window.click("save-profile-status", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
     cx.simulate_window_resize(window, size(px(620.), px(780.)));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -325,6 +349,22 @@ fn saves_and_clears_status_and_preserves_a_rejected_edit(cx: &mut TestAppContext
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.find("profile-status-dialog").bounds().right() <= px(620.));
+        // Re-selecting the displayed availability is an explicit choice for
+        // this client, even when Matrix already reports the same value.
+        window.click("profile-status-away", cx);
+        window.click("save-profile-status", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("profile-status-dialog").is_none());
+        choose_account_action("Edit status…", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
         window.press("end", cx);
         for _ in "Reading".chars() {
             window.press("backspace", cx);

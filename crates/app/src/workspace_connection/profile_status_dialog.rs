@@ -151,8 +151,9 @@ impl ProfileStatusDialog {
             return (None, None);
         };
         (
-            self.selected
-                .filter(|selection| *selection != snapshot.availability()),
+            // The currently displayed server value may differ from this
+            // client's sync default. Only a user selection confirms intent.
+            self.selected,
             (text.trim() != snapshot.status().unwrap_or_default()).then_some(text),
         )
     }
@@ -216,6 +217,9 @@ impl Render for ProfileStatusDialog {
             PresenceError::Unsupported => "This homeserver doesn’t allow this presence change.",
             PresenceError::InvalidStatus => "Use a single line without hidden control characters.",
             PresenceError::StatusTooLong => "Use at most 80 characters.",
+            PresenceError::RateLimited => {
+                "Your homeserver is limiting status changes. Wait a moment and try again."
+            }
             PresenceError::RequestFailed if self.snapshot.is_none() => {
                 "Couldn’t load your status. Try again."
             }
@@ -307,7 +311,10 @@ impl Render for ProfileStatusDialog {
                     )
                     .child(
                         if self.snapshot.is_none()
-                            && self.error == Some(PresenceError::RequestFailed)
+                            && matches!(
+                                self.error,
+                                Some(PresenceError::RequestFailed | PresenceError::RateLimited)
+                            )
                         {
                             Button::new("retry-profile-status")
                                 .primary()
