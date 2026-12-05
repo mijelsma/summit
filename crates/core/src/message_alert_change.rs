@@ -1,4 +1,4 @@
-use crate::{MessageAlertPreferences, WorkingHours};
+use crate::{MessageAlertPreferences, MessageAlertSound, WorkingHours};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageAlertChange {
@@ -6,6 +6,7 @@ pub enum MessageAlertChange {
     PauseUntil { requested_at: i64, deadline: i64 },
     ResumePause(i64),
     WorkingHours(Option<WorkingHours>),
+    Sound(MessageAlertSound),
 }
 
 impl MessageAlertChange {
@@ -29,6 +30,7 @@ impl MessageAlertChange {
                 preferences.paused_until = None;
             }
             Self::WorkingHours(hours) => preferences.working_hours = hours,
+            Self::Sound(sound) => preferences.sound = sound,
         }
         true
     }

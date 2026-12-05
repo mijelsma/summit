@@ -1,10 +1,11 @@
-use crate::WorkingHours;
+use crate::{MessageAlertSound, WorkingHours};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MessageAlertPreferences {
     pub enabled: bool,
     pub paused_until: Option<i64>,
     pub working_hours: Option<WorkingHours>,
+    pub sound: MessageAlertSound,
 }
 
 impl MessageAlertPreferences {
@@ -22,7 +23,7 @@ mod tests {
         let preferences = MessageAlertPreferences {
             enabled: true,
             paused_until: Some(50),
-            working_hours: None,
+            ..Default::default()
         };
         assert!(preferences.is_paused_at(49));
         assert!(!preferences.is_paused_at(50));

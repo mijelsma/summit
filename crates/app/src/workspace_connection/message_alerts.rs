@@ -1,17 +1,8 @@
 use std::rc::Rc;
 
-use chrono::{DateTime, Local, Timelike as _};
+use chrono::{DateTime, Datelike as _, Local, Timelike as _};
 
-use gpui_kit::{
-    AnyElement, App, Context, Entity, IntoElement, Role, Task, TestSupportExt as _,
-    component::{
-        ActiveTheme as _, Disableable as _,
-        button::{Button, ButtonVariants as _},
-    },
-    div,
-    prelude::*,
-    px, rgb,
-};
+use gpui_kit::{Context, Task};
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
     MessageAlertPermission, MessageAlertPreferences, MessageAlertPreferencesRead,
@@ -19,7 +10,9 @@ use matrix_workspace_core::{
 };
 
 use super::WorkspaceConnection;
-use crate::design::tokens::{color, space, typography};
+mod controls;
+
+pub(crate) use controls::MessageAlertControls;
 
 const LOCAL_ALERTS_UNAVAILABLE: &str = "Message alerts are unavailable on this device.";
 
@@ -79,7 +72,7 @@ impl MessageAlerts {
             && !preferences.is_paused_at(now.timestamp())
             && !outside_working_hours(preferences, now)
         {
-            self.backend.show();
+            self.backend.show(preferences.sound);
         }
     }
 
@@ -246,7 +239,7 @@ fn outside_working_hours(preferences: MessageAlertPreferences, now: DateTime<Loc
     let minute = (now.hour() * 60 + now.minute()) as u16;
     preferences
         .working_hours
-        .is_some_and(|hours| !hours.includes(minute))
+        .is_some_and(|hours| !hours.includes(now.weekday().num_days_from_monday(), minute))
 }
 
 impl WorkspaceConnection {
@@ -592,187 +585,6 @@ impl WorkspaceConnection {
         })
         .detach();
     }
-
-    pub(crate) fn message_alert_settings(
-        connection: Option<&Entity<Self>>,
-        cx: &App,
-    ) -> AnyElement {
-        let palette = color::for_dark_mode(cx.theme().is_dark());
-        let Some((connection, account)) = connection.and_then(|connection| {
-            connection
-                .read(cx)
-                .managed_account()
-                .cloned()
-                .map(|account| (connection, account))
-        }) else {
-            return div()
-                .child("Sign in to a Matrix account to manage its alerts.")
-                .into_any_element();
-        };
-        let Some(alerts) = connection.read(cx).active_message_alerts() else {
-            return div().child(LOCAL_ALERTS_UNAVAILABLE).into_any_element();
-        };
-        let permission = alerts.backend.permission();
-        let read = alerts.current_read();
-        let preferences = read.ok();
-        let invalid_schedule = match read {
-            Err(MessageAlertReadError::InvalidSchedule(problem)) => Some(problem),
-            _ => None,
-        };
-        let failed_change = alerts.failed_change();
-        let discard = alerts.discardable_pause();
-        let enabled = preferences.is_some_and(|preferences| preferences.enabled);
-        let working = alerts.operation.is_some();
-        let (_, status) = alerts.status(permission, read);
-        let unavailable = matches!(
-            permission,
-            MessageAlertPermission::Blocked
-                | MessageAlertPermission::Unavailable
-                | MessageAlertPermission::RequiresInstalledApp
-        );
-        let retry_load = preferences.is_none() && failed_change.is_none();
-        let resume = enabled && permission == MessageAlertPermission::Requestable;
-        let turn_on = resume || !enabled;
-        let repair_connection = connection.clone();
-        let repair_account = account.clone();
-        let repairs = [
-            (
-                MessageAlertScheduleField::Pause,
-                "repair-notification-pause",
-                "Reset saved pause",
-            ),
-            (
-                MessageAlertScheduleField::WorkingHours,
-                "repair-notification-hours",
-                "Reset working hours",
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(field, id, label)| {
-            invalid_schedule
-                .filter(|problem| problem.contains(field))
-                .map(|_| {
-                    let connection = repair_connection.clone();
-                    let account = repair_account.clone();
-                    Button::new(id)
-                        .outline()
-                        .label(label)
-                        .disabled(working)
-                        .on_click(move |_, _, cx| {
-                            connection.update(cx, |connection, cx| {
-                                connection.repair_message_alert_schedule(&account, field, cx);
-                            })
-                        })
-                })
-        });
-        let stop = connection.clone();
-        let connection = connection.clone();
-        let stop_account = account.clone();
-        let button = Button::new("toggle-message-alerts")
-            .primary()
-            .label(if let Some((_, label)) = discard {
-                label
-            } else if retry_load || failed_change.is_some() {
-                "Try again"
-            } else if resume {
-                "Allow notifications"
-            } else if enabled {
-                "Turn off alerts"
-            } else {
-                "Enable alerts"
-            })
-            .disabled(
-                working || (!retry_load && failed_change.is_none() && !enabled && unavailable),
-            )
-            .on_click(move |_, _, cx| {
-                connection.update(cx, |connection, cx| {
-                    if connection.managed_account() != Some(&account) {
-                        return;
-                    }
-                    // A stale Retry button cannot grant consent to discard.
-                    if connection.failed_message_alert_change() != failed_change
-                        || connection.discardable_pause() != discard
-                    {
-                        cx.notify();
-                        return;
-                    }
-                    if let Some((change, _)) = discard {
-                        connection.discard_unsaved_pause(&account, change, cx);
-                    } else if let Some(change) = failed_change {
-                        connection.change_message_alerts(&account, change, cx);
-                    } else if retry_load {
-                        connection.load_message_alerts(cx);
-                    } else {
-                        connection.change_message_alerts(
-                            &account,
-                            MessageAlertChange::Enabled(turn_on),
-                            cx,
-                        );
-                    }
-                })
-            });
-        let retry_opt_out = matches!(
-            alerts.failure,
-            Some(MessageAlertChangeFailure::OptOutFailedWithConflictedPause(
-                _
-            ))
-        );
-        let disable =
-            (retry_opt_out || (enabled && (resume || failed_change.is_some()))).then(|| {
-                Button::new("disable-message-alerts")
-                    .outline()
-                    .label("Turn off alerts")
-                    .disabled(working)
-                    .on_click(move |_, _, cx| {
-                        stop.update(cx, |connection, cx| {
-                            connection.change_message_alerts(
-                                &stop_account,
-                                MessageAlertChange::Enabled(false),
-                                cx,
-                            );
-                        })
-                    })
-            });
-        div()
-            .id("message-alert-settings")
-            .test_support()
-            .flex()
-            .flex_col()
-            .gap(px(space::MD))
-            .text_size(px(typography::BODY))
-            .child(
-                "Alerts say only that a new Matrix message arrived while this workspace is open.",
-            )
-            .child(
-                div()
-                    .id("message-alert-setting-status")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(status)
-                    .text_color(rgb(palette.text_muted))
-                    .child(status),
-            )
-            .children(alerts.repair_status.map(|repair_status| {
-                div()
-                    .id("notification-repair-status")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(repair_status)
-                    .text_color(rgb(palette.text_muted))
-                    .child(repair_status)
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_end()
-                    .gap(px(space::SM))
-                    .children(disable)
-                    .children(repairs)
-                    .children((invalid_schedule.is_none() || discard.is_some()).then_some(button)),
-            )
-            .into_any_element()
-    }
 }
 
 #[cfg(test)]
@@ -780,12 +592,15 @@ mod tests {
     use std::cell::Cell;
 
     use chrono::TimeZone as _;
-    use matrix_workspace_core::WorkingHours;
+    use matrix_workspace_core::{MessageAlertSound, WorkingHours};
 
     use super::*;
 
     #[derive(Default)]
-    struct RecordingAlerts(Cell<u32>);
+    struct RecordingAlerts {
+        delivered: Cell<u32>,
+        sound: Cell<Option<MessageAlertSound>>,
+    }
 
     impl MessageAlertBackend for RecordingAlerts {
         fn load_preferences(
@@ -811,8 +626,9 @@ mod tests {
             Box::pin(async { MessageAlertPermission::Granted })
         }
 
-        fn show(&self) {
-            self.0.set(self.0.get() + 1);
+        fn show(&self, sound: MessageAlertSound) {
+            self.sound.set(Some(sound));
+            self.delivered.set(self.delivered.get() + 1);
         }
     }
 
@@ -831,6 +647,7 @@ mod tests {
         let preferences = MessageAlertPreferences {
             enabled: true,
             working_hours: WorkingHours::new(9 * 60, 17 * 60),
+            sound: MessageAlertSound::SystemDefault,
             ..MessageAlertPreferences::default()
         };
         alerts.preferences = Ok(preferences);
@@ -838,11 +655,12 @@ mod tests {
             alerts.show_if_allowed(&account, clock.get());
         };
         awaiting_submission(&alerts);
-        assert_eq!(backend.0.get(), 1);
+        assert_eq!(backend.delivered.get(), 1);
+        assert_eq!(backend.sound.get(), Some(MessageAlertSound::SystemDefault));
 
         clock.set(quiet);
         awaiting_submission(&alerts);
-        assert_eq!(backend.0.get(), 1);
+        assert_eq!(backend.delivered.get(), 1);
 
         clock.set(eligible);
         alerts.preferences = Ok(MessageAlertPreferences {
@@ -850,14 +668,14 @@ mod tests {
             ..preferences
         });
         awaiting_submission(&alerts);
-        assert_eq!(backend.0.get(), 1);
+        assert_eq!(backend.delivered.get(), 1);
 
         alerts.preferences = Ok(preferences);
         alerts.account = Some(next.clone());
         awaiting_submission(&alerts);
-        assert_eq!(backend.0.get(), 1);
+        assert_eq!(backend.delivered.get(), 1);
         alerts.show_if_allowed(&next, clock.get());
-        assert_eq!(backend.0.get(), 2);
+        assert_eq!(backend.delivered.get(), 2);
     }
 
     #[test]
@@ -891,11 +709,11 @@ mod tests {
             Some((original, "Discard unsaved pause"))
         );
         alerts.show_if_allowed(&account, after);
-        assert_eq!(backend.0.get(), 0);
+        assert_eq!(backend.delivered.get(), 0);
         assert_eq!(alerts.failed_change(), Some(original));
         alerts.failure = None;
         alerts.show_if_allowed(&account, after);
-        assert_eq!(backend.0.get(), 1);
+        assert_eq!(backend.delivered.get(), 1);
         assert_eq!(
             alerts.current_preferences().unwrap().paused_until,
             Some(stored_deadline)

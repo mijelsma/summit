@@ -10,17 +10,18 @@ use mac_usernotifications::{AuthorizationStatus, blocking};
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
     MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, PRIVATE_MESSAGE_ALERT_TITLE,
+    MessageAlertScheduleField, MessageAlertSound, PRIVATE_MESSAGE_ALERT_TITLE,
 };
 use matrix_workspace_matrix::account_storage_key;
 use objc2_foundation::NSString;
 use objc2_user_notifications::{
-    UNMutableNotificationContent, UNNotificationRequest, UNUserNotificationCenter,
+    UNMutableNotificationContent, UNNotificationRequest, UNNotificationSound,
+    UNUserNotificationCenter,
 };
 
 use crate::{
     message_alert_preferences,
-    native_preference_file::{preferences_directory, read_value, write_value},
+    native_preference_file::{preferences_directory, write_value},
 };
 
 pub(crate) struct MacMessageAlerts {
@@ -76,7 +77,10 @@ impl MessageAlertBackend for MacMessageAlerts {
             let directory = directory.ok_or(MessageAlertReadError::Unavailable)?;
             let key = account_storage_key(account.homeserver(), account.user_id());
             message_alert_preferences::load(|suffix| {
-                read_value(&directory.join(format!("{key}{suffix}"))).map_err(|error| error.kind())
+                message_alert_preferences::read_native_record(
+                    &directory.join(format!("{key}{suffix}")),
+                    suffix,
+                )
             })
         }))
     }
@@ -94,7 +98,9 @@ impl MessageAlertBackend for MacMessageAlerts {
                 let save = || {
                     message_alert_preferences::save(
                         change,
-                        |suffix| read_value(&record(suffix)).map_err(|error| error.kind()),
+                        |suffix| {
+                            message_alert_preferences::read_native_record(&record(suffix), suffix)
+                        },
                         |suffix, value| write_value(&record(suffix), value).is_ok(),
                     )
                 };
@@ -119,7 +125,9 @@ impl MessageAlertBackend for MacMessageAlerts {
                 with_preference_write(&directory, &key, || {
                     message_alert_preferences::repair(
                         field,
-                        |suffix| read_value(&record(suffix)).map_err(|error| error.kind()),
+                        |suffix| {
+                            message_alert_preferences::read_native_record(&record(suffix), suffix)
+                        },
                         |suffix, value| write_value(&record(suffix), value).is_ok(),
                     )
                 })
@@ -139,11 +147,11 @@ impl MessageAlertBackend for MacMessageAlerts {
         self.query(true)
     }
 
-    fn show(&self) {
+    fn show(&self, sound: MessageAlertSound) {
         // The permission query installs the foreground notification delegate.
         // Submit inline so policy, account and time cannot change in a Summit queue.
         UNUserNotificationCenter::currentNotificationCenter()
-            .addNotificationRequest_withCompletionHandler(&message_alert_request(), None);
+            .addNotificationRequest_withCompletionHandler(&message_alert_request(sound), None);
     }
 }
 
@@ -163,10 +171,15 @@ fn with_preference_write(directory: &Path, key: &str, write: impl FnOnce() -> bo
     lock.lock().is_ok() && write()
 }
 
-fn message_alert_request() -> impl std::ops::Deref<Target = UNNotificationRequest> {
+fn message_alert_request(
+    sound: MessageAlertSound,
+) -> impl std::ops::Deref<Target = UNNotificationRequest> {
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(PRIVATE_MESSAGE_ALERT_TITLE));
     content.setBody(&NSString::from_str(""));
+    if sound == MessageAlertSound::SystemDefault {
+        content.setSound(Some(&UNNotificationSound::defaultSound()));
+    }
     UNNotificationRequest::requestWithIdentifier_content_trigger(
         &NSString::from_str("matrix-workspace-message"),
         &content,
@@ -201,7 +214,8 @@ mod tests {
         let path = directory.path();
         let record = |suffix: &str| path.join(format!("account{suffix}"));
         write_value(&record(".pause"), "corrupt").unwrap();
-        let read = |suffix: &str| read_value(&record(suffix)).map_err(|error| error.kind());
+        let read =
+            |suffix: &str| message_alert_preferences::read_native_record(&record(suffix), suffix);
         let replace = |suffix: &str, value: &str| write_value(&record(suffix), value).is_ok();
         let (locked, acquired) = std::sync::mpsc::channel();
         let (commit, pending) = std::sync::mpsc::channel();
@@ -242,7 +256,7 @@ mod tests {
 
     #[test]
     fn message_alert_has_no_conversation_data_or_scheduled_trigger() {
-        let request = message_alert_request();
+        let request = message_alert_request(MessageAlertSound::Silent);
         assert_eq!(request.identifier().to_string(), "matrix-workspace-message");
         assert_eq!(
             request.content().title().to_string(),
@@ -250,6 +264,14 @@ mod tests {
         );
         assert!(request.content().body().is_empty());
         assert!(request.trigger().is_none());
+        assert!(request.content().sound().is_none());
+        let audible = message_alert_request(MessageAlertSound::SystemDefault);
+        assert!(audible.content().sound().is_some());
+        assert_eq!(
+            audible.content().title().to_string(),
+            PRIVATE_MESSAGE_ALERT_TITLE
+        );
+        assert!(audible.content().body().is_empty());
     }
 
     #[test]

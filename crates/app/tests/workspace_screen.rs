@@ -11,15 +11,15 @@ use std::{
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, WindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, ClipboardItem, ElementInputHandler, InputEvent as _,
-    KeyBinding, Point, ScrollDelta, ScrollEvent, TestAppContext, WindowBounds, WindowOptions,
+    Point, ScrollDelta, ScrollEvent, TestAppContext, WindowBounds, WindowOptions,
     base::TextSelection,
     component::input::Copy,
     point, px, size,
     test::{TestInput, TestQueryExt as _, TestWindowExt as _},
 };
 use matrix_workspace_client::{
-    AccountSessionServices, ComponentGallery, OpenPreferences, WorkspacePresentation,
-    WorkspaceScreen, WorkspaceStatus, demo_presentation,
+    AccountSessionServices, ComponentGallery, WorkspacePresentation, WorkspaceScreen,
+    WorkspaceStatus, demo_presentation,
 };
 use matrix_workspace_core::{
     AccountActivationFuture, AccountDevice, AccountDevices, AccountDirectory, AccountProfile,
@@ -62,6 +62,9 @@ use matrix_workspace_core::{
 
 #[path = "workspace_screen/giphy.rs"]
 mod giphy;
+
+#[path = "workspace_screen/preferences.rs"]
+mod preferences;
 
 #[path = "workspace_screen/profile_presence.rs"]
 mod profile_presence;
@@ -1179,251 +1182,6 @@ fn isolates_multiline_drafts_and_undo_across_channels(cx: &mut TestAppContext) {
         }
     })
     .expect("each channel should retain only its own draft");
-}
-
-#[gpui_kit::test]
-fn keyboard_appearance_choice_is_restored_in_a_new_window(cx: &mut TestAppContext) {
-    let shortcut = if cfg!(target_os = "macos") {
-        "cmd-,"
-    } else {
-        "ctrl-,"
-    };
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.bind_keys([KeyBinding::new(shortcut, OpenPreferences, None)]);
-    });
-    let store = Rc::new(TestAppearanceStore::default());
-    let window = open_test_workspace(cx, 620., demo_presentation(), store.clone());
-
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        let composer = window
-            .find_by_label("Message #general")
-            .path()
-            .last()
-            .unwrap()
-            .clone();
-        window.within("message-composer").click(composer, cx);
-        window.input("A draft survives settings", cx);
-        window.press(shortcut, cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("preferences-category-appearance").focused(),
-            Some(true)
-        );
-        window.press("enter", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("preferences-back").focused(), Some(true));
-        window.press("enter", cx);
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("preferences-category-appearance").focused(),
-            Some(true)
-        );
-        window.press("enter", cx);
-        window.render_frame(cx);
-        window.press("tab", cx);
-        assert_eq!(
-            window.find_by_label("Appearance: System").focused(),
-            Some(true)
-        );
-        window.press("enter", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find_all_by_label("Dark").len(), 1);
-        for _ in AppearancePreference::OPTIONS {
-            window.press("down", cx);
-        }
-        window.press("enter", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("escape", cx);
-        window.render_frame(cx);
-        assert!(window.try_find("preferences-content").is_none());
-        assert_eq!(
-            window.find_by_label("Message #general").value(),
-            Some("A draft survives settings")
-        );
-        assert_eq!(
-            window.find_by_label("Message #general").focused(),
-            Some(true)
-        );
-    })
-    .expect("the appearance menu should be operable by keyboard");
-    cx.run_until_parked();
-
-    assert_eq!(store.preference.get(), AppearancePreference::Dark);
-    cx.update_window(window, |_, window, _| window.remove_window())
-        .expect("close the first workspace before testing restart");
-    let reopened = open_test_workspace(cx, 1180., demo_presentation(), store);
-    cx.run_until_parked();
-    cx.update_window(reopened, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(cx.theme().is_dark());
-        window.click("workspace-preferences", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find_all_by_label("Appearance: Dark").len(), 1);
-        window.press("escape", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("workspace-preferences").focused(), Some(true));
-    })
-    .expect("a new workspace should restore the saved mode");
-}
-
-#[gpui_kit::test]
-fn preferences_keep_the_section_and_keyboard_focus_across_resize(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let window = open_test_workspace(
-        cx,
-        1180.,
-        demo_presentation(),
-        Rc::new(TestAppearanceStore::default()),
-    );
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("workspace-preferences", cx);
-        window.render_frame(cx);
-        window.press("tab", cx);
-        window.press("tab", cx);
-        assert_eq!(window.find("workspace-appearance").focused(), Some(true));
-    })
-    .unwrap();
-
-    cx.simulate_window_resize(window, size(px(620.), px(780.)));
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(window.find("workspace-appearance").focused(), Some(true));
-        window.press("shift-tab", cx);
-        assert_eq!(window.find("preferences-back").focused(), Some(true));
-        window.press("enter", cx);
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("preferences-category-appearance").focused(),
-            Some(true)
-        );
-        window.press("tab", cx);
-        window.press("enter", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("preferences-back").focused(), Some(true));
-        assert!(window.try_find("workspace-appearance").is_none());
-    })
-    .unwrap();
-
-    cx.simulate_window_resize(window, size(px(1180.), px(780.)));
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("preferences-back").is_none());
-        assert!(window.try_find("workspace-appearance").is_none());
-        assert_eq!(
-            window.find("preferences-category-notifications").focused(),
-            Some(true)
-        );
-    })
-    .unwrap();
-
-    cx.simulate_window_resize(window, size(px(620.), px(780.)));
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(window.find("preferences-back").focused(), Some(true));
-    })
-    .unwrap();
-
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("escape", cx);
-        window.render_frame(cx);
-        assert!(window.try_find("preferences-content").is_none());
-        assert_eq!(window.find("open-channel-navigation").focused(), Some(true));
-    })
-    .unwrap();
-
-    cx.update_window(window, |_, window, cx| {
-        window.click("open-channel-navigation", cx);
-        window.render_frame(cx);
-        window.click("workspace-preferences", cx);
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("preferences-category-appearance").focused(),
-            Some(true)
-        );
-        window.press("escape", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("workspace-preferences").focused(), Some(true));
-        window.click("workspace-preferences", cx);
-    })
-    .unwrap();
-    cx.simulate_window_resize(window, size(px(1180.), px(780.)));
-    cx.simulate_window_resize(window, size(px(620.), px(780.)));
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("close", cx);
-        window.render_frame(cx);
-        assert!(window.try_find("preferences-content").is_none());
-        assert_eq!(window.find("open-channel-navigation").focused(), Some(true));
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
-fn keeps_the_selected_mode_when_saving_fails_and_allows_retry(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let store = Rc::new(TestAppearanceStore {
-        fail_load: true,
-        fail_next_save: Cell::new(true),
-        ..Default::default()
-    });
-    let window = open_test_workspace(cx, 620., demo_presentation(), store.clone());
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("open-channel-navigation", cx);
-        window.render_frame(cx);
-        window.click("workspace-preferences", cx);
-        window.render_frame(cx);
-        window.click("preferences-category-appearance", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find_all_by_label("Appearance: System").len(), 1);
-        window.press("tab", cx);
-        assert_eq!(window.find("workspace-appearance").focused(), Some(true));
-        window.press("enter", cx);
-        window.render_frame(cx);
-        for _ in AppearancePreference::OPTIONS {
-            window.press("down", cx);
-        }
-        window.press("enter", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert_eq!(store.preference.get(), AppearancePreference::System);
-
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(cx.theme().is_dark());
-        let trigger = "Appearance: Dark. Could not save preference";
-        assert_eq!(window.find_by_label(trigger).focused(), Some(true));
-        window.press("enter", cx);
-        window.render_frame(cx);
-        for _ in AppearancePreference::OPTIONS {
-            window.press("down", cx);
-        }
-        window.press("enter", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert_eq!(store.preference.get(), AppearancePreference::Dark);
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(window.find_all_by_label("Appearance: Dark").len(), 1);
-    })
-    .unwrap();
 }
 
 fn open_test_workspace(
@@ -7497,7 +7255,7 @@ impl MessageAlertBackend for FixtureMessageAlerts {
         Box::pin(async move { permission })
     }
 
-    fn show(&self) {
+    fn show(&self, _: matrix_workspace_core::MessageAlertSound) {
         self.delivered.set(self.delivered.get() + 1);
     }
 }
@@ -7543,7 +7301,7 @@ fn repairs_only_the_unreadable_notification_field_and_reports_the_saved_result(
         MessageAlertPreferences {
             enabled: true,
             paused_until: Some(pause_deadline),
-            working_hours: None,
+            ..Default::default()
         },
     );
     backend.damaged.borrow_mut().insert(
@@ -7897,10 +7655,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     assert_eq!(backend.delivered.get(), 1);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("message-alert-setting-status").label(),
-            Some("Message alerts are on for this account.")
-        );
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(true));
         window.press("escape", cx);
         window.render_frame(cx);
         assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
@@ -8125,10 +7880,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     assert!(!backend.preferences.borrow()[&first].enabled);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("toggle-message-alerts").label(),
-            Some("Enable alerts")
-        );
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(false));
         window.click("toggle-message-alerts", cx);
         window.press("escape", cx);
     })
@@ -8289,10 +8041,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("message-alert-setting-status").label(),
-            Some("Message alerts are off for this account."),
-        );
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(false));
         window.press("escape", cx);
         window.render_frame(cx);
         open_account_picker(window, cx);
@@ -8320,10 +8069,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("preferences-back").focused(), Some(true));
-        assert_eq!(
-            window.find("message-alert-setting-status").label(),
-            Some("Message alerts are on for this account."),
-        );
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(true));
         window.press("escape", cx);
         window.render_frame(cx);
         assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
@@ -8360,7 +8106,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find("preferences-category-appearance").focused(),
+            window.find("preferences-category-availability").focused(),
             Some(true)
         );
         assert!(window.try_find("message-alert-settings").is_none());
