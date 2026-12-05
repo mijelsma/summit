@@ -1,11 +1,14 @@
 use matrix_sdk::{
     Client, Error,
     config::RequestConfig,
-    ruma::{api::client::presence::get_presence, presence::PresenceState},
+    ruma::{
+        api::client::presence::{get_presence, set_presence},
+        presence::PresenceState,
+    },
 };
 use matrix_workspace_core::{
     AccountPresence, AccountPresenceFuture, AuthenticatedAccount, PresenceAvailability,
-    PresenceError, PresenceSnapshot,
+    PresenceError, PresenceSnapshot, PresenceUpdate, SavePresenceFuture,
 };
 
 use super::{MatrixAccountSession, active_client};
@@ -18,38 +21,85 @@ impl AccountPresence for MatrixAccountSession {
             async move {
                 let client = active_client(&authenticated_client, &account)
                     .ok_or(PresenceError::AccountUnavailable)?;
-                load(client).await
+                let response = read(&client).await?;
+                Ok(PresenceSnapshot::new(
+                    availability(&response.presence)?,
+                    response.status_msg.as_deref(),
+                ))
+            },
+            PresenceError::RequestFailed,
+        )
+    }
+
+    fn save_presence(
+        &self,
+        account: AuthenticatedAccount,
+        update: PresenceUpdate,
+    ) -> SavePresenceFuture {
+        let authenticated_client = self.authenticated_client.clone();
+        run_sdk_operation(
+            async move {
+                let client = active_client(&authenticated_client, &account)
+                    .ok_or(PresenceError::AccountUnavailable)?;
+                let (new_availability, new_status) = update.into_parts();
+                // Matrix writes a complete presence record. Read it again so a
+                // change to one field retains the other field as the server last reported it.
+                let current = read(&client).await?;
+                let availability = new_availability.unwrap_or(availability(&current.presence)?);
+                let user = client.user_id().ok_or(PresenceError::AccountUnavailable)?;
+                if active_client(&authenticated_client, &account).is_none() {
+                    return Err(PresenceError::AccountUnavailable);
+                }
+                let state = match availability {
+                    PresenceAvailability::Active => PresenceState::Online,
+                    PresenceAvailability::Away => PresenceState::Unavailable,
+                    PresenceAvailability::Offline => PresenceState::Offline,
+                };
+                let mut request = set_presence::v3::Request::new(user.to_owned(), state.clone());
+                request.status_msg = new_status.or(current.status_msg);
+                client
+                    .send(request)
+                    .await
+                    .map_err(Error::from)
+                    .map_err(presence_error)?;
+                // The immediate SDK setter changes future sync requests even when
+                // the PUT is denied. Set the sync default only after confirmation.
+                client
+                    .set_presence(state, None, false)
+                    .await
+                    .map_err(presence_error)
             },
             PresenceError::RequestFailed,
         )
     }
 }
 
-async fn load(client: Client) -> Result<PresenceSnapshot, PresenceError> {
+async fn read(client: &Client) -> Result<get_presence::v3::Response, PresenceError> {
     let user_id = client.user_id().ok_or(PresenceError::AccountUnavailable)?;
-    let response = client
+    client
         .send(get_presence::v3::Request::new(user_id.to_owned()))
         .with_request_config(RequestConfig::short_retry())
         .await
         .map_err(Error::from)
-        .map_err(|error| {
-            match error
-                .as_client_api_error()
-                .map(|error| error.status_code.as_u16())
-            {
-                Some(401) => PresenceError::AccountUnavailable,
-                Some(403 | 404 | 405 | 501) => PresenceError::Unsupported,
-                _ => PresenceError::RequestFailed,
-            }
-        })?;
-    let availability = match response.presence {
-        PresenceState::Online => PresenceAvailability::Active,
-        PresenceState::Unavailable => PresenceAvailability::Away,
-        PresenceState::Offline => PresenceAvailability::Offline,
-        _ => return Err(PresenceError::Unsupported),
-    };
-    Ok(PresenceSnapshot::new(
-        availability,
-        response.status_msg.as_deref(),
-    ))
+        .map_err(presence_error)
+}
+
+fn availability(state: &PresenceState) -> Result<PresenceAvailability, PresenceError> {
+    match state {
+        PresenceState::Online => Ok(PresenceAvailability::Active),
+        PresenceState::Unavailable => Ok(PresenceAvailability::Away),
+        PresenceState::Offline => Ok(PresenceAvailability::Offline),
+        _ => Err(PresenceError::Unsupported),
+    }
+}
+
+fn presence_error(error: Error) -> PresenceError {
+    match error
+        .as_client_api_error()
+        .map(|error| error.status_code.as_u16())
+    {
+        Some(401) => PresenceError::AccountUnavailable,
+        Some(403 | 404 | 405 | 501) => PresenceError::Unsupported,
+        _ => PresenceError::RequestFailed,
+    }
 }

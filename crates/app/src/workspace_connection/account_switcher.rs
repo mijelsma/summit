@@ -359,6 +359,14 @@ impl WorkspaceConnection {
                 .separator();
         }
         if let Some(account) = managed.as_ref() {
+            if state.presence.is_some() {
+                menu = menu.item(account_dialog_item(
+                    "Edit status…",
+                    connection,
+                    Some(account),
+                    Self::open_profile_status,
+                ));
+            }
             let alerts = connection.clone();
             let alert_account = account.clone();
             menu = menu

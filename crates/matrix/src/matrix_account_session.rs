@@ -1838,6 +1838,115 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn applies_only_confirmed_presence_writes_to_subsequent_syncs() {
+        use matrix_sdk::config::SyncSettings;
+        use matrix_workspace_core::{
+            AccountPresence, PresenceAvailability, PresenceError, PresenceUpdate,
+        };
+        use wiremock::matchers::{body_json, query_param, query_param_is_missing};
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let directory = TempDir::new().unwrap();
+        let persistence = NativeSessionPersistence::new(
+            directory.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        );
+        let session = MatrixAccountSession::with_native_persistence(persistence);
+        let request =
+            PasswordSignInRequest::new(server.uri(), "alice".into(), "synthetic-password".into())
+                .unwrap();
+        let account = session.authenticate(request).await.unwrap();
+        let client = active_client(&session.authenticated_client, &account).unwrap();
+        let endpoint = "/_matrix/client/v3/presence/@alice:example.org/status";
+        let longer_remote_text = "Long externally set status ".repeat(4);
+        let inactive = AuthenticatedAccount::new(
+            account.user_id().into(),
+            "https://different.example.org".into(),
+        );
+        assert_eq!(
+            session
+                .save_presence(
+                    inactive,
+                    PresenceUpdate::parse(None, Some("Wrong account")).unwrap()
+                )
+                .await,
+            Err(PresenceError::AccountUnavailable)
+        );
+
+        for (remote, requested, sent_text, response, outgoing) in [
+            (
+                "online",
+                PresenceUpdate::parse(Some(PresenceAvailability::Away), None).unwrap(),
+                longer_remote_text.as_str(),
+                403,
+                "online",
+            ),
+            (
+                "online",
+                PresenceUpdate::parse(Some(PresenceAvailability::Away), None).unwrap(),
+                longer_remote_text.as_str(),
+                200,
+                "unavailable",
+            ),
+            (
+                "unavailable",
+                PresenceUpdate::parse(None, Some("")).unwrap(),
+                "",
+                200,
+                "unavailable",
+            ),
+        ] {
+            let response_body = if response == 200 {
+                serde_json::json!({})
+            } else {
+                serde_json::json!({"errcode":"M_FORBIDDEN","error":"Denied by fixture"})
+            };
+            let read = Mock::given(method("GET"))
+                .and(path(endpoint))
+                .respond_with(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"presence":remote,"status_msg":longer_remote_text}),
+                ))
+                .expect(1)
+                .mount_as_scoped(&server)
+                .await;
+            let write = Mock::given(method("PUT"))
+                .and(path(endpoint))
+                .and(body_json(
+                    serde_json::json!({"presence":"unavailable","status_msg":sent_text}),
+                ))
+                .respond_with(ResponseTemplate::new(response).set_body_json(response_body))
+                .expect(1)
+                .mount_as_scoped(&server)
+                .await;
+            let sync = Mock::given(method("GET")).and(path("/_matrix/client/v3/sync"));
+            let sync = if outgoing == "online" {
+                sync.and(query_param_is_missing("set_presence"))
+            } else {
+                sync.and(query_param("set_presence", outgoing))
+            }
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"next_batch":"after-presence"})),
+            )
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+            let result = session.save_presence(account.clone(), requested).await;
+            assert_eq!(
+                result,
+                if response == 200 {
+                    Ok(())
+                } else {
+                    Err(PresenceError::Unsupported)
+                }
+            );
+            client.sync_once(SyncSettings::new()).await.unwrap();
+            drop((read, write, sync));
+        }
+    }
+
+    #[tokio::test]
     async fn uses_only_active_account_matrix_media_for_a_profile_picture() {
         use matrix_workspace_core::ProfilePicture;
         use wiremock::matchers::{body_json, path_regex};
