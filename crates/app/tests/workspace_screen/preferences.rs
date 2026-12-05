@@ -163,6 +163,15 @@ fn preferences_keep_the_section_and_keyboard_focus_across_resize(cx: &mut TestAp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("preferences-back").focused(), Some(true));
+        let back = window.find("preferences-back").bounds();
+        window.scroll(
+            "preferences-page-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-1100.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(window.find("notify-sound-message").visible());
+        assert_eq!(window.find("preferences-back").bounds(), back);
     })
     .unwrap();
 
