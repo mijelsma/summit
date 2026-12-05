@@ -2,6 +2,7 @@ use matrix_workspace_core::GifError;
 use std::time::Duration;
 use url::Url;
 
+const PREVIEW_LIMIT: usize = 512 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
@@ -23,6 +24,28 @@ impl Http {
                 .build()
                 .ok(),
         }
+    }
+
+    pub(super) async fn gif_preview(
+        &self,
+        previews: impl IntoIterator<Item = Url>,
+    ) -> Result<Vec<u8>, GifError> {
+        let mut failure = GifError::InvalidGif;
+        for url in previews {
+            match self.gif(url, PREVIEW_LIMIT).await {
+                Err(error @ (GifError::TooLarge | GifError::InvalidGif)) => failure = error,
+                result => return result,
+            }
+        }
+        Err(failure)
+    }
+
+    pub(super) async fn gif(&self, url: Url, limit: usize) -> Result<Vec<u8>, GifError> {
+        let bytes = self.get(url, limit, true).await?;
+        if !matches!(bytes.get(..6), Some(b"GIF87a" | b"GIF89a")) {
+            return Err(GifError::InvalidGif);
+        }
+        Ok(bytes)
     }
 
     pub(super) async fn get(&self, url: Url, limit: usize, gif: bool) -> Result<Vec<u8>, GifError> {
@@ -75,6 +98,7 @@ fn validate_response(
     match status {
         200 => {}
         401 | 403 if !gif => return Err(GifError::InvalidKey),
+        404 | 410 if gif => return Err(GifError::InvalidGif),
         429 => return Err(GifError::RateLimited),
         _ => return Err(GifError::Connection),
     }
@@ -230,6 +254,60 @@ mod tests {
                 .all(|request| !request.headers.contains_key("authorization"))
         );
         server.verify().await;
+    }
+
+    #[tokio::test]
+    async fn tries_a_smaller_preview_without_increasing_the_byte_limit() {
+        let server = MockServer::start().await;
+        let oversized = vec![0; PREVIEW_LIMIT + 1];
+        let small = b"GIF89a fixture";
+        let client = Http {
+            client: Some(reqwest::Client::new()),
+        };
+        for (resource, response) in [
+            (
+                "/big",
+                ResponseTemplate::new(200).set_body_raw(oversized, "image/gif"),
+            ),
+            ("/missing", ResponseTemplate::new(404)),
+            (
+                "/small",
+                ResponseTemplate::new(200).set_body_raw(small.to_vec(), "image/gif"),
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(resource))
+                .respond_with(response)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let base = Url::parse(&server.uri()).unwrap();
+        let result = client
+            .gif_preview(["big", "missing", "small"].map(|name| base.join(name).unwrap()))
+            .await;
+        assert_eq!(result.unwrap(), small);
+    }
+
+    #[tokio::test]
+    async fn stops_requesting_previews_on_rate_limit() {
+        let server = MockServer::start().await;
+        for (resource, attempts) in [("/first", 1), ("/other", 0)] {
+            Mock::given(method("GET"))
+                .and(path(resource))
+                .respond_with(ResponseTemplate::new(429))
+                .expect(attempts)
+                .mount(&server)
+                .await;
+        }
+        let client = Http {
+            client: Some(reqwest::Client::new()),
+        };
+        let base = Url::parse(&server.uri()).unwrap();
+        let result = client
+            .gif_preview(["first", "other"].map(|name| base.join(name).unwrap()))
+            .await;
+        assert_eq!(result.unwrap_err(), GifError::RateLimited);
     }
 
     #[test]

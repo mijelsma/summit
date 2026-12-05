@@ -4,6 +4,6 @@ use url::Url;
 pub struct GifResult {
     pub title: String,
     pub credit: Option<String>,
-    pub preview: Option<Url>,
+    pub previews: Vec<Url>,
     pub original: Option<Url>,
 }

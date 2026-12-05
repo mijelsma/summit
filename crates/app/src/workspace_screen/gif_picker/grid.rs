@@ -208,7 +208,7 @@ impl RenderOnce for GifPreview {
                 }
             })
             .detach();
-            if self.item.preview.is_none() {
+            if self.item.previews.is_empty() {
                 return Preview::Failed;
             }
             let work = self.service.preview(self.item);

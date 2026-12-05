@@ -16,7 +16,6 @@ use self::http::Http;
 const SEARCH_URL: &str = "https://api.giphy.com/v1/gifs/search";
 const PAGE_SIZE: u32 = 8;
 const SEARCH_RESPONSE_LIMIT: usize = 1024 * 1024;
-const PREVIEW_LIMIT: usize = 512 * 1024;
 
 #[derive(Clone)]
 pub struct GiphyIntegration {
@@ -56,11 +55,26 @@ impl GifIntegration for GiphyIntegration {
     }
 
     fn preview(&self, result: GifResult) -> GifFuture<Vec<u8>> {
-        self.media(result.preview, PREVIEW_LIMIT)
+        let service = self.clone();
+        Box::pin(async move {
+            service.load(None).await?.into_key()?;
+            service
+                .http
+                .gif_preview(result.previews.into_iter().filter(is_provider_url))
+                .await
+        })
     }
 
     fn download(&self, result: GifResult) -> GifFuture<Vec<u8>> {
-        self.media(result.original, ATTACHMENT_BUFFER_LIMIT)
+        let service = self.clone();
+        Box::pin(async move {
+            service.load(None).await?.into_key()?;
+            let url = result
+                .original
+                .filter(is_provider_url)
+                .ok_or(GifError::InvalidGif)?;
+            service.http.gif(url, ATTACHMENT_BUFFER_LIMIT).await
+        })
     }
 }
 
@@ -71,19 +85,6 @@ impl GiphyIntegration {
     ) -> Result<preferences::StoredPreferences, GifError> {
         let _guard = self.preferences.lock().await;
         preferences::load(change).await
-    }
-
-    fn media(&self, url: Option<Url>, limit: usize) -> GifFuture<Vec<u8>> {
-        let service = self.clone();
-        Box::pin(async move {
-            service.load(None).await?.into_key()?;
-            let url = url.filter(is_provider_url).ok_or(GifError::InvalidGif)?;
-            let bytes = service.http.get(url, limit, true).await?;
-            if !matches!(bytes.get(..6), Some(b"GIF87a" | b"GIF89a")) {
-                return Err(GifError::InvalidGif);
-            }
-            Ok(bytes)
-        })
     }
 }
 
@@ -146,6 +147,9 @@ struct Creator {
 struct Renditions {
     fixed_height_small: Option<Rendition>,
     fixed_width_small: Option<Rendition>,
+    fixed_height_downsampled: Option<Rendition>,
+    fixed_width_downsampled: Option<Rendition>,
+    preview_gif: Option<Rendition>,
     downsized: Option<Rendition>,
     original: Option<Rendition>,
 }
@@ -181,22 +185,32 @@ fn decode_results(bytes: &[u8]) -> Result<GifPage, GifError> {
         .into_iter()
         .take(PAGE_SIZE as usize)
         .map(|result| {
-            let Renditions {
-                fixed_height_small,
-                fixed_width_small,
-                downsized,
-                original,
-            } = result.images;
+            let images = result.images;
+            let mut previews = Vec::new();
+            for url in [
+                images.fixed_height_small,
+                images.fixed_width_small,
+                images.fixed_height_downsampled,
+                images.fixed_width_downsampled,
+                images.preview_gif,
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(Rendition::media_url)
+            {
+                if !previews.contains(&url) {
+                    previews.push(url);
+                }
+            }
             GifResult {
                 title: bounded_text(result.title).unwrap_or_else(|| "GIF".into()),
                 credit: bounded_text(result.user.and_then(|creator| creator.display_name))
                     .or_else(|| bounded_text(result.username)),
-                preview: fixed_height_small
+                previews,
+                original: images
+                    .downsized
                     .and_then(Rendition::media_url)
-                    .or_else(|| fixed_width_small.and_then(Rendition::media_url)),
-                original: downsized
-                    .and_then(Rendition::media_url)
-                    .or_else(|| original.and_then(Rendition::media_url)),
+                    .or_else(|| images.original.and_then(Rendition::media_url)),
             }
         })
         .collect();
@@ -237,11 +251,28 @@ mod tests {
                 {"title":"First","source":"https://example.org/creator","username":"fallback",
                  "user":{"display_name":"Artist"},"images":{
                     "fixed_height_small":{"url":"https://media1.giphy.com/first/100.gif?context=preview"},
+                    "fixed_width_small":{"url":"https://media1.giphy.com/first/100w.gif?context=preview"},
+                    "fixed_height_downsampled":{"url":"https://media1.giphy.com/first/100w.gif?context=preview"},
+                    "fixed_width_downsampled":{"url":"https://outside.example.org/preview.gif"},
+                    "preview_gif":{"url":"https://i.giphy.com/first-preview.gif?context=preview"},
                     "downsized":{"url":"https://i.giphy.com/first.gif?context=send"}}},
                 {"title":"Second","images":{"original":{"url":"https://giphy.com.example.org/item.gif"}}}
             ]}"#).unwrap();
         assert_eq!(page.next_offset, Some(10));
         assert_eq!(page.results[0].credit.as_deref(), Some("Artist"));
+        assert_eq!(
+            page.results[0]
+                .previews
+                .iter()
+                .map(Url::as_str)
+                .collect::<Vec<_>>(),
+            [
+                "https://media1.giphy.com/first/100.gif?context=preview",
+                "https://media1.giphy.com/first/100w.gif?context=preview",
+                "https://i.giphy.com/first-preview.gif?context=preview",
+            ]
+        );
+        assert!(page.results[1].previews.is_empty());
         assert_eq!(
             page.results[0].original.as_ref().unwrap().query(),
             Some("context=send")

@@ -67,7 +67,7 @@ impl GifIntegration for FixtureGiphy {
                     .map(|title| GifResult {
                         title: title.into(),
                         credit: Some("Fixture artist".into()),
-                        preview: Some("https://i.giphy.com/fixture.gif".parse().unwrap()),
+                        previews: vec!["https://i.giphy.com/fixture.gif".parse().unwrap()],
                         original: Some("https://i.giphy.com/fixture.gif".parse().unwrap()),
                     })
                     .collect(),
