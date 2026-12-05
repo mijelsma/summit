@@ -79,8 +79,8 @@ impl WorkingHoursEditor {
     fn time_menu(&self, boundary: Boundary, hours: WorkingHours, menu: PopupMenu) -> PopupMenu {
         let current = boundary.minute(hours);
         let mut options = (0..24 * 60).step_by(30).collect::<Vec<_>>();
-        if current % 30 != 0 {
-            options.insert(options.partition_point(|minute| *minute < current), current);
+        if let Err(index) = options.binary_search(&current) {
+            options.insert(index, current);
         }
         let menu = menu
             .accessibility_label(boundary.accessible_name())
