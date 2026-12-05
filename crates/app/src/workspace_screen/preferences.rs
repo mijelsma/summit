@@ -369,7 +369,7 @@ impl Render for PreferencesDialog {
                     .flex_col()
                     .when(compact, |page| {
                         page.child(
-                            div().pt(px(space::LG)).child(
+                            div().flex().flex_shrink_0().pt(px(space::LG)).child(
                                 Button::new("preferences-back")
                                     .ghost()
                                     .compact()
@@ -394,7 +394,8 @@ impl Render for PreferencesDialog {
                                 div()
                                     .id("preferences-page-scroll")
                                     .test_support()
-                                    .size_full()
+                                    .absolute()
+                                    .inset_0()
                                     .flex()
                                     .flex_col()
                                     .gap(px(space::XL))
