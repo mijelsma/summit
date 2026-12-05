@@ -6,10 +6,10 @@ use crate::{
     session_persistence_error::SessionPersistenceError,
 };
 
-#[cfg(target_family = "wasm")]
-use crate::browser_session_persistence::BrowserSessionPersistence;
 #[cfg(not(target_family = "wasm"))]
 use crate::native_session_persistence::{NativeSessionPersistence, run_blocking};
+#[cfg(target_family = "wasm")]
+use crate::{BrowserStorageLocks, browser_session_persistence::BrowserSessionPersistence};
 
 const STORAGE_KEY: &str = "online-gifs.giphy.v1";
 const KEY_LIMIT: usize = 256;
@@ -109,7 +109,11 @@ async fn platform_load(
     run_blocking(move || {
         let store =
             NativeSessionPersistence::system().ok_or(SessionPersistenceError::Unavailable)?;
-        load_from(&store, change)
+        if change.is_some() {
+            store.with_credential_lock(|store| load_from(store, change))
+        } else {
+            load_from(&store, None)
+        }
     })
     .await
 }
@@ -118,7 +122,16 @@ async fn platform_load(
 async fn platform_load(
     change: Option<GifPreferenceChange>,
 ) -> Result<StoredPreferences, SessionPersistenceError> {
-    load_from(&BrowserSessionPersistence::system()?, change)
+    if change.is_none() {
+        return load_from(&BrowserSessionPersistence::system()?, None);
+    }
+    BrowserStorageLocks::available()
+        .ok_or(SessionPersistenceError::Unavailable)?
+        .write(STORAGE_KEY, move || {
+            load_from(&BrowserSessionPersistence::system()?, change)
+        })
+        .await
+        .ok_or(SessionPersistenceError::Unavailable)?
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -126,6 +139,44 @@ mod tests {
     use super::*;
     use crate::test_secret_store::MemorySecretStore;
     use std::sync::Arc;
+
+    #[test]
+    fn separate_instances_do_not_bring_back_a_removed_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Arc::new(MemorySecretStore::default());
+        let first = NativeSessionPersistence::new(dir.path().into(), shared.clone());
+        let second = NativeSessionPersistence::new(dir.path().into(), shared);
+        load_from(
+            &first,
+            Some(GifPreferenceChange::save_key("fixture-key".into())),
+        )
+        .unwrap();
+        std::thread::scope(|scope| {
+            let removed = scope.spawn(|| {
+                first
+                    .with_credential_lock(|store| {
+                        load_from(store, Some(GifPreferenceChange::RemoveKey))
+                    })
+                    .unwrap()
+            });
+            let enabled = scope.spawn(|| {
+                second
+                    .with_credential_lock(|store| {
+                        load_from(store, Some(GifPreferenceChange::Enable(true)))
+                    })
+                    .unwrap()
+            });
+            removed.join().unwrap();
+            enabled.join().unwrap();
+        });
+        assert_eq!(
+            load_from(&first, None).unwrap().status(),
+            GifPreferences {
+                enabled: true,
+                has_key: false
+            }
+        );
+    }
 
     #[test]
     fn preferences_are_opt_in_and_replace_or_remove_the_key_in_the_existing_store() {

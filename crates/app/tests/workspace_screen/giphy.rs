@@ -345,9 +345,18 @@ fn searches_explicitly_and_retries_gif_delivery_with_the_same_matrix_transaction
         window.render_frame(cx);
         window.find_by_label("Second reaction by Fixture artist");
         assert_eq!(provider.downloads.get(), 0);
-        window.click(("gif-result", 8usize), cx);
+        let search = window
+            .find_by_label("Search GIPHY")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.within("gif-picker").click(search, cx);
+        window.press("tab", cx);
+        window.press("tab", cx);
         window.render_frame(cx);
         assert_eq!(window.find("gif-results-grid").focused(), Some(true));
+        window.press("end", cx);
         window.press("enter", cx);
     })
     .unwrap();

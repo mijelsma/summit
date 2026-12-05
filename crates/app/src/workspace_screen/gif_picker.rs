@@ -20,7 +20,7 @@ use matrix_workspace_core::{AuthenticatedAccount, GifError, GifIntegration, GifP
 use super::{WorkspaceScreen, gif_preferences::GifSettings};
 use crate::{
     design::tokens::{dimension, space},
-    raster_image::{decode_raster, render_raster, validate_gif},
+    raster_image::{RasterImageError, decode_raster, render_raster, validate_gif},
 };
 
 struct GifPicker {
@@ -134,7 +134,7 @@ impl GifPicker {
                 input,
                 results: Vec::new(),
                 selected: None,
-                grid_focus: cx.focus_handle(),
+                grid_focus: cx.focus_handle().tab_stop(true),
                 scroll: UniformListScrollHandle::new(),
                 _scope: scope,
                 _settings: settings_changes,
@@ -253,7 +253,10 @@ impl GifPicker {
                 Ok(bytes) => {
                     background
                         .spawn(async move {
-                            validate_gif(&bytes).map_err(|_| GifError::InvalidGif)?;
+                            validate_gif(&bytes).map_err(|error| match error {
+                                RasterImageError::TooLarge => GifError::TooLarge,
+                                _ => GifError::InvalidGif,
+                            })?;
                             Ok(bytes)
                         })
                         .await

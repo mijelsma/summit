@@ -8,6 +8,10 @@ mod active_matrix_client;
 mod attachment_metadata;
 #[cfg(any(target_family = "wasm", test))]
 mod browser_session_persistence;
+#[cfg(target_family = "wasm")]
+mod browser_storage_locks;
+#[cfg(target_family = "wasm")]
+pub use browser_storage_locks::BrowserStorageLocks;
 mod create_channel;
 mod create_group;
 mod device_verification;

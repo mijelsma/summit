@@ -131,8 +131,15 @@ impl NativeSessionPersistence {
         &self,
         operation: impl FnOnce(&SessionCatalog<'_>) -> Result<T, SessionPersistenceError>,
     ) -> Result<T, SessionPersistenceError> {
+        self.with_credential_lock(|store| operation(&SessionCatalog::new(store)))
+    }
+
+    pub(crate) fn with_credential_lock<T>(
+        &self,
+        operation: impl FnOnce(&Self) -> Result<T, SessionPersistenceError>,
+    ) -> Result<T, SessionPersistenceError> {
         fs::create_dir_all(&self.data_root).map_err(|_| SessionPersistenceError::Unavailable)?;
-        // Serialize catalog and token writes across app instances. Callers
+        // Serialize credential updates across app instances. Callers
         // access the keyring from workers, including the SDK refresh callback.
         let lock = fs::OpenOptions::new()
             .read(true)
@@ -143,7 +150,7 @@ impl NativeSessionPersistence {
             .map_err(|_| SessionPersistenceError::Unavailable)?;
         lock.lock()
             .map_err(|_| SessionPersistenceError::Unavailable)?;
-        operation(&SessionCatalog::new(self))
+        operation(self)
     }
 
     pub(crate) fn store_path(

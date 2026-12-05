@@ -29,14 +29,12 @@ impl GifPicker {
         let visible_height = (row_height * rows as f32)
             .min(px(dimension::GIF_GRID_HEIGHT))
             .min(window.viewport_size().height * 0.42);
-        let generation = self.generation;
         div()
             .id("gif-results-grid")
             .test_support()
             .role(Role::Group)
             .aria_label("GIF results")
             .track_focus(&self.grid_focus)
-            .tab_stop(true)
             .relative()
             .on_key_down(
                 cx.listener(move |picker, event: &KeyDownEvent, window, cx| {
@@ -75,20 +73,10 @@ impl GifPicker {
                     cx.notify();
                 }),
             )
-            .on_scroll(cx.listener(move |_, event: &ScrollEvent, window, cx| {
-                if event.delta.pixel_delta(px(dimension::GIF_ROW_HEIGHT)).y >= px(0.) {
-                    return;
+            .on_scroll(cx.listener(|picker, event: &ScrollEvent, window, cx| {
+                if event.delta.pixel_delta(px(dimension::GIF_ROW_HEIGHT)).y < px(0.) {
+                    picker.defer_page_at_grid_end(window, cx);
                 }
-                let picker = cx.weak_entity();
-                window.defer(cx, move |window, cx| {
-                    let _ = picker.update(cx, |picker, cx| {
-                        if picker.generation == generation
-                            && picker.scroll.is_scrolled_to_end() != Some(false)
-                        {
-                            picker.load_more(window, cx);
-                        }
-                    });
-                });
             }))
             .child(
                 uniform_list(
@@ -103,16 +91,7 @@ impl GifPicker {
                                 .as_ref()
                                 .is_some_and(|(_, next)| next.is_some())
                         {
-                            let view = cx.weak_entity();
-                            window.defer(cx, move |window, cx| {
-                                let _ = view.update(cx, |picker, cx| {
-                                    if picker.generation == generation
-                                        && picker.scroll.is_scrolled_to_end() == Some(true)
-                                    {
-                                        picker.load_more(window, cx);
-                                    }
-                                });
-                            });
+                            picker.defer_page_at_grid_end(window, cx);
                         }
                         range
                             .map(|row| picker.grid_row(row, columns, window, cx))
@@ -123,6 +102,21 @@ impl GifPicker {
                 .track_scroll(&self.scroll),
             )
             .child(Scrollbar::vertical(&self.scroll).viewport_from_layout())
+    }
+
+    fn defer_page_at_grid_end(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let generation = self.generation;
+        let picker = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            let _ = picker.update(cx, |picker, cx| {
+                // The scroll offset is final after the wheel or scrollbar handler.
+                if picker.generation == generation
+                    && picker.scroll.is_scrolled_to_end() != Some(false)
+                {
+                    picker.load_more(window, cx);
+                }
+            });
+        });
     }
 
     fn grid_row(
