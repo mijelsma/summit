@@ -348,7 +348,11 @@ impl WorkspaceConnection {
             let save = connection
                 .update(cx, |connection, _| {
                     let alerts = connection.active_message_alerts()?;
-                    if !permitted || alerts.account.as_ref() != Some(&account) {
+                    if !permitted
+                        || alerts.account.as_ref() != Some(&account)
+                        || (change != MessageAlertChange::Enabled(false)
+                            && alerts.failed_pause_expired())
+                    {
                         return None;
                     }
                     // Browser storage can change while this task waits to run.
