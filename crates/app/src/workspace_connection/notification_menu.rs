@@ -81,14 +81,14 @@ impl WorkspaceConnection {
                 });
             })
         };
-        if state.failed_pause_expired() {
+        if let Some((change, label)) = state.discardable_pause() {
             let account = account.clone();
             let connection = connection.clone();
-            menu = menu.item(PopupMenuItem::new("Discard expired pause").on_click(
-                move |_, _, cx| {
-                    connection.update(cx, |state, cx| state.discard_expired_pause(&account, cx));
-                },
-            ));
+            menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                connection.update(cx, |state, cx| {
+                    state.discard_unsaved_pause(&account, change, cx)
+                });
+            }));
         } else if let Some(failed) = state.failed_message_alert_change() {
             menu = menu.item(change_item(
                 PopupMenuItem::new("Retry notification change"),

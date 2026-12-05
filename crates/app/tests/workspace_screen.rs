@@ -8172,6 +8172,83 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.run_until_parked();
     assert_eq!(backend.delivered.get(), 2);
 
+    // Use the native cache so the retry is refused at the storage boundary.
+    backend.cached_policy.set(true);
+    backend.fail_next_save.set(true);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("On", "2 hours", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let shorter = chrono::Local::now().timestamp() + 15 * 60;
+    let hours = WorkingHours::new(8 * 60, 17 * 60);
+    {
+        let mut stored = backend.preferences.borrow_mut();
+        let preference = stored.get_mut(&first).unwrap();
+        preference.paused_until = Some(shorter);
+        preference.working_hours = hours;
+    }
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("Save failed", "Retry notification change", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("Pause not saved", "Notification settings", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    backend.fail_next_save.set(true);
+    backend.fail_next_load.set(true);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("disable-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("message-alert-setting-status").label(),
+            Some("Could not turn off alerts. Try again or discard the unsaved pause to use your saved schedule.")
+        );
+        assert_eq!(
+            window.find("toggle-message-alerts").label(),
+            Some("Discard unsaved pause")
+        );
+        window.click("disable-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!backend.preferences.borrow()[&first].enabled);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("toggle-message-alerts").label(),
+            Some("Enable alerts")
+        );
+        window.click("toggle-message-alerts", cx);
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    backend.cached_policy.set(false);
+    {
+        let mut stored = backend.preferences.borrow_mut();
+        let preference = stored.get_mut(&first).unwrap();
+        assert!(preference.enabled);
+        assert_eq!(preference.paused_until, Some(shorter));
+        assert_eq!(preference.working_hours, hours);
+        preference.paused_until = None;
+        preference.working_hours = None;
+    }
+
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         open_account_menu(window, cx);
@@ -8359,7 +8436,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     assert!(!backend.preferences.borrow()[&first].enabled);
     assert!(backend.preferences.borrow()[&second].enabled);
     assert!(backend.preferences.borrow()[&second].paused_until.is_none());
-    assert_eq!(backend.requests.get(), 3);
+    assert_eq!(backend.requests.get(), 4);
 
     backend
         .refreshed_permission
