@@ -56,18 +56,39 @@ impl AccountPresence for MatrixAccountSession {
                     PresenceAvailability::Offline => PresenceState::Offline,
                 };
                 let mut request = set_presence::v3::Request::new(user.to_owned(), state.clone());
-                request.status_msg = new_status.or(current.status_msg);
-                client
+                request.status_msg = new_status.clone().or(current.status_msg);
+                // Retrying the complete record could overwrite newer edits.
+                let result = client
                     .send(request)
+                    .with_request_config(RequestConfig::new().disable_retry())
                     .await
                     .map_err(Error::from)
-                    .map_err(presence_error)?;
-                // The immediate SDK setter changes future sync requests even when
-                // the PUT is denied. Set the sync default only after confirmation.
-                client
-                    .set_presence(state, None, false)
-                    .await
-                    .map_err(presence_error)
+                    .map_err(presence_error);
+                // An invalid or lost reply can follow an applied PUT. Read
+                // back the requested fields before asking the user to retry.
+                if let Err(error) = result
+                    && (error != PresenceError::RequestFailed
+                        || !read(&client).await.is_ok_and(|confirmed| {
+                            (new_availability.is_none() || confirmed.presence == state)
+                                && new_status.as_deref().is_none_or(|status| {
+                                    confirmed.status_msg.as_deref().unwrap_or_default() == status
+                                })
+                        }))
+                {
+                    return Err(error);
+                }
+                if active_client(&authenticated_client, &account).is_none() {
+                    return Err(PresenceError::AccountUnavailable);
+                }
+                // A status edit leaves this client's sync default alone. An
+                // explicit availability edit updates it only after confirmation.
+                if new_availability.is_some() {
+                    client
+                        .set_presence(state, None, false)
+                        .await
+                        .map_err(presence_error)?;
+                }
+                Ok(())
             },
             PresenceError::RequestFailed,
         )
