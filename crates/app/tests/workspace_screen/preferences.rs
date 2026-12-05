@@ -1,0 +1,347 @@
+use gpui_kit::KeyBinding;
+use matrix_workspace_client::OpenPreferences;
+
+use super::*;
+
+#[gpui_kit::test]
+fn keyboard_appearance_choice_is_restored_in_a_new_window(cx: &mut TestAppContext) {
+    let shortcut = if cfg!(target_os = "macos") {
+        "cmd-,"
+    } else {
+        "ctrl-,"
+    };
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.bind_keys([KeyBinding::new(shortcut, OpenPreferences, None)]);
+    });
+    let store = Rc::new(TestAppearanceStore::default());
+    let window = open_test_workspace(cx, 620., demo_presentation(), store.clone());
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let composer = window
+            .find_by_label("Message #general")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.within("message-composer").click(composer, cx);
+        window.input("A draft survives settings", cx);
+        window.press(shortcut, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("preferences-category-availability").focused(),
+            Some(true)
+        );
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("preferences-back").focused(), Some(true));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("preferences-category-availability").focused(),
+            Some(true)
+        );
+        for _ in 0..4 {
+            window.press("tab", cx);
+        }
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.press("tab", cx);
+        assert_eq!(window.find("appearance-system").focused(), Some(true));
+        window.press("tab", cx);
+        window.press("tab", cx);
+        assert_eq!(window.find("appearance-dark").focused(), Some(true));
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("preferences-content").is_none());
+        assert_eq!(
+            window.find_by_label("Message #general").value(),
+            Some("A draft survives settings")
+        );
+        assert_eq!(
+            window.find_by_label("Message #general").focused(),
+            Some(true)
+        );
+    })
+    .expect("the appearance menu should be operable by keyboard");
+    cx.run_until_parked();
+
+    assert_eq!(store.preference.get(), AppearancePreference::Dark);
+    cx.update_window(window, |_, window, _| window.remove_window())
+        .expect("close the first workspace before testing restart");
+    let reopened = open_test_workspace(cx, 1180., demo_presentation(), store);
+    cx.run_until_parked();
+    cx.update_window(reopened, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(cx.theme().is_dark());
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-appearance", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("appearance-dark").checked(), Some(true));
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-preferences").focused(), Some(true));
+    })
+    .expect("a new workspace should restore the saved mode");
+}
+
+#[gpui_kit::test]
+fn preferences_keep_the_section_and_keyboard_focus_across_resize(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        for _ in 0..4 {
+            window.press("tab", cx);
+        }
+        window.press("enter", cx);
+        window.render_frame(cx);
+        for _ in 0..10 {
+            window.press("tab", cx);
+        }
+        assert_eq!(window.find("appearance-system").focused(), Some(true));
+    })
+    .unwrap();
+
+    cx.simulate_window_resize(window, size(px(620.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("appearance-system").focused(), Some(true));
+        window.press("shift-tab", cx);
+        assert_eq!(window.find("preferences-back").focused(), Some(true));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("preferences-category-appearance").focused(),
+            Some(true)
+        );
+        for _ in 0..3 {
+            window.press("shift-tab", cx);
+        }
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("preferences-back").focused(), Some(true));
+        assert!(window.try_find("workspace-appearance").is_none());
+    })
+    .unwrap();
+
+    cx.simulate_window_resize(window, size(px(1180.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("preferences-back").is_none());
+        assert!(window.try_find("workspace-appearance").is_none());
+        assert_eq!(
+            window.find("preferences-category-notifications").focused(),
+            Some(true)
+        );
+    })
+    .unwrap();
+
+    cx.simulate_window_resize(window, size(px(620.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("preferences-back").focused(), Some(true));
+    })
+    .unwrap();
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("preferences-content").is_none());
+        assert_eq!(window.find("open-channel-navigation").focused(), Some(true));
+    })
+    .unwrap();
+
+    cx.update_window(window, |_, window, cx| {
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("preferences-category-availability").focused(),
+            Some(true)
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-preferences").focused(), Some(true));
+        window.click("workspace-preferences", cx);
+    })
+    .unwrap();
+    cx.simulate_window_resize(window, size(px(1180.), px(780.)));
+    cx.simulate_window_resize(window, size(px(620.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("close", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("preferences-content").is_none());
+        assert_eq!(window.find("open-channel-navigation").focused(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn preferences_keep_navigation_visible_while_the_page_scrolls(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("status-in-call").disabled(), Some(true));
+        window.press("tab", cx);
+        window.press("tab", cx);
+        window.press("tab", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("preferences-category-home").selected(),
+            Some(true)
+        );
+        let nav = window.find("preferences-navigation").bounds();
+        window.scroll(
+            "preferences-page-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-600.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert_eq!(window.find("preferences-navigation").bounds(), nav);
+        assert!(window.find("home-hide-muted").visible());
+        assert_eq!(window.find("home-hide-muted").disabled(), Some(true));
+        window.click("preferences-category-language-and-region", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("home-hide-muted").is_none());
+        assert!(window.try_find("preferences-page").is_some());
+        assert_eq!(
+            window
+                .find("preferences-category-language-and-region")
+                .selected(),
+            Some(true)
+        );
+        window.click("preferences-category-home", cx);
+        window.render_frame(cx);
+        assert!(window.find("home-channel-tips").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn keeps_the_selected_mode_when_saving_fails_and_allows_retry(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let store = Rc::new(TestAppearanceStore {
+        fail_load: true,
+        fail_next_save: Cell::new(true),
+        ..Default::default()
+    });
+    let window = open_test_workspace(cx, 620., demo_presentation(), store.clone());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-appearance", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("appearance-system").checked(), Some(true));
+        window.press("tab", cx);
+        window.press("tab", cx);
+        window.press("tab", cx);
+        assert_eq!(window.find("appearance-dark").focused(), Some(true));
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(store.preference.get(), AppearancePreference::System);
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(cx.theme().is_dark());
+        window.find("appearance-save-failed");
+        assert_eq!(window.find("appearance-dark").focused(), Some(true));
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(store.preference.get(), AppearancePreference::Dark);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("appearance-dark").checked(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn availability_edits_the_existing_account_schedule_and_restores_preferences(
+    cx: &mut TestAppContext,
+) {
+    use matrix_workspace_core::WorkingHours;
+
+    let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    let rooms =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services.with_message_alerts(backend.clone())
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-edit-working-hours", cx);
+        window.render_frame(cx);
+        window.find("notification-schedule");
+        window.input("09:00", cx);
+        window.press("tab", cx);
+        window.input("17:30", cx);
+        window.click("save-notification-schedule", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend
+            .read_preferences(&authenticated_account())
+            .unwrap()
+            .working_hours,
+        WorkingHours::new(9 * 60, 17 * 60 + 30),
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("notification-schedule").is_none());
+        assert_eq!(
+            window.find("preferences-edit-working-hours").focused(),
+            Some(true)
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-preferences").focused(), Some(true));
+    })
+    .unwrap();
+}

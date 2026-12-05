@@ -64,9 +64,13 @@ after a restart. Accounts with an unavailable photo use initials. **Add
 workspace** opens the sign-in dialog for another account.
 
 Select your avatar to open **Profile and account**, edit your display name or
-profile picture, and manage your Matrix account. In **Notifications** you can
-pause alerts, resume them, and edit your daily working hours. Settings apply
-locally per account.
+profile picture, and manage your Matrix account. Open **Preferences** from your
+avatar, the workspace header, or with Command+, on macOS and Ctrl+, on other
+platforms. **Availability** shows your daily working hours. **Notifications**
+contains this device’s alert controls and the current conversation’s Matrix
+notification rule. Use the avatar’s Notifications menu to pause or resume
+alerts. **Appearance** saves Light, Dark or System on this device. Controls for
+upcoming features are disabled.
 
 To search for animated GIFs, open **Preferences → Messages & media**, enable
 online GIF search, and save your own [GIPHY API key](https://developers.giphy.com/).

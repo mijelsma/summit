@@ -1,14 +1,26 @@
+mod appearance;
+mod category;
+mod form;
+mod messages_and_media;
+mod notifications;
+mod workspace_pages;
+
 use gpui_kit::{
     AnyElement, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
-    Subscription, TestSupportExt as _, WeakEntity, Window, actions,
+    ScrollHandle, Subscription, TestSupportExt as _, WeakEntity, Window, actions,
     assets::IconName,
     component::{
         ActiveTheme as _, WindowExt as _,
         button::{Button, ButtonCustomVariant, ButtonVariants as _},
+        scroll::Scrollbar,
     },
     div,
     prelude::*,
     px, rgb,
+};
+
+use self::{
+    category::Category, messages_and_media::messages_and_media, notifications::notifications,
 };
 
 use super::{
@@ -29,49 +41,17 @@ use crate::{
 
 actions!(workspace, [OpenPreferences, OpenNotificationPreferences]);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Category {
-    Appearance,
-    Notifications,
-    MessagesAndMedia,
-}
-
-impl Category {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Appearance => "Appearance",
-            Self::Notifications => "Notifications",
-            Self::MessagesAndMedia => "Messages & media",
-        }
-    }
-
-    fn icon(self) -> IconName {
-        match self {
-            Self::Appearance => IconName::Palette,
-            Self::Notifications => IconName::Bell,
-            Self::MessagesAndMedia => IconName::Film,
-        }
-    }
-
-    fn id(self) -> &'static str {
-        match self {
-            Self::Appearance => "preferences-category-appearance",
-            Self::Notifications => "preferences-category-notifications",
-            Self::MessagesAndMedia => "preferences-category-messages-and-media",
-        }
-    }
-}
-
 struct PreferencesDialog {
     category: Option<Category>,
     appearance: Entity<AppearanceSettings>,
     connection: Option<Entity<WorkspaceConnection>>,
     conversation_notifications: Option<Entity<ConversationNotifications>>,
-    appearance_category: FocusHandle,
-    notifications_category: FocusHandle,
-    messages_and_media_category: FocusHandle,
+    categories: [(FocusHandle, Subscription); Category::ALL.len()],
+    navigation_scroll: ScrollHandle,
+    page_scroll: ScrollHandle,
     gif_form: Option<Entity<GifSettingsForm>>,
     back: FocusHandle,
+    working_hours: FocusHandle,
     sidebar_workspace: Option<WeakEntity<WorkspaceScreen>>,
     _account: Option<Subscription>,
     _notification_rules: Option<Subscription>,
@@ -133,18 +113,29 @@ impl WorkspaceScreen {
                 .as_ref()
                 .map(|rules| cx.observe(rules, |_: &mut PreferencesDialog, _, cx| cx.notify()));
             let resize = cx.observe_window_bounds(window, PreferencesDialog::window_resized);
+            let navigation_scroll = ScrollHandle::new();
+            let categories = Category::ALL.map(|category| {
+                let focus = cx.focus_handle();
+                let scroll = navigation_scroll.clone();
+                let subscription = window.on_focus_in(&focus, cx, move |window, cx| {
+                    scroll.scroll_to_item(category as usize);
+                    window.defer(cx, |window, _| window.refresh());
+                });
+                (focus, subscription)
+            });
             PreferencesDialog {
-                category: (!is_compact(window)).then_some(Category::Appearance),
+                category: (!is_compact(window)).then_some(Category::Availability),
                 appearance: self.appearance.clone(),
                 connection,
                 conversation_notifications,
-                appearance_category: cx.focus_handle(),
-                notifications_category: cx.focus_handle(),
-                messages_and_media_category: cx.focus_handle(),
+                categories,
+                navigation_scroll,
+                page_scroll: ScrollHandle::new(),
                 gif_form: self.gif_settings.as_ref().map(|settings| {
                     cx.new(|cx| GifSettingsForm::new(settings.clone(), window, cx))
                 }),
                 back: cx.focus_handle(),
+                working_hours: cx.focus_handle(),
                 sidebar_workspace,
                 _account: account,
                 _notification_rules: notification_rules,
@@ -158,13 +149,17 @@ impl WorkspaceScreen {
         let focus = if category.is_some() && is_compact(window) {
             &settings.back
         } else {
-            settings.category_focus(category.unwrap_or(Category::Appearance))
+            settings.category_focus(category.unwrap_or(Category::Availability))
         }
         .clone();
-        window.open_dialog(cx, move |surface, window, _| {
+        window.open_dialog(cx, move |surface, window, cx| {
+            let palette = color::for_dark_mode(cx.theme().is_dark());
             let closing = dialog.clone();
             surface
                 .title("Preferences")
+                .bg(rgb(palette.surface))
+                .border_color(rgb(palette.border))
+                .text_color(rgb(palette.text))
                 .width(px(dimension::PREFERENCES_WIDTH))
                 .centered()
                 .p(px(space::XXL))
@@ -190,15 +185,14 @@ fn is_compact(window: &Window) -> bool {
 
 impl PreferencesDialog {
     fn category_focus(&self, category: Category) -> &FocusHandle {
-        match category {
-            Category::Appearance => &self.appearance_category,
-            Category::Notifications => &self.notifications_category,
-            Category::MessagesAndMedia => &self.messages_and_media_category,
-        }
+        &self.categories[category as usize].0
     }
 
     fn select_category(&mut self, category: Category, cx: &mut Context<Self>) {
-        self.category = Some(category);
+        if self.category != Some(category) {
+            self.page_scroll = ScrollHandle::new();
+            self.category = Some(category);
+        }
         if category == Category::Notifications
             && let Some(connection) = &self.connection
         {
@@ -226,15 +220,16 @@ impl PreferencesDialog {
     fn window_resized(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if is_compact(window) {
             if self.category.is_some()
-                && (self.appearance_category.is_focused(window)
-                    || self.notifications_category.is_focused(window)
-                    || self.messages_and_media_category.is_focused(window))
+                && self
+                    .categories
+                    .iter()
+                    .any(|(focus, _)| focus.is_focused(window))
             {
                 // The category list disappears when the compact page is open.
                 self.back.focus(window, cx);
             }
         } else {
-            let category = *self.category.get_or_insert(Category::Appearance);
+            let category = *self.category.get_or_insert(Category::Availability);
             if self.back.is_focused(window) {
                 self.category_focus(category).focus(window, cx);
             }
@@ -269,35 +264,40 @@ impl Render for PreferencesDialog {
             .when(!compact || selected.is_none(), |layout| {
                 layout.child(
                     div()
-                        .id("preferences-navigation")
-                        .test_support()
-                        .flex()
-                        .flex_col()
-                        .min_h_0()
+                        .relative()
                         .flex_shrink_0()
-                        .pt(px(space::LG))
-                        .pb(px(space::LG))
-                        .gap(px(space::XS))
-                        .overflow_y_scroll()
+                        .min_h_0()
+                        .when(compact, |nav| nav.flex_1())
                         .when(!compact, |nav| nav.w(px(dimension::PREFERENCES_NAV_WIDTH)))
-                        .children([Category::Appearance, Category::Notifications, Category::MessagesAndMedia].into_iter().filter(|category| *category != Category::MessagesAndMedia || self.gif_form.is_some()).map(
-                            |category| {
-                                preference_navigation_row(
-                                    category.id(),
-                                    category.label(),
-                                    category.icon(),
-                                    selected == Some(category),
-                                    self.category_focus(category),
-                                    palette,
-                                )
+                        .child(
+                            div()
+                                .id("preferences-navigation")
+                                .test_support()
+                                .size_full()
+                                .flex()
+                                .flex_col()
+                                .gap(px(space::XS))
+                                .py(px(space::LG))
+                                .pr(px(space::SM))
+                                .overflow_y_scroll()
+                                .track_scroll(&self.navigation_scroll)
+                                .children(Category::ALL.map(|category| {
+                                    let (id, label, icon) = category.details();
+                                    preference_navigation_row(
+                                        id, label, icon, selected == Some(category),
+                                        self.category_focus(category), palette,
+                                    )
                                     .on_click(cx.listener(move |settings, _, window, cx| {
                                         settings.select_category(category, cx);
                                         if compact {
                                             settings.back.focus(window, cx);
+                                        } else {
+                                            settings.category_focus(category).focus(window, cx);
                                         }
                                     }))
-                            },
-                        )),
+                                })),
+                        )
+                        .child(Scrollbar::vertical(&self.navigation_scroll).viewport_from_layout())
                 )
             })
             .children(selected.map(|category| {
@@ -306,59 +306,70 @@ impl Render for PreferencesDialog {
                     .test_support()
                     .min_w_0()
                     .min_h_0()
+                    .relative()
                     .flex_1()
-                    .flex()
-                    .flex_col()
-                    .gap(px(space::XXL))
-                    .overflow_y_scroll()
-                    .pt(px(space::LG))
-                    .pb(px(space::XXL))
-                    .when(!compact, |panel| panel.pl(px(space::XXL)))
-                    .when(compact, |panel| {
-                        panel.child(
-                            Button::new("preferences-back")
-                                .ghost()
-                                .compact()
-                                .self_start()
-                                .icon(IconName::ArrowLeft)
-                                .label("All Preferences")
-                                .track_focus(&self.back)
-                                .on_click(cx.listener(|settings, _, window, cx| {
-                                    if let Some(category) = settings.category.take() {
-                                        settings.category_focus(category).focus(window, cx);
-                                        cx.notify();
-                                    }
-                                })),
-                        )
-                    })
                     .child(
                         div()
-                            .text_size(px(typography::TITLE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(category.label()),
-                    )
-                    .child(match category {
-                        Category::Appearance => div()
+                            .id("preferences-page-scroll")
+                            .test_support()
+                            .size_full()
                             .flex()
                             .flex_col()
-                            .items_start()
-                            .gap(px(space::MD))
-                            .child("Choose how Summit looks on this device.")
-                            .child(self.appearance.clone())
-                            .into_any_element(),
-                        Category::MessagesAndMedia => div().children(self.gif_form.clone()).into_any_element(),
-                        Category::Notifications => div().flex().flex_col().gap(px(space::LG))
-                            .child(WorkspaceConnection::message_alert_settings(self.connection.as_ref(), cx))
-                            .children(self.conversation_notifications.as_ref().and_then(|settings| {
-                                let control = notification_rule_control(settings, false, cx)?;
-                                Some(div().flex().flex_col().items_start().gap(px(space::SM))
-                                    .child(div().text_size(px(typography::BODY)).font_weight(FontWeight::SEMIBOLD).child("Current conversation"))
-                                    .child(div().text_size(px(typography::META)).text_color(rgb(palette.text_muted))
-                                        .child("Synced with Matrix. Mentions only also includes your Matrix notification keywords."))
-                                    .child(control)
-                                    .children(notification_rule_notice(settings, palette, cx)))
-                            })).into_any_element(),
-                    })
+                            .gap(px(space::XL))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.page_scroll)
+                            .pt(px(space::XL))
+                            .pb(px(space::XXL))
+                            .pr(px(space::MD))
+                            .when(!compact, |panel| panel.pl(px(space::XL)))
+                            .when(compact, |panel| {
+                                panel.child(
+                                    Button::new("preferences-back")
+                                        .ghost()
+                                        .compact()
+                                        .self_start()
+                                        .icon(IconName::ArrowLeft)
+                                        .label("All Preferences")
+                                        .track_focus(&self.back)
+                                        .on_click(cx.listener(|settings, _, window, cx| {
+                                            if let Some(category) = settings.category.take() {
+                                                settings.category_focus(category).focus(window, cx);
+                                                cx.notify();
+                                            }
+                                        })),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(typography::TITLE))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(category.details().1),
+                            )
+                            .child(match category {
+                                Category::Availability => workspace_pages::availability(
+                                    WorkspaceConnection::working_hours_preferences(self.connection.as_ref(), &self.working_hours, cx), palette,
+                                ).into_any_element(),
+                                Category::Notifications => notifications(
+                                    WorkspaceConnection::message_alert_settings(self.connection.as_ref(), cx),
+                                    self.conversation_notifications.as_ref().and_then(|settings| {
+                                        let control = notification_rule_control(settings, false, cx)?;
+                                        Some(div().flex().flex_col().items_start().gap(px(space::SM))
+                                            .child(form::heading("Current conversation"))
+                                            .child(form::hint("Mentions only includes your Matrix notification keywords.", palette))
+                                            .child(control)
+                                            .children(notification_rule_notice(settings, palette, cx)))
+                                    }), palette,
+                                ).into_any_element(),
+                                Category::Navigation => workspace_pages::navigation(palette).into_any_element(),
+                                Category::Home => workspace_pages::home(palette).into_any_element(),
+                                Category::Appearance => appearance::appearance(self.appearance.clone().into_any_element(), palette).into_any_element(),
+                                Category::MessagesAndMedia => messages_and_media(
+                                    self.gif_form.clone().map(IntoElement::into_any_element), palette,
+                                ).into_any_element(),
+                                _ => form::hint("No preferences are available in this section yet.", palette).into_any_element(),
+                            }),
+                    )
+                    .child(Scrollbar::vertical(&self.page_scroll).viewport_from_layout())
             }))
     }
 }

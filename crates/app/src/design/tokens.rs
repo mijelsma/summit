@@ -113,6 +113,17 @@ pub mod color {
         avatar_lilac_text: 0xd5c4ff,
     };
 
+    pub(crate) const THEME_SWATCHES: [(&str, u32); 8] = [
+        ("Summit Plum", 0x6a3771),
+        ("Ember", 0xa84b28),
+        ("Amber", 0x9b751d),
+        ("Evergreen", 0x296750),
+        ("Glacier", 0x226388),
+        ("Mulberry", 0x8d3c59),
+        ("Graphite", 0x555a64),
+        ("Indigo", 0x514f9a),
+    ];
+
     pub fn for_dark_mode(dark: bool) -> Palette {
         if dark { DARK } else { LIGHT }
     }
@@ -146,11 +157,13 @@ pub mod dimension {
     pub(crate) const WORKSPACE_TOP_BAR: f32 = 42.;
     pub(crate) const WORKSPACE_TOP_BAR_ACTION: f32 = 32.;
     pub(crate) const CONVERSATION_TAB_LABELS_WIDTH: f32 = 520.;
-    pub(crate) const PREFERENCES_WIDTH: f32 = 788.;
-    pub(crate) const PREFERENCES_NAV_WIDTH: f32 = 188.;
-    pub(crate) const PREFERENCES_HEIGHT: f32 = 556.;
-    pub(crate) const PREFERENCES_NAV_ROW: f32 = 32.;
+    pub(crate) const PREFERENCES_WIDTH: f32 = 800.;
+    pub(crate) const PREFERENCES_NAV_WIDTH: f32 = 212.;
+    pub(crate) const PREFERENCES_HEIGHT: f32 = 616.;
+    pub(crate) const PREFERENCES_NAV_ROW: f32 = 30.;
     pub(crate) const PREFERENCES_NAV_ICON: f32 = 16.;
+    pub(crate) const THEME_SWATCH: f32 = 28.;
+    pub(crate) const THEME_PRESET_WIDTH: f32 = 132.;
     pub(crate) const PREFERENCES_FIELD_WIDTH: f32 = 364.;
     pub(crate) const GIF_PICKER_WIDTH: f32 = 536.;
     pub(crate) const GIF_ROW_HEIGHT: f32 = 108.;

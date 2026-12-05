@@ -22,6 +22,7 @@ pub(crate) fn preference_navigation_row(
         .track_focus(focus)
         .accessibility_label(label)
         .selected(selected)
+        .aria_selected(selected)
         .h(px(dimension::PREFERENCES_NAV_ROW))
         .w_full()
         .flex_shrink_0()

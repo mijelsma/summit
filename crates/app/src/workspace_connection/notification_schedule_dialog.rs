@@ -1,7 +1,8 @@
 use chrono::{Local, NaiveTime, Timelike as _};
 use gpui_kit::{
-    AnyElement, Context, Entity, Focusable, IntoElement, Render, Role, SharedString, Subscription,
-    TestSupportExt as _, Window,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, Render, Role,
+    SharedString, Subscription, TestSupportExt as _, Window,
+    assets::IconName,
     component::{
         ActiveTheme as _, Disableable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -86,7 +87,7 @@ impl WorkspaceConnection {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.can_pause_message_alerts() {
+        if self.can_pause_message_alerts() && !window.has_active_dialog(cx) {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("90"));
             self.open_notification_schedule(
                 ScheduleInputs::Minutes(input),
@@ -95,6 +96,71 @@ impl WorkspaceConnection {
                 cx,
             );
         }
+    }
+
+    pub(crate) fn working_hours_preferences(
+        connection: Option<&Entity<Self>>,
+        focus: &FocusHandle,
+        cx: &App,
+    ) -> AnyElement {
+        let palette = color::for_dark_mode(cx.theme().is_dark());
+        let Some((connection, account)) = connection.and_then(|connection| {
+            connection
+                .read(cx)
+                .managed_account()
+                .cloned()
+                .map(|account| (connection, account))
+        }) else {
+            return div()
+                .child("Sign in to set working hours.")
+                .into_any_element();
+        };
+        let state = connection.read(cx);
+        let Some(preferences) = state.message_alert_preferences() else {
+            return div()
+                .child("Working hours are unavailable. Check your notification preferences.")
+                .into_any_element();
+        };
+        let label = match preferences.working_hours {
+            Some(hours) => format!(
+                "Every day, {}–{}",
+                format_minute(hours.start()),
+                format_minute(hours.end())
+            ),
+            None => "Any time".to_owned(),
+        };
+        let connection = connection.clone();
+        let enabled = connection.read(cx).can_edit_working_hours();
+        let focus = focus.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::SM))
+            .child(
+                Button::new("preferences-edit-working-hours")
+                    .outline()
+                    .self_start()
+                    .icon(IconName::Clock)
+                    .label(label)
+                    .accessibility_label("Edit working hours")
+                    .disabled(!enabled)
+                    .track_focus(&focus)
+                    .on_click(move |_, window, cx| {
+                        connection.update(cx, |state, cx| {
+                            if state.managed_account() == Some(&account) {
+                                focus.focus(window, cx);
+                                state.open_notification_working_hours(window, cx);
+                            }
+                        });
+                    }),
+            )
+            .child(
+                div()
+                    .text_size(px(typography::META))
+                    .text_color(rgb(palette.text_muted))
+                    .child("Applies every day in your local time."),
+            )
+            .into_any_element()
     }
 
     pub(super) fn open_notification_working_hours(
@@ -136,9 +202,6 @@ impl WorkspaceConnection {
         let Some(account) = self.managed_account().cloned() else {
             return;
         };
-        if window.has_active_dialog(cx) {
-            return;
-        }
         let focus = inputs.first().read(cx).focus_handle(cx);
         let connection = cx.entity();
         let form = cx.new(|cx| {
