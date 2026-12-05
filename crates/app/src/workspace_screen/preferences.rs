@@ -1,6 +1,10 @@
+mod accessibility;
+mod advanced;
 mod appearance;
+mod audio_and_video;
 mod category;
-mod form;
+mod language_and_region;
+mod mark_as_read;
 mod messages_and_media;
 mod notifications;
 mod workspace_pages;
@@ -33,7 +37,7 @@ use super::{
 use crate::{
     appearance_settings::AppearanceSettings,
     design::{
-        components::preference_navigation_row,
+        components::{preference_form as form, preference_navigation_row},
         tokens::{breakpoint, color, dimension, space, typography},
     },
     workspace_connection::WorkspaceConnection,
@@ -162,7 +166,7 @@ impl WorkspaceScreen {
                 .text_color(rgb(palette.text))
                 .width(px(dimension::PREFERENCES_WIDTH))
                 .centered()
-                .p(px(space::XXL))
+                .p(px(dimension::PREFERENCES_HEADER_GUTTER))
                 .pb_0()
                 .max_w(window.viewport_size().width - px(space::XL))
                 // This dialog has no confirmation action. Enter belongs to
@@ -284,7 +288,14 @@ impl PreferencesDialog {
                 self.gif_form.clone().map(IntoElement::into_any_element),
                 palette,
             ),
-            _ => form::hint("No preferences are available in this section yet.", palette),
+            Category::LanguageAndRegion => language_and_region::language_and_region(palette),
+            Category::Accessibility => accessibility::accessibility(cx.reduce_motion(), palette),
+            Category::MarkAsRead => mark_as_read::mark_as_read(palette),
+            Category::AudioAndVideo => audio_and_video::audio_and_video(palette),
+            Category::Advanced => advanced::advanced(palette),
+            Category::PrivacyAndVisibility => {
+                form::hint("No privacy preferences are available here yet.", palette)
+            }
         }
         .into_any_element()
     }
@@ -405,11 +416,19 @@ impl Render for PreferencesDialog {
                                     .pb(px(space::XXL))
                                     .pr(px(space::MD))
                                     .when(!compact, |panel| panel.pl(px(space::XL)))
-                                    .child(
-                                        div()
-                                            .text_size(px(typography::TITLE))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(category.details().1),
+                                    .when(
+                                        matches!(
+                                            category,
+                                            Category::Availability | Category::PrivacyAndVisibility
+                                        ),
+                                        |page| {
+                                            page.child(
+                                                div()
+                                                    .text_size(px(typography::TITLE))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .child(category.details().1),
+                                            )
+                                        },
                                     )
                                     .child(self.category_content(category, palette, cx)),
                             )

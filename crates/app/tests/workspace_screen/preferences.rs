@@ -156,7 +156,7 @@ fn preferences_keep_the_section_and_keyboard_focus_across_resize(cx: &mut TestAp
         }
         window.press("enter", cx);
         window.render_frame(cx);
-        for _ in 0..10 {
+        for _ in 0..8 {
             window.press("tab", cx);
         }
         assert_eq!(window.find("appearance-system").focused(), Some(true));
@@ -296,6 +296,64 @@ fn preferences_keep_navigation_visible_while_the_page_scrolls(cx: &mut TestAppCo
         window.click("preferences-category-home", cx);
         window.render_frame(cx);
         assert!(window.find("home-channel-tips").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn remaining_preferences_expose_the_available_categories_and_capabilities(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let app = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    cx.run_until_parked();
+    cx.update_window(app, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("preferences-category-salesforce").is_none());
+        assert!(
+            window
+                .try_find("preferences-category-connected-accounts")
+                .is_none()
+        );
+        for (page, setting) in [
+            (
+                "preferences-category-language-and-region",
+                "language-interface",
+            ),
+            ("preferences-category-accessibility", "zoom-100"),
+            ("preferences-category-mark-as-read", "read-latest"),
+            ("preferences-category-audio-and-video", "av-camera"),
+            ("preferences-category-advanced", "input-enter-send"),
+        ] {
+            window.click(page, cx);
+            window.render_frame(cx);
+            assert_eq!(window.find(page).selected(), Some(true));
+            assert_eq!(window.find(setting).disabled(), Some(true));
+        }
+        assert_eq!(window.find("input-enter-send").checked(), Some(true));
+        window.click("preferences-category-accessibility", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("accessibility-reduce-motion").checked(),
+            Some(true)
+        );
+        window.click("preferences-category-privacy-and-visibility", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("zoom-100").is_none());
+        assert_eq!(
+            window
+                .find("preferences-category-privacy-and-visibility")
+                .selected(),
+            Some(true),
+        );
     })
     .unwrap();
 }

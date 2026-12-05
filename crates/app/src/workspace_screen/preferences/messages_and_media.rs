@@ -1,9 +1,11 @@
 use gpui_kit::{AnyElement, Div, FontWeight, div, prelude::*, px, rgb};
 
-use super::form::{checks, divider, hint, radios, section, unavailable_select};
+use crate::design::components::preference_form::{
+    checks, divider, heading, hint, radios, section, unavailable_button,
+};
 use crate::design::{
     components::{AvatarStyle, avatar},
-    tokens::{color::Palette, radius, space, typography},
+    tokens::{color::Palette, dimension, radius, space, typography},
 };
 
 fn example(name: &'static str, message: &'static str, palette: Palette) -> Div {
@@ -45,18 +47,6 @@ pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> 
         .flex()
         .flex_col()
         .gap(px(space::XL))
-        .child(hint(
-            "Only enabled controls on this page change Summit’s behavior.",
-            palette,
-        ))
-        .children(gifs.map(|gifs| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(space::XL))
-                .child(gifs)
-                .child(divider(palette))
-        }))
         .child(
             section("Message layout")
                 .child(radios(&[
@@ -98,7 +88,24 @@ pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> 
         .child(divider(palette))
         .child(
             section("Emoji")
-                .child(unavailable_select("media-skin-tone", "Default skin tone"))
+                .child(heading("Default skin tone"))
+                .child(
+                    div().flex().flex_wrap().gap(px(space::SM)).children(
+                        [
+                            ("skin-tone-default", "✋", "Default"),
+                            ("skin-tone-light", "✋🏻", "Light"),
+                            ("skin-tone-medium-light", "✋🏼", "Medium light"),
+                            ("skin-tone-medium", "✋🏽", "Medium"),
+                            ("skin-tone-medium-dark", "✋🏾", "Medium dark"),
+                            ("skin-tone-dark", "✋🏿", "Dark"),
+                        ]
+                        .map(|(id, emoji, label)| {
+                            unavailable_button(id, emoji, palette)
+                                .size(px(dimension::EMOJI_CHOICE))
+                                .accessibility_label(format!("{label} emoji skin tone"))
+                        }),
+                    ),
+                )
                 .child(checks(&[
                     ("media-emoji-text", "Display emoji as plain text"),
                     ("media-large-emoji", "Enlarge emoji-only messages"),
@@ -138,6 +145,14 @@ pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> 
                 "Show text previews of linked websites",
             ),
         ])))
+        .children(gifs.map(|gifs| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(space::XL))
+                .child(divider(palette))
+                .child(gifs)
+        }))
         .child(divider(palette))
         .child(section("Email forwarding").child(hint(
             "Email forwarding requires a bridge configured by your server operator.",

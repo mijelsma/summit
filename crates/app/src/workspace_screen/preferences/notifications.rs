@@ -1,12 +1,9 @@
-use gpui_kit::{
-    AnyElement, Div,
-    component::{Disableable as _, button::Button},
-    div,
-    prelude::*,
-    px,
-};
+use gpui_kit::{AnyElement, Div, div, prelude::*, px};
 
-use super::form::{checks, divider, hint, section, unavailable_select};
+use crate::design::components::preference_form::{
+    checks, description, divider, hint, inactive_field, section, unavailable_button,
+    unavailable_select,
+};
 use crate::design::tokens::{color::Palette, space};
 
 pub(super) fn notifications(
@@ -18,8 +15,8 @@ pub(super) fn notifications(
         .flex()
         .flex_col()
         .gap(px(space::XL))
-        .child(section("Messaging defaults").child(hint(
-            "Manage banners on this device. Conversation rules sync with your Matrix account. Grayed-out choices are unavailable.",
+        .child(section("Messaging defaults").child(description(
+            "Choose whether to receive notifications on this device. Conversation rules sync with your Matrix account.",
             palette,
         )))
         .child(
@@ -29,10 +26,7 @@ pub(super) fn notifications(
         )
         .child(
             section("What to notify you about")
-                .child(unavailable_select(
-                    "notify-default",
-                    "Default notification rule",
-                ))
+                .child(unavailable_select("notify-default", "Default notification rule", palette))
                 .children(conversation_rule),
         )
         .child(section("Also notify you about").child(checks(&[
@@ -59,35 +53,21 @@ pub(super) fn notifications(
                     palette,
                 ))
                 .child(
-                    Button::new("notify-keywords")
-                        .outline()
-                        .label("Edit keywords")
-                        .disabled(true)
-                        .self_start(),
-                ),
+                    inactive_field("Enter channel keywords…", palette)
+                        .min_h(px(space::XXL * 3.)),
+                )
+                .child(hint("Separate keywords with commas.", palette)),
         )
         .child(divider(palette))
-        .child(section("Reminders").child(unavailable_select(
-            "notify-reminder-time",
-            "Default reminder time",
-        )))
+        .child(section("Reminders").child(unavailable_select("notify-reminder-time", "Default reminder time", palette)))
         .child(
             section("When you’re inactive on desktop")
-                .child(unavailable_select(
-                    "notify-mobile-timing",
-                    "Send notifications to mobile devices",
-                ))
+                .child(unavailable_select("notify-mobile-timing", "Send notifications to mobile devices", palette))
                 .child(checks(&[(
                     "notify-mobile-summary",
                     "Send a mobile summary after two weeks of inactivity",
                 )]))
-                .child(
-                    Button::new("notify-email")
-                        .outline()
-                        .label("Email notifications")
-                        .disabled(true)
-                        .self_start(),
-                ),
+                .child(unavailable_button("notify-email", "Email notifications", palette)),
         )
         .child(divider(palette))
         .child(
@@ -96,13 +76,7 @@ pub(super) fn notifications(
                     "Displayed alerts currently keep the message text private.",
                     palette,
                 ))
-                .child(
-                    Button::new("notify-test-banner")
-                        .outline()
-                        .label("Show an example")
-                        .disabled(true)
-                        .self_start(),
-                )
+                .child(unavailable_button("notify-test-banner", "Show an example", palette))
                 .child(checks(&[
                     (
                         "notify-include-preview",
@@ -110,20 +84,11 @@ pub(super) fn notifications(
                     ),
                     ("notify-mute-messages", "Mute all message sounds"),
                 ]))
-                .child(unavailable_select(
-                    "notify-sound-message",
-                    "Sound for new messages",
-                ))
-                .child(unavailable_select(
-                    "notify-sound-send",
-                    "Sound when sending a message",
-                ))
-                .child(unavailable_select(
-                    "notify-sound-active-room",
-                    "Sound for messages in the open conversation",
-                ))
+                .child(unavailable_select("notify-sound-message", "Sound for new messages", palette))
+                .child(unavailable_select("notify-sound-send", "Sound when sending a message", palette))
+                .child(unavailable_select("notify-sound-active-room", "Sound for messages in the open conversation", palette))
                 .child(checks(&[("notify-mute-calls", "Mute call sounds")]))
-                .child(unavailable_select("notify-sound-call", "Sound for calls"))
+                .child(unavailable_select("notify-sound-call", "Sound for calls", palette))
                 .child(checks(&[
                     ("notify-app-badge", "Show an app badge for new activity"),
                     (

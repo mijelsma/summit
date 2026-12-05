@@ -166,6 +166,10 @@ pub mod dimension {
     pub(crate) const PREFERENCES_NAV_ICON: f32 = 16.;
     pub(crate) const THEME_SWATCH: f32 = 28.;
     pub(crate) const THEME_PRESET_WIDTH: f32 = 132.;
+    pub(crate) const PREFERENCES_SELECT_WIDTH: f32 = 284.;
+    pub(crate) const PREFERENCES_FIELD_HEIGHT: f32 = 36.;
+    pub(crate) const PREFERENCES_CAMERA_PREVIEW_WIDTH: f32 = 428.;
+    pub(crate) const PREFERENCES_HEADER_GUTTER: f32 = 28.;
     pub(crate) const PREFERENCES_FIELD_WIDTH: f32 = 364.;
     pub(crate) const GIF_PICKER_WIDTH: f32 = 536.;
     pub(crate) const GIF_ROW_HEIGHT: f32 = 108.;

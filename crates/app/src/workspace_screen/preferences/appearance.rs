@@ -1,6 +1,6 @@
-use gpui_kit::{AnyElement, Div, div, prelude::*, px, rgb};
+use gpui_kit::{AnyElement, Div, div, prelude::*, px, relative, rgb};
 
-use super::form::{divider, hint, section, unavailable_select};
+use crate::design::components::preference_form::{divider, hint, section, unavailable_select};
 use crate::design::tokens::{
     color::{Palette, THEME_SWATCHES},
     dimension, radius, space,
@@ -11,7 +11,11 @@ pub(super) fn appearance(mode: AnyElement, palette: Palette) -> Div {
         .flex()
         .flex_col()
         .gap(px(space::XL))
-        .child(section("Font").child(unavailable_select("appearance-font", "Summit default")))
+        .child(section("Font").child(unavailable_select(
+            "appearance-font",
+            "Summit default",
+            palette,
+        )))
         .child(divider(palette))
         .child(
             section("Color mode")
@@ -25,7 +29,7 @@ pub(super) fn appearance(mode: AnyElement, palette: Palette) -> Div {
         .child(
             section("Summit themes")
                 .child(hint(
-                    "Theme presets and custom colors are unavailable in this version.",
+                    "Theme presets and custom colors are preview only.",
                     palette,
                 ))
                 .child(
@@ -36,8 +40,8 @@ pub(super) fn appearance(mode: AnyElement, palette: Palette) -> Div {
                         .children(THEME_SWATCHES.map(|(label, color)| {
                             div()
                                 .flex()
-                                .flex_grow(1.)
-                                .flex_basis(px(dimension::THEME_PRESET_WIDTH))
+                                .flex_basis(relative(0.32))
+                                .min_w(px(dimension::THEME_PRESET_WIDTH))
                                 .items_center()
                                 .gap(px(space::SM))
                                 .border_1()
@@ -59,5 +63,6 @@ pub(super) fn appearance(mode: AnyElement, palette: Palette) -> Div {
         .child(section("Custom theme").child(unavailable_select(
             "appearance-custom-theme",
             "Customize colors",
+            palette,
         )))
 }

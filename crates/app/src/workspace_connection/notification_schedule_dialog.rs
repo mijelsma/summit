@@ -15,7 +15,10 @@ use gpui_kit::{
 use matrix_workspace_core::{AuthenticatedAccount, MessageAlertChange, WorkingHours};
 
 use super::{WorkspaceConnection, notification_menu::minutes_from_now};
-use crate::design::tokens::{color, space, typography};
+use crate::design::{
+    components::preference_form::{inactive_field, unavailable_select},
+    tokens::{color, space, typography},
+};
 
 const MAX_CUSTOM_MINUTES: u32 = 7 * 24 * 60;
 const PAUSE_CONFLICT: &str =
@@ -121,39 +124,39 @@ impl WorkspaceConnection {
                 .child("Working hours are unavailable. Check your notification preferences.")
                 .into_any_element();
         };
-        let label = match preferences.working_hours {
-            Some(hours) => format!(
-                "Every day, {}–{}",
-                format_minute(hours.start()),
-                format_minute(hours.end())
-            ),
-            None => "Any time".to_owned(),
-        };
         let connection = connection.clone();
         let enabled = connection.read(cx).can_edit_working_hours();
         let focus = focus.clone();
+        let edit = Button::new("preferences-edit-working-hours")
+            .outline()
+            .self_start()
+            .icon(IconName::Clock)
+            .label("Edit hours…")
+            .accessibility_label("Edit working hours")
+            .disabled(!enabled)
+            .track_focus(&focus)
+            .on_click(move |_, window, cx| {
+                connection.update(cx, |state, cx| {
+                    if state.managed_account() == Some(&account) {
+                        focus.focus(window, cx);
+                        state.open_notification_working_hours(window, cx);
+                    }
+                });
+            });
+        let mut schedule = div().flex().flex_wrap().items_center().gap(px(space::SM));
+        schedule = match preferences.working_hours {
+            Some(hours) => schedule
+                .child(unavailable_select("working-hours-days", "Every day", palette).w_auto())
+                .child(inactive_field(format_minute(hours.start()), palette))
+                .child("to")
+                .child(inactive_field(format_minute(hours.end()), palette)),
+            None => schedule.child(inactive_field("Any time", palette)),
+        };
         div()
             .flex()
             .flex_col()
             .gap(px(space::SM))
-            .child(
-                Button::new("preferences-edit-working-hours")
-                    .outline()
-                    .self_start()
-                    .icon(IconName::Clock)
-                    .label(label)
-                    .accessibility_label("Edit working hours")
-                    .disabled(!enabled)
-                    .track_focus(&focus)
-                    .on_click(move |_, window, cx| {
-                        connection.update(cx, |state, cx| {
-                            if state.managed_account() == Some(&account) {
-                                focus.focus(window, cx);
-                                state.open_notification_working_hours(window, cx);
-                            }
-                        });
-                    }),
-            )
+            .child(schedule.child(edit))
             .child(
                 div()
                     .text_size(px(typography::META))

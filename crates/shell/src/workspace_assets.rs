@@ -1,7 +1,7 @@
 // Desktop and browser use the same local GPUI Kit icon bundle.
 gpui_kit::assets::icon_assets!(
     pub(crate) WorkspaceAssets,
-    [Accessibility, ArrowLeft, Bell, Bold, Bookmark, Check, ChevronDown, ChevronRight, CircleCheck, CircleDot, Clock, Close, Cloud, Code, Download, Ellipsis, Eye, EyeOff, FileText, Files, Film, Folder, Hash, House, Italic, Languages, Link2, List, ListOrdered, Lock, Menu, MessageSquare, MessagesSquare, Monitor, Moon, Paintbrush, Palette, PanelsTopLeft, Pin, Plug, Plus, Quote, Reply, Search, Settings, SquareCode, SquarePen, Strikethrough, Sun, User, Users, Video, X]
+    [Accessibility, ArrowLeft, Bell, Bold, Bookmark, Check, ChevronDown, ChevronRight, CircleCheck, CircleDot, Clock, Close, Code, Download, Ellipsis, Eye, EyeOff, FileText, Files, Film, Folder, Hash, House, Italic, Languages, Link2, List, ListOrdered, Lock, Menu, MessageSquare, MessagesSquare, Monitor, Moon, Paintbrush, PanelsTopLeft, Pin, Plus, Quote, Reply, Search, Settings, SquareCode, SquarePen, Strikethrough, Sun, User, Users, Video, X]
 );
 
 #[cfg(test)]
@@ -25,7 +25,6 @@ mod tests {
             "icons/circle-dot.svg",
             "icons/clock.svg",
             "icons/close.svg",
-            "icons/cloud.svg",
             "icons/code.svg",
             "icons/download.svg",
             "icons/ellipsis.svg",
@@ -48,10 +47,8 @@ mod tests {
             "icons/monitor.svg",
             "icons/moon.svg",
             "icons/paintbrush.svg",
-            "icons/palette.svg",
             "icons/panels-top-left.svg",
             "icons/pin.svg",
-            "icons/plug.svg",
             "icons/plus.svg",
             "icons/quote.svg",
             "icons/reply.svg",

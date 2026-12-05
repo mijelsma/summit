@@ -12,14 +12,12 @@ pub(super) enum Category {
     Accessibility,
     MarkAsRead,
     AudioAndVideo,
-    Salesforce,
-    ConnectedAccounts,
     PrivacyAndVisibility,
     Advanced,
 }
 
 impl Category {
-    pub(super) const ALL: [Self; 14] = [
+    pub(super) const ALL: [Self; 12] = [
         Self::Availability,
         Self::Notifications,
         Self::Navigation,
@@ -30,8 +28,6 @@ impl Category {
         Self::Accessibility,
         Self::MarkAsRead,
         Self::AudioAndVideo,
-        Self::Salesforce,
-        Self::ConnectedAccounts,
         Self::PrivacyAndVisibility,
         Self::Advanced,
     ];
@@ -83,16 +79,6 @@ impl Category {
                 "preferences-category-audio-and-video",
                 "Audio and video",
                 IconName::Video,
-            ),
-            Self::Salesforce => (
-                "preferences-category-salesforce",
-                "Salesforce",
-                IconName::Cloud,
-            ),
-            Self::ConnectedAccounts => (
-                "preferences-category-connected-accounts",
-                "Connected accounts",
-                IconName::Plug,
             ),
             Self::PrivacyAndVisibility => (
                 "preferences-category-privacy-and-visibility",

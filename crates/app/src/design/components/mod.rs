@@ -11,6 +11,7 @@ mod homeserver_connection;
 mod image_thumbnail;
 mod message_action_bar;
 mod message_row;
+pub(crate) mod preference_form;
 mod preference_navigation_row;
 mod reply_context;
 mod searchable_list;
