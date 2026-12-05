@@ -1,4 +1,4 @@
-use crate::{PresenceAvailability, display_label::bounded_label};
+use crate::{PresenceAvailability, display_label::bounded_label, presence_update::STATUS_LIMIT};
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct PresenceSnapshot {
@@ -10,7 +10,7 @@ impl PresenceSnapshot {
     pub fn new(availability: PresenceAvailability, status: Option<&str>) -> Self {
         Self {
             availability,
-            status: status.and_then(|status| bounded_label(status, 80)),
+            status: status.and_then(|status| bounded_label(status, STATUS_LIMIT)),
         }
     }
 

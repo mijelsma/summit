@@ -1838,6 +1838,185 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn applies_only_confirmed_presence_writes_to_subsequent_syncs() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use matrix_sdk::config::SyncSettings;
+        use matrix_workspace_core::{
+            AccountPresence, PresenceAvailability, PresenceError, PresenceUpdate,
+        };
+        use wiremock::matchers::{body_json, query_param, query_param_is_missing};
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let directory = TempDir::new().unwrap();
+        let persistence = NativeSessionPersistence::new(
+            directory.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        );
+        let session = MatrixAccountSession::with_native_persistence(persistence);
+        let request =
+            PasswordSignInRequest::new(server.uri(), "alice".into(), "synthetic-password".into())
+                .unwrap();
+        let account = session.authenticate(request).await.unwrap();
+        let client = active_client(&session.authenticated_client, &account).unwrap();
+        let endpoint = "/_matrix/client/v3/presence/@alice:example.org/status";
+        let longer_remote_text = "Long externally set status ".repeat(4);
+        let inactive = AuthenticatedAccount::new(
+            account.user_id().into(),
+            "https://different.example.org".into(),
+        );
+        assert_eq!(
+            session
+                .save_presence(
+                    inactive,
+                    PresenceUpdate::parse(None, Some("Wrong account")).unwrap()
+                )
+                .await,
+            Err(PresenceError::AccountUnavailable)
+        );
+
+        for (remote, requested, sent_presence, sent_text, response, readback, expected, outgoing) in [
+            (
+                "unavailable",
+                PresenceUpdate::parse(None, Some("Writing")).unwrap(),
+                "unavailable",
+                "Writing",
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({})),
+                None,
+                Ok(()),
+                "online",
+            ),
+            (
+                "online",
+                PresenceUpdate::parse(Some(PresenceAvailability::Away), None).unwrap(),
+                "unavailable",
+                longer_remote_text.as_str(),
+                ResponseTemplate::new(403).set_body_json(
+                    serde_json::json!({"errcode":"M_FORBIDDEN","error":"Denied by fixture"}),
+                ),
+                None,
+                Err(PresenceError::Unsupported),
+                "online",
+            ),
+            (
+                "online",
+                PresenceUpdate::parse(Some(PresenceAvailability::Away), None).unwrap(),
+                "unavailable",
+                longer_remote_text.as_str(),
+                ResponseTemplate::new(429).set_body_json(
+                    serde_json::json!({"errcode":"M_LIMIT_EXCEEDED","error":"Rate limited"}),
+                ),
+                None,
+                Err(PresenceError::RateLimited),
+                "online",
+            ),
+            (
+                "online",
+                PresenceUpdate::parse(None, Some("Unconfirmed text")).unwrap(),
+                "online",
+                "Unconfirmed text",
+                ResponseTemplate::new(502).set_body_string("Request outcome unavailable"),
+                Some(ResponseTemplate::new(403).set_body_json(
+                    serde_json::json!({"errcode":"M_FORBIDDEN","error":"Read-back denied"}),
+                )),
+                Err(PresenceError::UnconfirmedWrite),
+                "online",
+            ),
+            (
+                "online",
+                PresenceUpdate::parse(Some(PresenceAvailability::Away), None).unwrap(),
+                "unavailable",
+                longer_remote_text.as_str(),
+                ResponseTemplate::new(502).set_body_string("Request outcome unavailable"),
+                Some(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"presence":"offline","status_msg":longer_remote_text}),
+                )),
+                Err(PresenceError::UnconfirmedWrite),
+                "online",
+            ),
+            (
+                "online",
+                PresenceUpdate::parse(Some(PresenceAvailability::Away), None).unwrap(),
+                "unavailable",
+                longer_remote_text.as_str(),
+                ResponseTemplate::new(502).set_body_string("Request outcome unavailable"),
+                Some(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({"presence":"unavailable","status_msg":longer_remote_text}),
+                )),
+                Ok(()),
+                "unavailable",
+            ),
+            (
+                "unavailable",
+                PresenceUpdate::parse(None, Some("")).unwrap(),
+                "unavailable",
+                "",
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({})),
+                None,
+                Ok(()),
+                "unavailable",
+            ),
+            (
+                "unavailable",
+                PresenceUpdate::parse(Some(PresenceAvailability::Active), None).unwrap(),
+                "online",
+                longer_remote_text.as_str(),
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({})),
+                None,
+                Ok(()),
+                "online",
+            ),
+        ] {
+            let initial = serde_json::json!({"presence":remote,"status_msg":longer_remote_text});
+            let expected_reads = if readback.is_some() { 2 } else { 1_u64 };
+            let reads = AtomicUsize::new(0);
+            let read = Mock::given(method("GET"))
+                .and(path(endpoint))
+                .respond_with(move |_: &wiremock::Request| {
+                    if reads.fetch_add(1, Ordering::Relaxed) != 0
+                        && let Some(response) = &readback
+                    {
+                        return response.clone();
+                    }
+                    ResponseTemplate::new(200).set_body_json(&initial)
+                })
+                .expect(expected_reads)
+                .mount_as_scoped(&server)
+                .await;
+            let write = Mock::given(method("PUT"))
+                .and(path(endpoint))
+                .and(body_json(
+                    serde_json::json!({"presence":sent_presence,"status_msg":sent_text}),
+                ))
+                .respond_with(response)
+                .expect(1)
+                .mount_as_scoped(&server)
+                .await;
+            let sync = Mock::given(method("GET")).and(path("/_matrix/client/v3/sync"));
+            let sync = if outgoing == "online" {
+                sync.and(query_param_is_missing("set_presence"))
+            } else {
+                sync.and(query_param("set_presence", outgoing))
+            }
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"next_batch":"after-presence"})),
+            )
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+            let result = session.save_presence(account.clone(), requested).await;
+            assert_eq!(
+                result, expected,
+                "{remote} fixture with {expected_reads} reads and {outgoing} sync"
+            );
+            client.sync_once(SyncSettings::new()).await.unwrap();
+            drop((read, write, sync));
+        }
+    }
+
+    #[tokio::test]
     async fn uses_only_active_account_matrix_media_for_a_profile_picture() {
         use matrix_workspace_core::ProfilePicture;
         use wiremock::matchers::{body_json, path_regex};
