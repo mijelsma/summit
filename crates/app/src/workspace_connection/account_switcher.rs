@@ -283,13 +283,15 @@ impl WorkspaceConnection {
                             // resetting keyboard selection when nothing changed.
                             if refresh.await != before {
                                 let _ = menu.update_in(cx, |menu, window, cx| {
+                                    // Rebuild drops the old row before constructing the new one.
+                                    let identity = identity.and_then(|identity| identity.upgrade());
                                     menu.rebuild(window, cx, |menu, window, cx| {
                                         Self::build_account_menu(
                                             menu,
                                             &connection,
                                             title,
                                             &menu_focus,
-                                            identity.and_then(|identity| identity.upgrade()),
+                                            identity,
                                             window,
                                             cx,
                                         )
