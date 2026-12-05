@@ -1,21 +1,13 @@
-use std::{rc::Rc, sync::Arc};
-
 use gpui_kit::{
-    App, Context, IntoElement, KeyDownEvent, ObjectFit, RenderImage, RenderOnce, Role, ScrollEvent,
-    ScrollStrategy, SharedString, Task, TestSupportExt as _, Window,
-    assets::IconName,
-    component::{ActiveTheme as _, Icon, Sizable as _, scroll::Scrollbar},
-    div, img,
+    Context, KeyDownEvent, Role, ScrollEvent, ScrollStrategy, TestSupportExt as _, Window,
+    component::{ActiveTheme as _, scroll::Scrollbar},
+    div,
     prelude::*,
     px, rgb, transparent_black, uniform_list,
 };
-use matrix_workspace_core::{GifIntegration, GifResult};
 
 use super::GifPicker;
-use crate::{
-    design::tokens::{color, dimension, radius, space},
-    raster_image::AttachmentImage,
-};
+use crate::design::tokens::{color, dimension, radius, space};
 
 impl GifPicker {
     pub(super) fn grid(&self, window: &Window, cx: &Context<Self>) -> impl IntoElement {
@@ -86,10 +78,7 @@ impl GifPicker {
                         // The virtual rows also detect reaching the end through a scrollbar.
                         if range.end == rows
                             && picker.scroll.is_scrolled_to_end() == Some(true)
-                            && picker
-                                .displayed
-                                .as_ref()
-                                .is_some_and(|(_, next)| next.is_some())
+                            && picker.next_offset.is_some()
                         {
                             picker.defer_page_at_grid_end(window, cx);
                         }
@@ -120,11 +109,11 @@ impl GifPicker {
     }
 
     fn grid_row(
-        &self,
+        &mut self,
         row: usize,
         columns: usize,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let palette = color::for_dark_mode(cx.theme().is_dark());
         let focused = self.grid_focus.contains_focused(window, cx);
@@ -144,6 +133,7 @@ impl GifPicker {
                     || gif.title.clone(),
                     |artist| format!("{} by {artist}", gif.title),
                 );
+                let preview = self.preview_at(index, window, cx);
                 cell.child(
                     gpui_kit::base::Button::new(("gif-result", index))
                         .accessibility_label(label)
@@ -170,80 +160,8 @@ impl GifPicker {
                             picker.grid_focus.focus(window, cx);
                             cx.notify();
                         }))
-                        .child(GifPreview {
-                            key: format!(
-                                "giphy-preview-{}-{}-{index}",
-                                cx.entity_id(),
-                                self.generation
-                            )
-                            .into(),
-                            item: gif.clone(),
-                            service: self.service.clone(),
-                        }),
+                        .child(preview),
                 )
             }))
-    }
-}
-
-#[derive(IntoElement)]
-struct GifPreview {
-    key: SharedString,
-    item: GifResult,
-    service: Rc<dyn GifIntegration>,
-}
-
-enum Preview {
-    Loading { _task: Task<()> },
-    Ready(Arc<RenderImage>),
-    Failed,
-}
-
-impl RenderOnce for GifPreview {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let image_id = self.key.clone();
-        let state = window.use_keyed_state(self.key, cx, move |window, cx| {
-            cx.on_release_in(window, |preview, window, cx| {
-                if let Preview::Ready(image) = preview {
-                    cx.drop_image(image.clone(), Some(window));
-                }
-            })
-            .detach();
-            if self.item.previews.is_empty() {
-                return Preview::Failed;
-            }
-            let work = self.service.preview(self.item);
-            let background = cx.background_executor().clone();
-            let task = cx.spawn_in(window, async move |preview, cx| {
-                let image = match work.await {
-                    Ok(bytes) => {
-                        background
-                            .spawn(async move { AttachmentImage::Thumbnail.decode(&bytes).ok() })
-                            .await
-                    }
-                    Err(_) => None,
-                };
-                let _ = preview.update_in(cx, |preview, _, cx| {
-                    *preview = image.map_or(Preview::Failed, Preview::Ready);
-                    cx.notify();
-                });
-            });
-            Preview::Loading { _task: task }
-        });
-        let frame = div().size_full();
-        match state.read(cx) {
-            Preview::Ready(image) => frame.child(
-                img(image.clone())
-                    .id(image_id)
-                    .size_full()
-                    .rounded(px(radius::SM))
-                    .object_fit(ObjectFit::Cover),
-            ),
-            Preview::Loading { .. } => frame,
-            Preview::Failed => frame
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new(IconName::Film).small()),
-        }
     }
 }

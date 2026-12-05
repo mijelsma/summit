@@ -14,8 +14,9 @@ use url::Url;
 use self::http::Http;
 
 const SEARCH_URL: &str = "https://api.giphy.com/v1/gifs/search";
-const PAGE_SIZE: u32 = 8;
-const SEARCH_RESPONSE_LIMIT: usize = 1024 * 1024;
+// GIPHY allows this page size for beta keys as well.
+const PAGE_SIZE: u32 = 50;
+const SEARCH_RESPONSE_LIMIT: usize = 2 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct GiphyIntegration {
@@ -237,10 +238,26 @@ mod tests {
             ["api_key", "q", "rating", "limit", "offset"]
         );
         assert_eq!(pairs[1].1, "cats & dogs");
+        assert_eq!(pairs[3].1, "50");
         assert!(matches!(
             search_request("fixture-key", &"x".repeat(51), 0),
             Err(GifError::InvalidQuery)
         ));
+    }
+
+    #[test]
+    fn retains_the_full_search_page_and_its_cursor() {
+        let data = (0..50)
+            .map(|id| serde_json::json!({"title": format!("fixture {id}"), "images": {}}))
+            .collect::<Vec<_>>();
+        let response = serde_json::json!({
+            "pagination": {"count": 50, "offset": 0, "total_count": 58},
+            "data": data,
+        });
+        let page = decode_results(&serde_json::to_vec(&response).unwrap()).unwrap();
+        assert_eq!(page.results.len(), 50);
+        assert_eq!(page.results.last().unwrap().title, "fixture 49");
+        assert_eq!(page.next_offset, Some(50));
     }
 
     #[test]

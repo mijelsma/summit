@@ -1,6 +1,7 @@
 mod grid;
+mod preview;
 
-use std::{rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc, time::Duration};
 
 use gpui_kit::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, ObjectFit,
@@ -17,11 +18,14 @@ use gpui_kit::{
 };
 use matrix_workspace_core::{AuthenticatedAccount, GifError, GifIntegration, GifPage, GifResult};
 
+use self::preview::GridPreviews;
 use super::{WorkspaceScreen, gif_preferences::GifSettings};
 use crate::{
     design::tokens::{dimension, space},
     raster_image::{RasterImageError, decode_raster, render_raster, validate_gif},
 };
+
+const GIF_SEARCH_DELAY: Duration = Duration::from_millis(500);
 
 struct GifPicker {
     screen: WeakEntity<WorkspaceScreen>,
@@ -30,15 +34,18 @@ struct GifPicker {
     service: Rc<dyn GifIntegration>,
     input: Entity<InputState>,
     results: Vec<GifResult>,
+    previews: GridPreviews,
     selected: Option<usize>,
     grid_focus: FocusHandle,
     scroll: UniformListScrollHandle,
-    _scope: Subscription,
-    _settings: Subscription,
-    _query: Subscription,
+    scope: Option<Subscription>,
+    settings: Option<Subscription>,
+    query_changes: Option<Subscription>,
+    search_delay: Option<Task<()>>,
     search: Option<Task<()>>,
     download: Option<Task<()>>,
-    displayed: Option<(String, Option<u32>)>,
+    query: Option<String>,
+    next_offset: Option<u32>,
     generation: u64,
     error: Option<GifError>,
     brand: Option<Arc<RenderImage>>,
@@ -109,7 +116,7 @@ impl GifPicker {
             let query =
                 cx.subscribe_in(&input, window, |picker, _, event, window, cx| match event {
                     InputEvent::PressEnter { .. } => picker.submit_query(window, cx),
-                    InputEvent::Change => cx.notify(),
+                    InputEvent::Change => picker.schedule_query(window, cx),
                     _ => {}
                 });
             let scope = cx.observe_in(&screen, window, |picker, screen, window, cx| {
@@ -117,13 +124,13 @@ impl GifPicker {
                     .read(cx)
                     .is_selected_conversation(&picker.account, &picker.room_id, cx)
                 {
-                    window.close_dialog(cx);
+                    picker.dismiss(window, cx);
                 }
             });
             let settings_changes =
-                cx.observe_in(&settings, window, |_: &mut Self, settings, window, cx| {
+                cx.observe_in(&settings, window, |picker, settings, window, cx| {
                     if !settings.read(cx).available() {
-                        window.close_dialog(cx);
+                        picker.dismiss(window, cx);
                     }
                 });
             Self {
@@ -133,15 +140,18 @@ impl GifPicker {
                 service,
                 input,
                 results: Vec::new(),
+                previews: GridPreviews::default(),
                 selected: None,
                 grid_focus: cx.focus_handle().tab_stop(true),
                 scroll: UniformListScrollHandle::new(),
-                _scope: scope,
-                _settings: settings_changes,
-                _query: query,
+                scope: Some(scope),
+                settings: Some(settings_changes),
+                query_changes: Some(query),
+                search_delay: None,
                 search: None,
                 download: None,
-                displayed: None,
+                query: None,
+                next_offset: None,
                 generation: 0,
                 error: None,
                 brand: decode_raster(logo_bytes).ok().map(render_raster),
@@ -163,34 +173,68 @@ impl GifPicker {
         window.defer(cx, move |window, cx| focus.focus(window, cx));
     }
 
-    fn submit_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.input.read(cx).value().to_string();
-        if !query.trim().is_empty() {
-            self.begin_search(query, 0, window, cx);
+    fn schedule_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = self.input.read(cx).value();
+        let query = input.trim();
+        if self.query.as_deref() != Some(query) {
+            // Cancel older searches and pagination as soon as the user edits the query.
+            self.clear_search();
+            if !query.is_empty() {
+                let timer = cx.background_executor().timer(GIF_SEARCH_DELAY);
+                let generation = self.generation;
+                self.search_delay = Some(cx.spawn_in(window, async move |picker, cx| {
+                    timer.await;
+                    let _ = picker.update_in(cx, |picker, window, cx| {
+                        if picker.generation == generation {
+                            picker.submit_query(window, cx);
+                        }
+                    });
+                }));
+            }
         }
+        cx.notify();
     }
 
-    fn begin_search(
-        &mut self,
-        query: String,
-        offset: u32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.download.is_some() {
+    fn submit_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_delay = None;
+        let input = self.input.read(cx);
+        let value = input.value();
+        let query = value.trim();
+        if self.download.is_some() || input.is_composing() || query.is_empty() {
             return;
         }
-        if offset == 0 {
-            self.generation = self.generation.wrapping_add(1);
-            self.results.clear();
-            self.selected = None;
-            self.displayed = None;
-            self.scroll = UniformListScrollHandle::new();
+        if self.query.as_deref() == Some(query) {
+            // An explicit submission can retry a failed initial search.
+            if self.search.is_some() || !self.results.is_empty() || self.error.is_none() {
+                return;
+            }
+        } else {
+            self.clear_search();
+            self.query = Some(query.to_owned());
         }
-        let generation = self.generation;
+        self.begin_search(0, window, cx);
+    }
+
+    fn clear_search(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.search_delay = None;
         self.search = None;
+        self.query = None;
+        self.next_offset = None;
+        self.results.clear();
+        self.previews = GridPreviews::default();
+        self.selected = None;
+        self.scroll = UniformListScrollHandle::new();
         self.error = None;
-        let work = self.service.search(query.clone(), offset);
+    }
+
+    fn begin_search(&mut self, offset: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(query) = self.query.clone() else {
+            return;
+        };
+        let generation = self.generation;
+        self.error = None;
+        let work = self.service.search(query, offset);
         self.search = Some(cx.spawn_in(window, async move |picker, cx| {
             let result = work.await;
             let _ = picker.update_in(cx, |picker, _, cx| {
@@ -203,7 +247,7 @@ impl GifPicker {
                         results,
                         next_offset,
                     }) => {
-                        picker.displayed = Some((query, next_offset.filter(|next| *next > offset)));
+                        picker.next_offset = next_offset.filter(|next| *next > offset);
                         picker.results.extend(results);
                         if picker.selected.is_none() {
                             picker.selected =
@@ -222,13 +266,8 @@ impl GifPicker {
         if self.search.is_some() || self.download.is_some() {
             return;
         }
-        if let Some((query, next)) = &mut self.displayed
-            && let Some(offset) = next.take()
-        {
-            // Consume the cursor before requesting it. An error is retried only
-            // when the user explicitly submits a search again.
-            let query = query.clone();
-            self.begin_search(query, offset, window, cx);
+        if let Some(offset) = self.next_offset.take() {
+            self.begin_search(offset, window, cx);
         }
     }
 
@@ -280,7 +319,7 @@ impl GifPicker {
                             })
                             .unwrap_or(false);
                         if staged {
-                            window.close_dialog(cx);
+                            picker.dismiss(window, cx);
                         } else {
                             picker.error = Some(GifError::Disabled);
                         }
@@ -293,11 +332,18 @@ impl GifPicker {
         cx.notify();
     }
 
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close(window, cx);
+        window.close_dialog(cx);
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.generation = self.generation.wrapping_add(1);
-        self.search = None;
+        // The dialog can remain mounted during its closing animation.
+        self.query_changes = None;
+        self.scope = None;
+        self.settings = None;
+        self.clear_search();
         self.download = None;
-        self.results.clear();
         let screen = self.screen.clone();
         let account = self.account.clone();
         let room_id = self.room_id.clone();
@@ -322,7 +368,7 @@ impl Render for GifPicker {
         let status = self.error.map(error_copy).or_else(|| {
             if self.search.is_some() && !has_results {
                 Some("Searching GIPHY…")
-            } else if self.displayed.is_some() && !has_results {
+            } else if self.query.is_some() && !has_results {
                 Some("No matching GIFs")
             } else {
                 None
@@ -335,8 +381,7 @@ impl Render for GifPicker {
                 if event.keystroke.key == "escape" {
                     window.prevent_default();
                     cx.stop_propagation();
-                    picker.close(window, cx);
-                    window.close_dialog(cx);
+                    picker.dismiss(window, cx);
                 }
             }))
             .flex()

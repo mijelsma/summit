@@ -8,7 +8,7 @@ struct FixtureGiphy {
     state: Cell<GifPreferences>,
     searches: RefCell<Vec<(String, u32)>>,
     downloads: Cell<usize>,
-    previews: Cell<usize>,
+    previews: RefCell<Vec<String>>,
 }
 
 impl GifIntegration for FixtureGiphy {
@@ -47,38 +47,47 @@ impl GifIntegration for FixtureGiphy {
                     next_offset: None,
                 });
             }
-            let titles = if offset == 0 {
-                vec![
-                    "Popcorn reaction",
-                    "Wave",
-                    "Surprise",
-                    "Smile",
-                    "Dance",
-                    "Cheers",
-                    "Laugh",
-                    "Hi",
-                ]
+            let (titles, next_offset) = if query == "cat" && offset == 0 {
+                ((1..=50).map(|i| format!("Cat {i}")).collect(), Some(50))
+            } else if query == "cat" {
+                (vec!["Cat 51".to_owned()], None)
+            } else if offset == 0 {
+                (
+                    [
+                        "Popcorn reaction",
+                        "Wave",
+                        "Surprise",
+                        "Smile",
+                        "Dance",
+                        "Cheers",
+                        "Laugh",
+                        "Hi",
+                    ]
+                    .map(str::to_owned)
+                    .to_vec(),
+                    Some(8),
+                )
             } else {
-                vec!["Second reaction"]
+                (vec!["Second reaction".to_owned()], None)
             };
             Ok(GifPage {
                 results: titles
                     .into_iter()
                     .map(|title| GifResult {
-                        title: title.into(),
+                        title,
                         credit: Some("Fixture artist".into()),
                         previews: vec!["https://i.giphy.com/fixture.gif".parse().unwrap()],
                         original: Some("https://i.giphy.com/fixture.gif".parse().unwrap()),
                     })
                     .collect(),
-                next_offset: (offset == 0).then_some(8),
+                next_offset,
             })
         })
     }
 
-    fn preview(&self, _: GifResult) -> GifFuture<Vec<u8>> {
+    fn preview(&self, result: GifResult) -> GifFuture<Vec<u8>> {
         assert!(self.state.get().available());
-        self.previews.set(self.previews.get() + 1);
+        self.previews.borrow_mut().push(result.title);
         Box::pin(async { Ok(animated_gif()) })
     }
 
@@ -212,7 +221,7 @@ fn gif_preferences_require_an_opt_in_and_key_and_allow_removing_it(cx: &mut Test
     })
     .unwrap();
     assert!(provider.searches.borrow().is_empty());
-    assert_eq!(provider.previews.get(), 0);
+    assert!(provider.previews.borrow().is_empty());
     assert_eq!(provider.downloads.get(), 0);
 }
 
@@ -409,5 +418,123 @@ fn searches_explicitly_and_retries_gif_delivery_with_the_same_matrix_transaction
     assert_eq!(
         provider.searches.borrow().last(),
         Some(&("popcorn".to_owned(), 8))
+    );
+}
+
+#[gpui_kit::test]
+fn debounces_gif_search_and_reuses_results_and_previews_while_scrolling(cx: &mut TestAppContext) {
+    let adapter =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let provider = Rc::new(FixtureGiphy::default());
+    provider.state.set(GifPreferences {
+        enabled: true,
+        has_key: true,
+    });
+    let window = open_restored_workspace_with_screen(cx, adapter, |services| services, {
+        let provider = provider.clone();
+        move |workspace, window, cx| workspace.with_gif_integration(provider, window, cx)
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("room", 0usize), cx);
+        window.render_frame(cx);
+        window.click("composer-gif-picker", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    for (letter, pause) in [("c", 250), ("a", 250), ("t", 499)] {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.input(letter, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(pause));
+        cx.run_until_parked();
+        assert!(provider.searches.borrow().is_empty());
+    }
+    cx.executor().advance_clock(Duration::from_millis(1));
+    cx.run_until_parked();
+    assert_eq!(
+        provider.searches.borrow().as_slice(),
+        [("cat".to_owned(), 0)]
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Cat 1 by Fixture artist");
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    for delta in [-620., 620.] {
+        cx.update_window(window, |_, window, cx| {
+            window.scroll(
+                "gif-results-grid",
+                gpui_kit::ScrollDelta::Pixels(point(px(0.), px(delta))),
+                cx,
+            );
+            window.render_frame(cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    assert_eq!(provider.searches.borrow().len(), 1);
+    assert_eq!(
+        provider
+            .previews
+            .borrow()
+            .iter()
+            .filter(|title| title.as_str() == "Cat 1")
+            .count(),
+        1
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Cat 1 by Fixture artist");
+        window.scroll(
+            "gif-results-grid",
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-2400.))),
+            cx,
+        );
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        provider.searches.borrow().as_slice(),
+        [("cat".to_owned(), 0), ("cat".to_owned(), 50)]
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Cat 50 by Fixture artist");
+        window.find_by_label("Cat 51 by Fixture artist");
+        let field = window
+            .find_by_label("Search GIPHY")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.within("gif-picker").click(field, cx);
+        // A completed query can be submitted again without using another request.
+        window.press("enter", cx);
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+            cx,
+        );
+        window.press("backspace", cx);
+        window.input("dog", cx);
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.executor().advance_clock(Duration::from_millis(550));
+    cx.run_until_parked();
+    assert_eq!(
+        provider.searches.borrow().as_slice(),
+        [("cat".to_owned(), 0), ("cat".to_owned(), 50)]
     );
 }
