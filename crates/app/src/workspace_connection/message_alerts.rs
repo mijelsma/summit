@@ -402,8 +402,12 @@ impl WorkspaceConnection {
             return false;
         }
         let failed_change = alerts.failed_change();
-        let reload = match alerts.current_read() {
-            Ok(mut preferences) => {
+        let is_opt_out = change == MessageAlertChange::Enabled(false);
+        // The adapter writes the independent opt-in record for an opt-out.
+        // A missing schedule readback cannot prevent that write or its retry.
+        let reload = match (!is_opt_out).then(|| alerts.current_read()) {
+            None => None,
+            Some(Ok(mut preferences)) => {
                 if failed_change.is_none()
                     && matches!(change, MessageAlertChange::PauseUntil { .. })
                     && (!preferences.enabled
@@ -419,10 +423,10 @@ impl WorkspaceConnection {
                 None
             }
             // A temporarily failed post-write readback must not block Retry.
-            Err(MessageAlertReadError::Unavailable) if failed_change == Some(change) => {
+            Some(Err(MessageAlertReadError::Unavailable)) if failed_change == Some(change) => {
                 Some(alerts.backend.load_preferences(account.clone()))
             }
-            Err(_) => return false,
+            Some(Err(_)) => return false,
         };
         let permission = matches!(change, MessageAlertChange::Enabled(true))
             .then(|| alerts.backend.request_permission());
@@ -446,13 +450,15 @@ impl WorkspaceConnection {
                     {
                         return None;
                     }
-                    // Browser storage can change while this task waits to run.
-                    let current = reloaded.unwrap_or_else(|| alerts.current_read());
-                    let Ok(mut preferences) = current else {
-                        return Some(Err(MessageAlertWriteOutcome::NotSaved(current)));
-                    };
-                    if !change.apply(&mut preferences) {
-                        return Some(Err(MessageAlertWriteOutcome::NotSaved(current)));
+                    if !is_opt_out {
+                        // Browser storage can change while this task waits to run.
+                        let current = reloaded.unwrap_or_else(|| alerts.current_read());
+                        if !current
+                            .ok()
+                            .is_some_and(|mut prefs| change.apply(&mut prefs))
+                        {
+                            return Some(Err(MessageAlertWriteOutcome::NotSaved(current)));
+                        }
                     }
                     let backend = alerts.backend.clone();
                     let write = backend.save_preference(account.clone(), change);
@@ -705,21 +711,28 @@ impl WorkspaceConnection {
                     }
                 })
             });
-        let disable = (enabled && (resume || failed_change.is_some())).then(|| {
-            Button::new("disable-message-alerts")
-                .outline()
-                .label("Turn off alerts")
-                .disabled(working)
-                .on_click(move |_, _, cx| {
-                    stop.update(cx, |connection, cx| {
-                        connection.change_message_alerts(
-                            &stop_account,
-                            MessageAlertChange::Enabled(false),
-                            cx,
-                        );
+        let retry_opt_out = matches!(
+            alerts.failure,
+            Some(MessageAlertChangeFailure::OptOutFailedWithConflictedPause(
+                _
+            ))
+        );
+        let disable =
+            (retry_opt_out || (enabled && (resume || failed_change.is_some()))).then(|| {
+                Button::new("disable-message-alerts")
+                    .outline()
+                    .label("Turn off alerts")
+                    .disabled(working)
+                    .on_click(move |_, _, cx| {
+                        stop.update(cx, |connection, cx| {
+                            connection.change_message_alerts(
+                                &stop_account,
+                                MessageAlertChange::Enabled(false),
+                                cx,
+                            );
+                        })
                     })
-                })
-        });
+            });
         div()
             .id("message-alert-settings")
             .test_support()

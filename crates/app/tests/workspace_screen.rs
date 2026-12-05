@@ -8081,6 +8081,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     .unwrap();
     cx.run_until_parked();
     backend.fail_next_save.set(true);
+    backend.fail_next_load.set(true);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("disable-message-alerts", cx);
@@ -8096,6 +8097,17 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         assert_eq!(
             window.find("toggle-message-alerts").label(),
             Some("Discard unsaved pause")
+        );
+        window.click("disable-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!backend.preferences.borrow()[&first].enabled);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("toggle-message-alerts").label(),
+            Some("Enable alerts")
         );
         window.click("toggle-message-alerts", cx);
         window.press("escape", cx);
@@ -8300,7 +8312,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     assert!(!backend.preferences.borrow()[&first].enabled);
     assert!(backend.preferences.borrow()[&second].enabled);
     assert!(backend.preferences.borrow()[&second].paused_until.is_none());
-    assert_eq!(backend.requests.get(), 3);
+    assert_eq!(backend.requests.get(), 4);
 
     backend
         .refreshed_permission
