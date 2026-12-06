@@ -84,17 +84,10 @@ pub(super) fn home(palette: Palette) -> Div {
         .flex()
         .flex_col()
         .gap(px(space::XL))
-        .child(
-            section("Channel organization")
-                .child(checks(&[(
-                    "home-channel-tips",
-                    "Show suggestions in new channels",
-                )]))
-                .child(hint(
-                    "Your channel list follows your Matrix Spaces.",
-                    palette,
-                )),
-        )
+        .child(section("Channel organization").child(checks(&[(
+            "home-channel-tips",
+            "Show suggestions in new channels",
+        )])))
         .child(divider(palette))
         .child(section("Show activity").child(checks(&[(
             "home-unread-dot",
