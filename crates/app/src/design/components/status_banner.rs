@@ -110,6 +110,12 @@ pub fn status_banner(
             "!",
             "Couldn’t update the pinned messages",
         ),
+        WorkspaceStatus::BookmarkSaveFailed => (
+            palette.danger_soft,
+            palette.danger,
+            "!",
+            "Couldn’t update the bookmarks",
+        ),
         WorkspaceStatus::UpdateAvailable => (
             palette.accent_soft,
             palette.accent,
@@ -129,7 +135,8 @@ pub fn status_banner(
                 | WorkspaceStatus::MessageLinkFailed
                 | WorkspaceStatus::SavingMessagePin
                 | WorkspaceStatus::MessagePinDenied
-                | WorkspaceStatus::MessagePinFailed => true,
+                | WorkspaceStatus::MessagePinFailed
+                | WorkspaceStatus::BookmarkSaveFailed => true,
                 #[cfg(target_arch = "wasm32")]
                 WorkspaceStatus::MessageLinkReady => true,
                 _ => false,

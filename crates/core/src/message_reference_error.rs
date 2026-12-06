@@ -1,5 +1,5 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PinnedMessageError {
+pub enum MessageReferenceError {
     Unavailable,
     Deleted,
     MissingKeys,

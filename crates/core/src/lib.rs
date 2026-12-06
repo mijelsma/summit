@@ -31,6 +31,7 @@ mod attachment_kind;
 mod authenticated_account;
 mod channel_creation_error;
 mod channel_join_error;
+mod conversation_bookmark_store;
 mod conversation_draft;
 mod conversation_draft_store;
 mod conversation_drafts;
@@ -97,6 +98,8 @@ mod message_permalink_error;
 mod pending_notification_pause;
 pub use message_permalink_error::MessagePermalinkError;
 mod message_reaction;
+mod message_reference_error;
+mod message_reference_source;
 mod message_timestamp;
 mod navigation_preference_store;
 mod navigation_preferences;
@@ -111,7 +114,6 @@ mod password_authenticator;
 mod password_sign_in_error;
 mod password_sign_in_request;
 mod pin_change_error;
-mod pinned_message_error;
 mod presence_availability;
 mod presence_error;
 mod presence_snapshot;
@@ -192,6 +194,9 @@ pub use attachment_kind::AttachmentKind;
 pub use authenticated_account::AuthenticatedAccount;
 pub use channel_creation_error::ChannelCreationError;
 pub use channel_join_error::ChannelJoinError;
+pub use conversation_bookmark_store::{
+    BookmarkStorageError, BookmarkStorageFuture, ConversationBookmarkStore,
+};
 pub use conversation_draft::ConversationDraft;
 pub use conversation_draft_store::{ConversationDraftStore, LoadDraftFuture, SaveDraftFuture};
 pub use conversation_drafts::ConversationDrafts;
@@ -259,6 +264,8 @@ pub use message_alert_sound::MessageAlertSound;
 pub use message_edit::MessageEdit;
 pub use message_mention::MessageMention;
 pub use message_reaction::MessageReaction;
+pub use message_reference_error::MessageReferenceError;
+pub use message_reference_source::MessageReferenceSource;
 pub use message_timestamp::MessageTimestamp;
 pub use navigation_preference_store::{NavigationPreferenceFuture, NavigationPreferenceStore};
 pub use navigation_preferences::NavigationPreferences;
@@ -274,7 +281,6 @@ pub use password_sign_in_error::PasswordSignInError;
 pub use password_sign_in_request::PasswordSignInRequest;
 pub use pending_notification_pause::PendingNotificationPause;
 pub use pin_change_error::PinChangeError;
-pub use pinned_message_error::PinnedMessageError;
 pub use presence_availability::PresenceAvailability;
 pub use presence_error::PresenceError;
 pub use presence_snapshot::PresenceSnapshot;
@@ -293,10 +299,10 @@ pub use room::Room;
 pub use room_access::{
     ChannelCreationFuture, ChannelJoinFuture, DirectChatFuture, DownloadAttachmentFuture,
     EditMessageFuture, GroupCreationFuture, InvitationFuture, MarkRoomReadFuture,
-    MessagePermalinkFuture, PinChangeFuture, PinnedMessages, PinnedMessagesFuture, ReactionFuture,
-    RedactMessageFuture, RoomAccess, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryFuture,
-    RoomMentionTargetsFuture, RoomSyncFuture, SendAttachmentFuture, SendTextFuture,
-    TypingNoticeFuture,
+    MessagePermalinkFuture, PinChangeFuture, ReactionFuture, RedactMessageFuture,
+    ReferencedMessages, ReferencedMessagesFuture, RoomAccess, RoomDirectoryFuture,
+    RoomFavoriteFuture, RoomHistoryFuture, RoomMentionTargetsFuture, RoomSyncFuture,
+    SendAttachmentFuture, SendTextFuture, TypingNoticeFuture,
 };
 pub use room_directory::RoomDirectory;
 pub use room_directory_error::RoomDirectoryError;

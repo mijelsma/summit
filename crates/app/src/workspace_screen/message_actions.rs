@@ -189,6 +189,8 @@ impl WorkspaceScreen {
             .selected_room()
             .filter(|room| room.can_manage_pins() && message.id.starts_with('$'))
             .map(|room| room.pinned_event_ids().contains(&message.id));
+        let bookmark = self.bookmark_state(&target.message_id);
+        let bookmark_pending = self.bookmarks.pending();
         let pin_pending = self.pin_change_pending();
         let screen = cx.weak_entity();
         let label = "Message actions";
@@ -229,6 +231,24 @@ impl WorkspaceScreen {
                         });
                     });
                 }));
+            }
+            if let Some(bookmarked) = bookmark {
+                let target = target.clone();
+                let screen = screen.clone();
+                let label = if bookmarked {
+                    "Remove bookmark"
+                } else {
+                    "Bookmark message"
+                };
+                menu = menu.item(
+                    PopupMenuItem::new(label)
+                        .disabled(bookmark_pending)
+                        .on_click(move |_, _, cx| {
+                            let _ = screen.update(cx, |screen, cx| {
+                                screen.set_message_bookmarked(target.clone(), !bookmarked, cx)
+                            });
+                        }),
+                );
             }
             if target.message_id.starts_with('$') {
                 let target = target.clone();

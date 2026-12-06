@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
 use matrix_workspace_core::{
-    AccountDevices, AccountDirectory, AccountPresence, AccountProfile, ConversationDraftStore,
-    DeviceVerifier, EncryptionRecovery, LocalMatrixData, MemberAvatars, MessageAlertBackend,
-    PasswordAuthenticator, RoomAccess, RoomNotificationRules, SessionRestorer, SessionSignOut,
-    SsoAuthenticator,
+    AccountDevices, AccountDirectory, AccountPresence, AccountProfile, ConversationBookmarkStore,
+    ConversationDraftStore, DeviceVerifier, EncryptionRecovery, LocalMatrixData, MemberAvatars,
+    MessageAlertBackend, PasswordAuthenticator, RoomAccess, RoomNotificationRules, SessionRestorer,
+    SessionSignOut, SsoAuthenticator,
 };
 
 /// Application ports used by the account-session area of the workspace.
@@ -23,6 +23,7 @@ pub struct AccountSessionServices {
     pub(crate) room_notification_rules: Option<Rc<dyn RoomNotificationRules>>,
     pub(crate) devices: Option<Rc<dyn AccountDevices>>,
     pub(crate) device_verifier: Option<Rc<dyn DeviceVerifier>>,
+    pub(crate) bookmark_store: Option<Rc<dyn ConversationBookmarkStore>>,
     pub(crate) draft_store: Option<Rc<dyn ConversationDraftStore>>,
     pub(crate) message_alerts: Option<Rc<dyn MessageAlertBackend>>,
 }
@@ -51,6 +52,7 @@ impl AccountSessionServices {
             room_notification_rules: None,
             devices: None,
             device_verifier: None,
+            bookmark_store: None,
             draft_store: None,
             message_alerts: None,
         }
@@ -93,6 +95,11 @@ impl AccountSessionServices {
 
     pub fn with_device_verifier(mut self, verifier: Rc<dyn DeviceVerifier>) -> Self {
         self.device_verifier = Some(verifier);
+        self
+    }
+
+    pub fn with_bookmark_store(mut self, store: Rc<dyn ConversationBookmarkStore>) -> Self {
+        self.bookmark_store = Some(store);
         self
     }
 

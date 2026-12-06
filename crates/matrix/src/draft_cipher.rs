@@ -4,17 +4,13 @@ use chacha20poly1305::{
 };
 use hkdf::Hkdf;
 use matrix_workspace_core::{ConversationDraft, DraftStorageError as DraftError};
-use sha2::{Digest as _, Sha256};
+use sha2::Sha256;
 use zeroize::Zeroizing;
 
 const VERSION: u8 = 1;
 const NONCE_SIZE: usize = 24;
 const DRAFT_BYTES_LIMIT: usize = 64 * 1024;
 pub(crate) const SEALED_DRAFT_LIMIT: usize = 1 + NONCE_SIZE + DRAFT_BYTES_LIMIT + 16;
-
-pub(crate) fn draft_room_key(room_id: &str) -> String {
-    hex::encode(Sha256::digest(room_id.as_bytes()))
-}
 
 pub(crate) fn seal_draft(
     store_key: &str,

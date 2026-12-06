@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use matrix_workspace_core::PinnedMessageError;
+use matrix_workspace_core::MessageReferenceError;
 
 use super::*;
 
@@ -48,7 +48,7 @@ fn pinned_messages_follow_sync_and_preserve_the_draft_when_revealed(cx: &mut Tes
                         "Older pinned message",
                     )),
                 ),
-                ("$locked".into(), Err(PinnedMessageError::MissingKeys)),
+                ("$locked".into(), Err(MessageReferenceError::MissingKeys)),
             ]))
         }),
     ));
@@ -195,7 +195,7 @@ fn pins_fetch_in_pages_and_retry_only_the_failed_rows(cx: &mut TestAppContext) {
         room_requests([Box::pin(
             async move { Ok(vec![joined_channel().with_pinned_event_ids(ids)]) },
         ) as FixtureRoomListFuture]);
-    let responses: [(Vec<String>, PinnedMessagesFuture); 3] = [
+    let responses: [(Vec<String>, ReferencedMessagesFuture); 3] = [
         (
             first_page,
             Box::pin(async move {
@@ -203,9 +203,9 @@ fn pins_fetch_in_pages_and_retry_only_the_failed_rows(cx: &mut TestAppContext) {
                     .into_iter()
                     .map(|id| {
                         let error = if id == "$pin-0" {
-                            PinnedMessageError::RequestFailed
+                            MessageReferenceError::RequestFailed
                         } else {
-                            PinnedMessageError::Unavailable
+                            MessageReferenceError::Unavailable
                         };
                         (id, Err(error))
                     })
@@ -231,7 +231,7 @@ fn pins_fetch_in_pages_and_retry_only_the_failed_rows(cx: &mut TestAppContext) {
             Box::pin(async {
                 Ok(BTreeMap::from([(
                     "$pin-12".into(),
-                    Err(PinnedMessageError::Unavailable),
+                    Err(MessageReferenceError::Unavailable),
                 )]))
             }),
         ),
@@ -298,7 +298,7 @@ fn edits_message_pins_and_preserves_a_draft_while_sync_confirms_changes(cx: &mut
         Box::pin(async {
             Ok(BTreeMap::from([(
                 "$locked".into(),
-                Err(PinnedMessageError::MissingKeys),
+                Err(MessageReferenceError::MissingKeys),
             )]))
         }),
     ));

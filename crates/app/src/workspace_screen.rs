@@ -4,12 +4,13 @@ mod attachment_preview;
 mod attachment_thumbnail;
 mod composer_emoji;
 mod composer_mentions;
+mod conversation_bookmarks;
 mod conversation_dialog;
 mod conversation_favorites;
 mod conversation_finder;
 mod conversation_message_search;
 mod conversation_notifications;
-mod conversation_pins;
+mod conversation_references;
 mod conversation_search_index;
 mod conversation_shared_items;
 mod direct_message_filter;
@@ -115,7 +116,9 @@ pub struct WorkspaceScreen {
     sidebar_destination: SidebarDestination,
     direct_message_filter: DirectMessageFilter,
     conversation_view: ConversationView,
-    conversation_pins: conversation_pins::ConversationPins,
+    conversation_references: conversation_references::ConversationReferences,
+    bookmark_store: Option<Rc<dyn matrix_workspace_core::ConversationBookmarkStore>>,
+    bookmarks: conversation_bookmarks::ConversationBookmarks,
     message_link_copy: message_link_copy::MessageLinkCopy,
     message_pin_change: message_pin_change::MessagePinChange,
     shared_items: conversation_shared_items::SharedItemsView,
@@ -153,6 +156,7 @@ impl WorkspaceScreen {
         let member_avatars = account_session_services.member_avatars.take();
         let notification_rules = account_session_services.room_notification_rules.take();
         let draft_store = account_session_services.draft_store.take();
+        let bookmark_store = account_session_services.bookmark_store.take();
         let connection = cx.new(|cx| {
             WorkspaceConnection::new(homeserver_discovery, account_session_services, window, cx)
         });
@@ -174,7 +178,7 @@ impl WorkspaceScreen {
         } else {
             presentation
         };
-        Self::build(
+        let mut screen = Self::build(
             presentation,
             Some(connection),
             live_rooms,
@@ -182,7 +186,9 @@ impl WorkspaceScreen {
             appearance_store,
             window,
             cx,
-        )
+        );
+        screen.bookmark_store = bookmark_store;
+        screen
     }
 
     pub fn with_gif_integration(
@@ -352,7 +358,9 @@ impl WorkspaceScreen {
             sidebar_destination: SidebarDestination::Home,
             direct_message_filter: DirectMessageFilter::new(cx),
             conversation_view: ConversationView::Messages,
-            conversation_pins: Default::default(),
+            conversation_references: Default::default(),
+            bookmark_store: None,
+            bookmarks: Default::default(),
             message_link_copy: Default::default(),
             message_pin_change: Default::default(),
             shared_items: Default::default(),
@@ -399,6 +407,8 @@ impl WorkspaceScreen {
             return;
         }
         self.pending_message_reveal = None;
+        self.bookmarks = Default::default();
+        self.load_bookmarks(cx);
         self.message_link_copy = Default::default();
         self.message_pin_change = Default::default();
         if let Some(live) = &mut self.live_rooms {
@@ -445,19 +455,23 @@ impl WorkspaceScreen {
             return;
         }
         self.conversation_view = view;
-        self.conversation_pins = Default::default();
+        self.conversation_references = Default::default();
         match view {
             ConversationView::Messages => self.schedule_read_to_bottom(window, cx),
             ConversationView::Details
             | ConversationView::FilesAndLinks
-            | ConversationView::Pins => {
+            | ConversationView::Pins
+            | ConversationView::Bookmarks => {
                 self.stop_editor_typing();
                 if let Some(live) = &mut self.live_rooms {
                     live.mention_picker = None;
                 }
             }
         }
-        self.refresh_pinned_messages(cx);
+        if view == ConversationView::Bookmarks {
+            self.load_bookmarks(cx);
+        }
+        self.refresh_message_references(cx);
         cx.notify();
     }
 
@@ -923,6 +937,7 @@ impl Render for WorkspaceScreen {
             let screen = cx.weak_entity();
             conversation_view.tabs(
                 timeline_width < px(dimension::CONVERSATION_TAB_LABELS_WIDTH),
+                self.bookmark_store.is_some() && self.current_live_rooms(cx).is_some(),
                 palette,
                 move |view, _, window, cx| {
                     let _ = screen.update(cx, |screen, cx| {
@@ -1103,6 +1118,7 @@ impl Render for WorkspaceScreen {
                     )
                     .children(self.message_link_notice(palette, cx))
                     .children(self.message_pin_notice(palette, cx))
+                    .children(self.bookmark_notice(palette, cx))
                     .child(
                         div()
                             .id("conversation-view-panel")
@@ -1137,27 +1153,30 @@ impl Render for WorkspaceScreen {
                                         cx,
                                     )
                                 }
-                                Some(room) if conversation_view == ConversationView::Pins => self
-                                    .render_pinned_messages(
-                                        &room,
-                                        is_narrow,
-                                        timeline_width,
-                                        palette,
-                                        cx,
-                                    ),
                                 Some(room) => {
-                                    if let Some(reveal) = reveal {
-                                        self.apply_message_reveal(reveal, cx);
+                                    if let Some(source) = conversation_view.reference_source() {
+                                        self.render_message_references(
+                                            &room,
+                                            source,
+                                            is_narrow,
+                                            timeline_width,
+                                            palette,
+                                            cx,
+                                        )
+                                    } else {
+                                        if let Some(reveal) = reveal {
+                                            self.apply_message_reveal(reveal, cx);
+                                        }
+                                        self.render_conversation_messages(
+                                            &room,
+                                            is_narrow,
+                                            timeline_width,
+                                            palette,
+                                            window,
+                                            cx,
+                                        )
+                                        .into_any_element()
                                     }
-                                    self.render_conversation_messages(
-                                        &room,
-                                        is_narrow,
-                                        timeline_width,
-                                        palette,
-                                        window,
-                                        cx,
-                                    )
-                                    .into_any_element()
                                 }
                                 None => workspace_empty_state(
                                     match welcome_sign_in {

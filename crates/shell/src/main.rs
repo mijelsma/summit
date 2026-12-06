@@ -141,6 +141,7 @@ fn run(launch: LaunchOptions) {
                             .with_devices(account_session.clone())
                             .with_device_verifier(account_session.clone())
                             .with_draft_store(account_session.clone())
+                            .with_bookmark_store(account_session.clone())
                             .with_account_directory(account_session);
                             #[cfg(target_family = "wasm")]
                             let services = services.with_message_alerts(Rc::new(

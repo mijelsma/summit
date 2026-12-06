@@ -18,6 +18,7 @@ pub enum WorkspaceStatus {
     SavingMessagePin,
     MessagePinDenied,
     MessagePinFailed,
+    BookmarkSaveFailed,
 }
 
 impl WorkspaceStatus {

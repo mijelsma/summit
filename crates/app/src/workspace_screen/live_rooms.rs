@@ -226,7 +226,8 @@ impl WorkspaceScreen {
         self.workspace.replace_rooms(Vec::new());
         self.new_message = None;
         self.conversation_view = Default::default();
-        self.conversation_pins = Default::default();
+        self.conversation_references = Default::default();
+        self.bookmarks = Default::default();
         self.message_link_copy = Default::default();
         self.message_pin_change = Default::default();
         self.shared_items = Default::default();
@@ -386,7 +387,8 @@ impl WorkspaceScreen {
             self.space_navigation.reconcile(directory.spaces);
             if let Some(room_id) = removed_selection {
                 self.conversation_view = Default::default();
-                self.conversation_pins = Default::default();
+                self.conversation_references = Default::default();
+                self.bookmarks = Default::default();
                 self.message_link_copy = Default::default();
                 self.message_pin_change = Default::default();
                 live.history.clear();
@@ -483,8 +485,7 @@ impl WorkspaceScreen {
         {
             changed |= live.typing.update_peers(update, account, window, cx);
         }
-        let pin_messages_changed = self.conversation_view
-            == crate::design::components::ConversationView::Pins
+        let reference_messages_changed = self.conversation_view.reference_source().is_some()
             && self.workspace.selected_room().is_some_and(|room| {
                 timelines.iter().any(|update| {
                     update.room_id == room.id
@@ -492,7 +493,7 @@ impl WorkspaceScreen {
                             || !update.timeline.redactions.is_empty())
                 })
             });
-        changed |= pin_messages_changed;
+        changed |= reference_messages_changed;
         if let Some(room) = self.workspace.selected_room()
             && let Some(update) = timelines
                 .into_iter()
@@ -510,8 +511,8 @@ impl WorkspaceScreen {
             }
             changed = true;
         }
-        if directory_changed || pins_changed || pin_messages_changed {
-            self.refresh_pinned_messages(cx);
+        if directory_changed || pins_changed || reference_messages_changed {
+            self.refresh_message_references(cx);
         }
         if changed {
             cx.notify();
