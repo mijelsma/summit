@@ -19,6 +19,13 @@ pub enum MessageAlertChange {
 }
 
 impl MessageAlertChange {
+    pub fn changes_schedule(self) -> bool {
+        matches!(
+            self,
+            Self::PauseUntil { .. } | Self::ResumePause(_) | Self::WorkingHours(_)
+        )
+    }
+
     /// Returns false if the stored pause conflicts with the requested action.
     pub fn apply(self, preferences: &mut MessageAlertPreferences) -> bool {
         match self {
@@ -54,6 +61,28 @@ impl MessageAlertChange {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identifies_writes_to_the_notification_schedule() {
+        assert!(
+            MessageAlertChange::PauseUntil {
+                requested_at: 100,
+                deadline: 200
+            }
+            .changes_schedule()
+        );
+        assert!(MessageAlertChange::ResumePause(200).changes_schedule());
+        assert!(MessageAlertChange::WorkingHours(None).changes_schedule());
+        assert!(!MessageAlertChange::Enabled(false).changes_schedule());
+        assert!(!MessageAlertChange::ShowPreview(true).changes_schedule());
+        assert!(
+            !MessageAlertChange::Sound(
+                NotificationSoundEvent::NewMessage,
+                MessageAlertSound::Silent
+            )
+            .changes_schedule()
+        );
+    }
 
     #[test]
     fn a_new_pause_preserves_an_active_pause_and_can_replace_an_expired_one() {

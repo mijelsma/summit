@@ -84,13 +84,14 @@ impl MessageAlertBackend for BrowserMessageAlerts {
                     )
                 })
             };
-            if matches!(change, MessageAlertChange::Enabled(_)) {
+            if !change.changes_schedule() {
                 return save();
             }
-            match BrowserStorageLocks::available() {
-                Some(locks) => locks.write(&key, save).await.unwrap_or(false),
-                None => save(),
-            }
+            // Validate and write schedules under the same cross-tab lock.
+            let Some(locks) = BrowserStorageLocks::available() else {
+                return false;
+            };
+            locks.write(&key, save).await.unwrap_or(false)
         })
     }
 
