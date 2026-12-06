@@ -67,6 +67,31 @@ pub fn status_banner(
             "♪",
             "Incoming Matrix call",
         ),
+        WorkspaceStatus::CopyingMessageLink => (
+            palette.accent_soft,
+            palette.accent,
+            "↻",
+            "Copying message link…",
+        ),
+        #[cfg(target_arch = "wasm32")]
+        WorkspaceStatus::MessageLinkReady => (
+            palette.accent_soft,
+            palette.accent,
+            "↗",
+            "Message link ready",
+        ),
+        WorkspaceStatus::MessageLinkCopied => (
+            palette.accent_soft,
+            palette.accent,
+            "✓",
+            "Message link copied",
+        ),
+        WorkspaceStatus::MessageLinkFailed => (
+            palette.danger_soft,
+            palette.danger,
+            "!",
+            "Couldn’t copy the message link",
+        ),
         WorkspaceStatus::UpdateAvailable => (
             palette.accent_soft,
             palette.accent,
@@ -78,9 +103,18 @@ pub fn status_banner(
     div()
         .id(("status-banner", kind as usize))
         .test_support()
-        .when(kind == WorkspaceStatus::IncomingCall, |banner| {
-            banner.role(Role::Status).aria_label(label)
-        })
+        .when(
+            match kind {
+                WorkspaceStatus::IncomingCall
+                | WorkspaceStatus::CopyingMessageLink
+                | WorkspaceStatus::MessageLinkCopied
+                | WorkspaceStatus::MessageLinkFailed => true,
+                #[cfg(target_arch = "wasm32")]
+                WorkspaceStatus::MessageLinkReady => true,
+                _ => false,
+            },
+            |banner| banner.role(Role::Status).aria_label(label),
+        )
         .min_h(px(32.))
         .when(action.is_some(), |banner| {
             banner.py(px(space::XS)).flex_wrap()

@@ -43,13 +43,13 @@ use matrix_workspace_core::{
     MarkRoomReadFuture, MatrixDataSource, MatrixSpace, MemberAvatar, MemberAvatars, Message,
     MessageAlertBackend, MessageAlertChange, MessageAlertFuture, MessageAlertPermission,
     MessageAlertPreferences, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, MessageEdit, MessageMention, MessageReaction, NotificationDock,
-    OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction,
-    OutgoingText, PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture,
-    PinnedMessagesFuture, ProfileError, ProfilePicture, ProfilePictureEdit, ReactionError,
-    ReactionFuture, RedactMessageError, RedactMessageFuture, RemoteSignOutStatus,
-    RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess, RoomDirectory,
-    RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError,
+    MessageAlertScheduleField, MessageEdit, MessageMention, MessagePermalinkFuture,
+    MessageReaction, NotificationDock, OutgoingAttachment, OutgoingMessageEdit,
+    OutgoingMessageRedaction, OutgoingReaction, OutgoingText, PasswordAuthenticator,
+    PasswordSignInError, PasswordSignInFuture, PinnedMessagesFuture, ProfileError, ProfilePicture,
+    ProfilePictureEdit, ReactionError, ReactionFuture, RedactMessageError, RedactMessageFuture,
+    RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess,
+    RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError,
     RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
     RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
     RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
@@ -67,6 +67,9 @@ mod favorites;
 
 #[path = "workspace_screen/shared_items.rs"]
 mod shared_items;
+
+#[path = "workspace_screen/message_links.rs"]
+mod message_links;
 
 #[path = "workspace_screen/pins.rs"]
 mod pins;
@@ -5313,7 +5316,6 @@ fn emoji_reactions_group_peers_retry_and_remove_only_the_active_accounts_event(
             window.find(reaction_id.clone()).label(),
             Some("✅ · 1 · Add your reaction · Bob Chen")
         );
-        assert!(window.try_find("message-actions-$post").is_none());
         let body = window.find(("message-content", 0usize)).bounds();
         window.hover(("message-content", 0usize), cx);
         window.render_frame(cx);
@@ -5445,7 +5447,6 @@ fn replies_keep_their_draft_context_and_jump_to_the_original_message(cx: &mut Te
         .unwrap();
     cx.run_until_parked();
     let reference = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
-        assert!(window.try_find("message-actions-$peer").is_none());
         window.click("message-reply-$peer", cx);
     };
     cx.update_window(window, |_, window, cx| reference(window, cx))
@@ -12089,6 +12090,8 @@ struct RoomRequests {
     reacted: RefCell<Vec<OutgoingReaction>>,
     sent: RefCell<Vec<OutgoingText>>,
     updates: RefCell<VecDeque<RoomSyncFuture>>,
+    message_permalink_requests:
+        RefCell<VecDeque<(&'static str, &'static str, MessagePermalinkFuture)>>,
     pin_requests: RefCell<VecDeque<(Vec<String>, PinnedMessagesFuture)>>,
     favorites: RefCell<VecDeque<(&'static str, bool, RoomFavoriteFuture)>>,
     read_receipts: RefCell<VecDeque<MarkRoomReadFuture>>,
@@ -12110,6 +12113,23 @@ struct RoomRequests {
 }
 
 impl RoomAccess for RoomRequests {
+    fn message_permalink(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        event_id: String,
+    ) -> MessagePermalinkFuture {
+        assert!(self.expected_accounts.borrow().contains(&account));
+        let (expected_room, expected_event, result) = self
+            .message_permalink_requests
+            .borrow_mut()
+            .pop_front()
+            .expect("expected a message permalink request");
+        assert_eq!(room_id, expected_room);
+        assert_eq!(event_id, expected_event);
+        result
+    }
+
     fn load_pinned_messages(
         &self,
         account: AuthenticatedAccount,
@@ -12380,6 +12400,7 @@ fn room_requests(requests: impl IntoIterator<Item = FixtureRoomListFuture>) -> R
         reacted: RefCell::default(),
         sent: RefCell::default(),
         updates: RefCell::default(),
+        message_permalink_requests: RefCell::default(),
         pin_requests: RefCell::default(),
         favorites: RefCell::default(),
         read_receipts: RefCell::default(),

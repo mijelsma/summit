@@ -28,6 +28,7 @@ mod matrix_data_source;
 mod matrix_homeserver_discovery;
 mod matrix_timestamp;
 mod message_authors;
+mod message_permalink;
 #[cfg(not(target_family = "wasm"))]
 mod native_session_persistence;
 mod persistent_client;

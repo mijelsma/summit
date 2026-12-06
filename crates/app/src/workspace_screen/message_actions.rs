@@ -158,8 +158,12 @@ impl WorkspaceScreen {
             }))
             .into_any_element(),
         );
-        if let Some(target) = target.filter(|target| target.account.user_id() == message.sender) {
-            buttons.push(self.own_message_menu(target, message, size, cx));
+        if let Some(target) = target {
+            let owned = target.account.user_id() == message.sender;
+            let copyable = message.id.starts_with('$');
+            if owned || copyable {
+                buttons.push(self.message_menu(target, message, owned, size, cx));
+            }
         }
         Some(
             MessageActionBar {
@@ -171,10 +175,11 @@ impl WorkspaceScreen {
         )
     }
 
-    fn own_message_menu(
+    fn message_menu(
         &self,
         target: MessageActionTarget,
         message: &Message,
+        owned: bool,
         size: Pixels,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -193,7 +198,7 @@ impl WorkspaceScreen {
                 ("Edit message", MessageAction::Edit),
                 ("Delete message", MessageAction::Delete),
             ] {
-                if matches!(action, MessageAction::Edit) && !editable {
+                if !owned || (matches!(action, MessageAction::Edit) && !editable) {
                     continue;
                 }
                 let target = target.clone();
@@ -218,6 +223,17 @@ impl WorkspaceScreen {
                         });
                     });
                 }));
+            }
+            if target.message_id.starts_with('$') {
+                let target = target.clone();
+                let screen = screen.clone();
+                menu = menu.item(PopupMenuItem::new("Copy message link").on_click(
+                    move |_, _, cx| {
+                        let _ = screen.update(cx, |screen, cx| {
+                            screen.copy_message_link(target.clone(), cx)
+                        });
+                    },
+                ));
             }
             menu.accessibility_label(label)
         })

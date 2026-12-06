@@ -227,6 +227,7 @@ impl WorkspaceScreen {
         self.new_message = None;
         self.conversation_view = Default::default();
         self.conversation_pins = Default::default();
+        self.message_link_copy = Default::default();
         self.shared_items = Default::default();
         self.composer_reply_to = None;
         self.drafts = ConversationDrafts::default();
@@ -385,6 +386,7 @@ impl WorkspaceScreen {
             if let Some(room_id) = removed_selection {
                 self.conversation_view = Default::default();
                 self.conversation_pins = Default::default();
+                self.message_link_copy = Default::default();
                 live.history.clear();
                 live.mention_picker = None;
                 live.clear_attachment_transfers();

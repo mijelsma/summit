@@ -3,16 +3,18 @@ use std::{collections::BTreeMap, future::Future, pin::Pin};
 use crate::{
     AuthenticatedAccount, ChannelCreationError, ChannelJoinError, DirectChatError,
     DownloadAttachmentError, EditMessageError, GroupCreationError, InvitationError,
-    InvitationResponse, MarkRoomReadError, Message, MessageEdit, MessageReaction,
-    OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction,
-    OutgoingText, PinnedMessageError, ReactionError, RedactMessageError, Room, RoomDirectory,
-    RoomDirectoryError, RoomFavoriteError, RoomHistoryError, RoomHistoryPage, RoomHistoryRequest,
-    RoomMentionTargets, RoomMentionTargetsError, RoomSyncBatch, RoomSyncError, SendAttachmentError,
-    SendTextError, TypingNoticeError,
+    InvitationResponse, MarkRoomReadError, Message, MessageEdit, MessagePermalinkError,
+    MessageReaction, OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction,
+    OutgoingReaction, OutgoingText, PinnedMessageError, ReactionError, RedactMessageError, Room,
+    RoomDirectory, RoomDirectoryError, RoomFavoriteError, RoomHistoryError, RoomHistoryPage,
+    RoomHistoryRequest, RoomMentionTargets, RoomMentionTargetsError, RoomSyncBatch, RoomSyncError,
+    SendAttachmentError, SendTextError, TypingNoticeError,
 };
 
 pub type RoomDirectoryFuture =
     Pin<Box<dyn Future<Output = Result<RoomDirectory, RoomDirectoryError>>>>;
+pub type MessagePermalinkFuture =
+    Pin<Box<dyn Future<Output = Result<String, MessagePermalinkError>>>>;
 pub type PinnedMessages = BTreeMap<String, Result<Message, PinnedMessageError>>;
 pub type PinnedMessagesFuture =
     Pin<Box<dyn Future<Output = Result<PinnedMessages, PinnedMessageError>>>>;
@@ -57,6 +59,13 @@ pub trait RoomAccess {
         room_id: String,
         request: RoomHistoryRequest,
     ) -> RoomHistoryFuture;
+
+    fn message_permalink(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        event_id: String,
+    ) -> MessagePermalinkFuture;
 
     fn load_pinned_messages(
         &self,
