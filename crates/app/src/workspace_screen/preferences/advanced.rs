@@ -82,17 +82,21 @@ pub(super) fn advanced(palette: Palette) -> Div {
                     "Choose a location for each download",
                     !cfg!(target_family = "wasm"),
                 ))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(space::SM))
+                        .child(inactive_field("Default location", palette).flex_1())
+                        .child(unavailable_button("download-change", "Change…", palette)),
+                )
                 .child(hint(
                     if cfg!(target_family = "wasm") {
                         "Downloads follow your browser’s settings."
                     } else {
-                        "Summit opens your system’s Save dialog when you download an attachment."
+                        "Choose where to save each attachment in the system Save dialog."
                     },
-                    palette,
-                ))
-                .child(unavailable_button(
-                    "download-change",
-                    "Change default location",
                     palette,
                 )),
         )

@@ -2,7 +2,7 @@ use gpui_kit::{Div, div, prelude::*, px};
 
 use crate::design::{
     components::preference_form::{
-        checks, description, divider, heading, hint, inactive_field, section, unavailable_select,
+        check, description, divider, heading, hint, inactive_field, section, unavailable_select,
     },
     tokens::{color::Palette, space},
 };
@@ -20,35 +20,23 @@ pub(super) fn notifications(
             .child(
                 section("Messaging defaults")
                     .child(description(
-                        "Choose which messages should catch your attention. You can set specific rules for individual conversations.",
+                        "Choose which messages trigger a notification. You can set a different rule for each conversation.",
                         palette,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(space::SM))
-                            .pt(px(space::SM))
-                            .child(heading("How to notify you"))
-                            .child(description("Show a banner on this device when a message arrives.", palette))
-                            .child(alerts.delivery),
-                    ),
+                    )),
             )
+            .child(section("How to notify you").child(alerts.delivery))
             .child(section("What to notify you about").child(alerts.scope))
-            .child(section("Also notify you about").child(checks(&[
-                ("notify-threads", "Thread replies"),
-                ("notify-vips", "Messages from priority contacts during a pause"),
-                ("notify-calls", "New calls"),
-                ("notify-mobile-overrides", "Mobile notification rules"),
-            ])))
+            .child(
+                section("Also notify you about")
+                    .child(check("notify-threads", "Thread replies", true))
+                    .child(check("notify-vips", "Messages from priority contacts during a pause", false))
+                    .child(check("notify-calls", "New calls", true)),
+            )
             .child(
                 section("What to show in Activity")
-                    .child(description("Review conversations and keep track of unread activity.", palette))
-                    .child(checks(&[
-                        ("activity-dms", "DMs and group DMs"),
-                        ("activity-channels", "Channels set to all new messages"),
-                        ("activity-reminders", "To-do reminders"),
-                    ])),
+                    .child(check("activity-dms", "DMs and group DMs", true))
+                    .child(check("activity-channels", "Channels set to all new messages", false))
+                    .child(check("activity-reminders", "To-do reminders", true)),
             )
             .child(
                 section("Channel keywords")
@@ -66,7 +54,7 @@ pub(super) fn notifications(
                     .child(heading("Default time for reminder notifications"))
                     .child(unavailable_select(
                         "notify-reminder-time",
-                        "Choose a time",
+                        "9:00 AM",
                         palette,
                     )),
             )

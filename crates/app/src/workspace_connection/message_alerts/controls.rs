@@ -19,7 +19,9 @@ use matrix_workspace_core::{
 };
 
 use self::checkboxes::{MUTE_SOUNDS, SHOW_PREVIEW, dock_checkboxes};
-use super::{LOCAL_ALERTS_UNAVAILABLE, MessageAlertChangeFailure, WorkspaceConnection};
+use super::{
+    LOCAL_ALERTS_UNAVAILABLE, MessageAlertChangeFailure, MessageAlerts, WorkspaceConnection,
+};
 use crate::design::{
     components::preference_form::{
         heading, hint, select_button, select_width, unavailable_checkbox,
@@ -42,6 +44,23 @@ pub(crate) struct MessageAlertControls {
 }
 
 impl WorkspaceConnection {
+    pub(crate) fn notification_preview_preference(
+        connection: Option<&Entity<Self>>,
+        cx: &App,
+    ) -> Checkbox {
+        let Some(connection) = connection else {
+            return SHOW_PREVIEW.render(None, None);
+        };
+        let state = connection.read(cx);
+        let (Some(account), Some(alerts)) =
+            (state.managed_account(), state.active_message_alerts())
+        else {
+            return SHOW_PREVIEW.render(None, None);
+        };
+        let preferences = alerts.current_read().ok();
+        SHOW_PREVIEW.render(preferences, alerts.editor(preferences, connection, account))
+    }
+
     pub(crate) fn message_alert_settings(
         connection: Option<&Entity<Self>>,
         cx: &App,
@@ -114,9 +133,7 @@ impl WorkspaceConnection {
                         })
                 })
         });
-        let editor = preferences
-            .filter(|_| !working && failed_change.is_none())
-            .map(|_| (connection, &account));
+        let editor = alerts.editor(preferences, connection, &account);
         let sound = SOUND_SELECTOR.render(preferences, editor, palette);
         let scope = SCOPE_SELECTOR.render(preferences, editor, palette);
         let show_preview = SHOW_PREVIEW.render(preferences, editor);
@@ -285,6 +302,19 @@ impl WorkspaceConnection {
             mute_sounds,
             dock,
         }
+    }
+}
+
+impl MessageAlerts {
+    fn editor<'a>(
+        &self,
+        preferences: Option<MessageAlertPreferences>,
+        connection: &'a Entity<WorkspaceConnection>,
+        account: &'a AuthenticatedAccount,
+    ) -> Option<(&'a Entity<WorkspaceConnection>, &'a AuthenticatedAccount)> {
+        preferences
+            .filter(|_| self.operation.is_none() && self.failed_change().is_none())
+            .map(|_| (connection, account))
     }
 }
 

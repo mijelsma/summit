@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use crate::design::components::preference_form::{
-    check, checks, description, divider, hint, radio_choices, section, unavailable_button,
+    check, description, divider, hint, radio_choices, section, unavailable_button,
 };
 use crate::design::{
     components::{AvatarStyle, MessageActionBar, avatar},
@@ -61,7 +61,7 @@ pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> 
                         ("media-density-comfortable", "Comfortable"),
                         ("media-density-compact", "Compact"),
                     ],
-                    None,
+                    Some("media-density-comfortable"),
                     palette,
                 ))
                 .child(example(
@@ -78,7 +78,7 @@ pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> 
                         ("media-names-full", "Full & display names"),
                         ("media-names-display", "Display names"),
                     ],
-                    None,
+                    Some("media-names-display"),
                     palette,
                 ))
                 .child(example(
@@ -92,14 +92,16 @@ pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> 
                 )),
         )
         .child(divider(palette))
-        .child(section("Additional options").child(checks(&[
-            ("media-typing", "Show who is typing"),
-            ("media-24-hour", "Use a 24-hour clock"),
-            (
-                "media-color-swatches",
-                "Show color swatches next to hexadecimal values",
-            ),
-        ])))
+        .child(
+            section("Message details")
+                .child(check("media-typing", "Show who is typing", true))
+                .child(check("media-24-hour", "Use a 24-hour clock", true))
+                .child(check(
+                    "media-color-swatches",
+                    "Show color swatches next to hexadecimal values",
+                    false,
+                )),
+        )
         .child(divider(palette))
         .child(emoji_preferences(palette))
         .child(divider(palette))
@@ -112,11 +114,6 @@ pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> 
                 .child(divider(palette))
                 .child(gifs)
         }))
-        .child(divider(palette))
-        .child(section("Email forwarding").child(hint(
-            "Email forwarding requires a bridge configured by your server operator.",
-            palette,
-        )))
 }
 
 fn emoji_preferences(palette: Palette) -> Div {

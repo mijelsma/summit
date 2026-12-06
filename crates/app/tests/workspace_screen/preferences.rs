@@ -638,6 +638,7 @@ fn remaining_preferences_expose_the_available_categories_and_capabilities(cx: &m
         window.click("preferences-category-privacy-and-visibility", cx);
         window.render_frame(cx);
         assert!(window.try_find("zoom-100").is_none());
+        assert_eq!(window.find("notify-message-preview").disabled(), Some(true));
         assert_eq!(
             window
                 .find("preferences-category-privacy-and-visibility")
@@ -960,12 +961,25 @@ fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_cho
     );
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        window.click("preferences-category-privacy-and-visibility", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("notify-message-preview").checked(), Some(false));
         window.click("notify-message-preview", cx);
     })
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        assert!(backend.preferences.borrow()[&account].show_preview);
+        window.click("preferences-category-notifications", cx);
+        window.render_frame(cx);
+        window.scroll(
+            "preferences-page-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-900.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert_eq!(window.find("notify-message-preview").checked(), Some(true));
         window.click("notify-mute-sounds", cx);
     })
     .unwrap();

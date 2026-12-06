@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use crate::design::components::preference_form::{
-    checks, description, divider, hint, section, unavailable_button, unavailable_select,
+    check, checks, description, divider, hint, section, unavailable_button, unavailable_select,
 };
 use crate::design::tokens::{color::Palette, dimension, radius, space};
 
@@ -72,10 +72,15 @@ pub(super) fn audio_and_video(palette: Palette) -> Div {
                                 })),
                         ),
                 )
-                .child(checks(&[
-                    ("av-auto-gain", "Adjust microphone volume automatically"),
-                    ("av-noise", "Reduce background noise"),
-                ])),
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x(px(space::XL))
+                        .gap_y(px(space::SM))
+                        .child(check("av-auto-gain", "Automatic gain control", true))
+                        .child(check("av-noise", "Noise suppression", true)),
+                ),
         )
         .child(
             section("Speaker")

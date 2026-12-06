@@ -24,7 +24,7 @@ pub(super) fn mark_as_read(palette: Palette) -> Div {
             "Ask for confirmation",
         )])))
         .child(divider(palette))
-        .child(section("Mark a conversation manually").child(description(
+        .child(section("Unread messages").child(description(
             "Use Mark as read in the conversation’s unread banner to clear it without scrolling.",
             palette,
         )))

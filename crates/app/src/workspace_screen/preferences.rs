@@ -8,6 +8,7 @@ mod mark_as_read;
 mod messages_and_media;
 mod navigation;
 mod notifications;
+mod privacy_and_visibility;
 mod theme_color_picker;
 mod theme_preview;
 mod workspace_pages;
@@ -317,7 +318,10 @@ impl PreferencesDialog {
             Category::MarkAsRead => mark_as_read::mark_as_read(palette),
             Category::AudioAndVideo => audio_and_video::audio_and_video(palette),
             Category::Advanced => advanced::advanced(palette),
-            Category::PrivacyAndVisibility => div(),
+            Category::PrivacyAndVisibility => privacy_and_visibility::privacy_and_visibility(
+                WorkspaceConnection::notification_preview_preference(self.connection.as_ref(), cx),
+                palette,
+            ),
         }
         .into_any_element()
     }

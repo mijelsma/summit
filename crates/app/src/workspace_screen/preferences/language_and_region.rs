@@ -11,9 +11,11 @@ pub(super) fn language_and_region(palette: Palette) -> Div {
         .flex_col()
         .gap(px(space::XXL))
         .child(
-            section("Language")
-                .child(unavailable_select("language-interface", "English", palette).max_w_full())
-                .child(description("Summit’s interface language.", palette)),
+            section("Language").child(
+                unavailable_select("language-interface", "English", palette)
+                    .w_full()
+                    .max_w_full(),
+            ),
         )
         .child(
             section("Time zone")
@@ -22,9 +24,13 @@ pub(super) fn language_and_region(palette: Palette) -> Div {
                     "Set time zone automatically",
                     true,
                 ))
-                .child(unavailable_select("language-time-zone", time_zone, palette).max_w_full())
+                .child(
+                    unavailable_select("language-time-zone", time_zone, palette)
+                        .w_full()
+                        .max_w_full(),
+                )
                 .child(description(
-                    "Working hours use your device’s local time.",
+                    "Summit uses your local time zone for working hours and notification pauses.",
                     palette,
                 )),
         )

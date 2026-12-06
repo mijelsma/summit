@@ -1,7 +1,7 @@
-use gpui_kit::{Div, FontWeight, div, prelude::*, px};
+use gpui_kit::{Div, FontWeight, component::kbd::Kbd, div, prelude::*, px};
 
 use crate::design::components::preference_form::{
-    check, checks, divider, hint, radio_choices, section,
+    check, checks, description, divider, hint, radio_choices, section,
 };
 use crate::design::tokens::{color::Palette, space, typography};
 
@@ -50,5 +50,26 @@ pub(super) fn accessibility(reduce_motion: bool, palette: Palette) -> Div {
                     reduce_motion,
                 ))
                 .child(hint("Follows your system or browser preference.", palette)),
+        )
+        .child(divider(palette))
+        .child(
+            section("Keyboard")
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(space::SM))
+                        .child("Open Preferences")
+                        .child(Kbd::label(if cfg!(target_os = "macos") {
+                            "⌘ ,"
+                        } else {
+                            "Ctrl ,"
+                        })),
+                )
+                .child(description(
+                    "Use Tab and Shift+Tab to move between controls, and Enter or Space to activate a focused control.",
+                    palette,
+                )),
         )
 }
