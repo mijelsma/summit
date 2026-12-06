@@ -5,7 +5,8 @@ use matrix_workspace_matrix::BrowserStorageLocks;
 use matrix_workspace_core::{
     AuthenticatedAccount, CallRingtone, MessageAlert, MessageAlertBackend, MessageAlertChange,
     MessageAlertFuture, MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, MessageAlertSound, RingtonePlayback, SummitSound,
+    MessageAlertScheduleField, MessageAlertSound, PendingNotificationPause, RingtonePlayback,
+    SummitSound,
 };
 use matrix_workspace_matrix::account_storage_key;
 use wasm_bindgen::JsValue;
@@ -14,7 +15,7 @@ use web_sys::{Notification, NotificationOptions, NotificationPermission};
 
 use crate::{
     browser_notification_audio::BrowserNotificationAudio, browser_storage::local_storage,
-    message_alert_preferences,
+    message_alert_preferences, pending_notification_pauses,
 };
 
 #[derive(Default)]
@@ -92,6 +93,67 @@ impl MessageAlertBackend for BrowserMessageAlerts {
                 return false;
             };
             locks.write(&key, save).await.unwrap_or(false)
+        })
+    }
+
+    fn record_pending_pause(
+        &self,
+        account: AuthenticatedAccount,
+        pause: PendingNotificationPause,
+    ) -> MessageAlertFuture<bool> {
+        Box::pin(async move {
+            let key = pending_pause_prefix(&account) + pause.id();
+            local_storage().is_some_and(|storage| {
+                storage
+                    .set_item(&key, &pending_notification_pauses::encode(&pause))
+                    .is_ok()
+            })
+        })
+    }
+
+    fn load_pending_pauses(
+        &self,
+        account: AuthenticatedAccount,
+    ) -> MessageAlertFuture<Result<Vec<PendingNotificationPause>, MessageAlertReadError>> {
+        Box::pin(async move {
+            let storage = local_storage().ok_or(MessageAlertReadError::Unavailable)?;
+            let prefix = pending_pause_prefix(&account);
+            // Capture the keys before reading records. A removal in another
+            // tab must not shift the indices under this traversal.
+            let keys = js_sys::Object::keys(storage.as_ref());
+            let mut pauses = Vec::new();
+            for key in keys.iter().filter_map(|key| key.as_string()) {
+                let Some(id) = key.strip_prefix(&prefix) else {
+                    continue;
+                };
+                if let Some(value) = storage
+                    .get_item(&key)
+                    .map_err(|_| MessageAlertReadError::Unavailable)?
+                {
+                    pauses.push(
+                        pending_notification_pauses::decode(id, &value)
+                            .ok_or(MessageAlertReadError::Unavailable)?,
+                    );
+                }
+            }
+            Ok(pauses)
+        })
+    }
+
+    fn clear_pending_pauses(
+        &self,
+        account: AuthenticatedAccount,
+        pauses: Vec<PendingNotificationPause>,
+    ) -> MessageAlertFuture<bool> {
+        Box::pin(async move {
+            let prefix = pending_pause_prefix(&account);
+            local_storage().is_some_and(|storage| {
+                pauses.into_iter().all(|pause| {
+                    storage
+                        .remove_item(&format!("{prefix}{}", pause.id()))
+                        .is_ok()
+                })
+            })
         })
     }
 
@@ -214,4 +276,8 @@ fn preference_key(account: &AuthenticatedAccount, suffix: &str) -> String {
         "matrix-workspace-client.message-alerts.v1.{}{suffix}",
         account_storage_key(account.homeserver(), account.user_id()),
     )
+}
+
+fn pending_pause_prefix(account: &AuthenticatedAccount) -> String {
+    preference_key(account, ".pending-pause.")
 }

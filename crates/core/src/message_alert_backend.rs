@@ -3,7 +3,7 @@ use std::{future::Future, pin::Pin};
 use crate::{
     AuthenticatedAccount, CallRingtone, MessageAlert, MessageAlertChange, MessageAlertPermission,
     MessageAlertPreferences, MessageAlertReadError, MessageAlertScheduleField, NotificationDock,
-    RingtonePlayback, SummitSound,
+    PendingNotificationPause, RingtonePlayback, SummitSound,
 };
 
 pub type MessageAlertPreferencesRead = Result<MessageAlertPreferences, MessageAlertReadError>;
@@ -28,6 +28,28 @@ pub trait MessageAlertBackend {
         account: AuthenticatedAccount,
         change: MessageAlertChange,
     ) -> MessageAlertFuture<bool>;
+    /// Store the intent before attempting the scheduled preference write.
+    fn record_pending_pause(
+        &self,
+        _account: AuthenticatedAccount,
+        _pause: PendingNotificationPause,
+    ) -> MessageAlertFuture<bool> {
+        Box::pin(async { true })
+    }
+    fn load_pending_pauses(
+        &self,
+        _account: AuthenticatedAccount,
+    ) -> MessageAlertFuture<Result<Vec<PendingNotificationPause>, MessageAlertReadError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    /// Remove only records that this caller already observed.
+    fn clear_pending_pauses(
+        &self,
+        _account: AuthenticatedAccount,
+        _pauses: Vec<PendingNotificationPause>,
+    ) -> MessageAlertFuture<bool> {
+        Box::pin(async { true })
+    }
     fn repair_schedule(
         &self,
         _: AuthenticatedAccount,
