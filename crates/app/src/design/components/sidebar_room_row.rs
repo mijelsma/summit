@@ -12,12 +12,12 @@ use gpui_kit::{
 use matrix_workspace_core::{Room, RoomKind};
 
 use super::{
-    DmRowFocus, avatar::direct_conversation_avatar, sidebar::SelectRoom,
+    DmRowFocus, avatar::direct_conversation_avatar, count_badge, sidebar::SelectRoom,
     sidebar_row_focus::sidebar_row_focus,
 };
 use crate::{
     conversation_avatars::ConversationAvatars,
-    design::tokens::{color::Palette, dimension, radius, space, typography},
+    design::tokens::{color::Palette, dimension, radius, space},
     presentation::conversation_label,
 };
 
@@ -133,21 +133,12 @@ impl RenderOnce for SidebarRoomRow {
                     .child(div().min_w(px(0.)).truncate().child(room.name)),
             )
             .when(unread, |row| {
-                row.child(
-                    div()
-                        .min_w(px(20.))
-                        .flex_shrink_0()
-                        .h(px(20.))
-                        .px(px(space::XS))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(rgb(badge_fill))
-                        .text_color(rgb(badge_text))
-                        .text_size(px(typography::SECTION))
-                        .child(room.read_state.unread_count.to_string()),
-                )
+                row.child(count_badge(
+                    room.read_state.unread_count,
+                    px(20.),
+                    badge_fill,
+                    badge_text,
+                ))
             })
     }
 }

@@ -37,7 +37,12 @@ pub(crate) fn image_thumbnail_frame(
                 .role(Role::Image)
                 .aria_label(description)
                 .size_full()
-                .child(img(image).size_full().object_fit(ObjectFit::Contain))
+                .child(
+                    img(image)
+                        .id("thumbnail-raster")
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                )
                 .into_any_element(),
             ImageThumbnailContent::Status(status) => div()
                 .id("attachment-thumbnail-status")

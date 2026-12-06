@@ -6,27 +6,32 @@ use std::{
 };
 
 use gpui_kit::{App, BackgroundExecutor};
-use mac_usernotifications::{AuthorizationStatus, blocking};
+use mac_usernotifications::{
+    AuthorizationStatus, Notification, NotificationSettingStatus, blocking,
+};
 use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
-    MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, PRIVATE_MESSAGE_ALERT_TITLE,
+    AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
+    MessageAlertFuture, MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
+    MessageAlertScheduleField, MessageAlertSound, NotificationDock,
 };
 use matrix_workspace_matrix::account_storage_key;
 use objc2_foundation::NSString;
 use objc2_user_notifications::{
-    UNMutableNotificationContent, UNNotificationRequest, UNUserNotificationCenter,
+    UNMutableNotificationContent, UNNotificationRequest, UNNotificationSound,
+    UNUserNotificationCenter,
 };
 
 use crate::{
+    macos_notification_dock::MacNotificationDock,
     message_alert_preferences,
-    native_preference_file::{preferences_directory, read_value, write_value},
+    native_preference_file::{preferences_directory, write_value},
 };
 
 pub(crate) struct MacMessageAlerts {
     executor: BackgroundExecutor,
     directory: Option<PathBuf>,
     permission: Rc<Cell<(u64, MessageAlertPermission)>>,
+    dock: Option<MacNotificationDock>,
 }
 
 impl MacMessageAlerts {
@@ -35,6 +40,7 @@ impl MacMessageAlerts {
             executor: cx.background_executor().clone(),
             directory: preferences_directory().map(|directory| directory.join("message-alerts")),
             permission: Rc::new(Cell::new((0, MessageAlertPermission::Requestable))),
+            dock: MacNotificationDock::new(),
         }
     }
 
@@ -76,7 +82,10 @@ impl MessageAlertBackend for MacMessageAlerts {
             let directory = directory.ok_or(MessageAlertReadError::Unavailable)?;
             let key = account_storage_key(account.homeserver(), account.user_id());
             message_alert_preferences::load(|suffix| {
-                read_value(&directory.join(format!("{key}{suffix}"))).map_err(|error| error.kind())
+                message_alert_preferences::read_native_record(
+                    &directory.join(format!("{key}{suffix}")),
+                    suffix,
+                )
             })
         }))
     }
@@ -94,7 +103,9 @@ impl MessageAlertBackend for MacMessageAlerts {
                 let save = || {
                     message_alert_preferences::save(
                         change,
-                        |suffix| read_value(&record(suffix)).map_err(|error| error.kind()),
+                        |suffix| {
+                            message_alert_preferences::read_native_record(&record(suffix), suffix)
+                        },
                         |suffix, value| write_value(&record(suffix), value).is_ok(),
                     )
                 };
@@ -119,7 +130,9 @@ impl MessageAlertBackend for MacMessageAlerts {
                 with_preference_write(&directory, &key, || {
                     message_alert_preferences::repair(
                         field,
-                        |suffix| read_value(&record(suffix)).map_err(|error| error.kind()),
+                        |suffix| {
+                            message_alert_preferences::read_native_record(&record(suffix), suffix)
+                        },
                         |suffix, value| write_value(&record(suffix), value).is_ok(),
                     )
                 })
@@ -139,11 +152,29 @@ impl MessageAlertBackend for MacMessageAlerts {
         self.query(true)
     }
 
-    fn show(&self) {
+    fn dock(&self) -> Option<&dyn NotificationDock> {
+        self.dock.as_ref().map(|dock| dock as &dyn NotificationDock)
+    }
+
+    fn show(&self, alert: MessageAlert<'_>) {
         // The permission query installs the foreground notification delegate.
         // Submit inline so policy, account and time cannot change in a Summit queue.
         UNUserNotificationCenter::currentNotificationCenter()
-            .addNotificationRequest_withCompletionHandler(&message_alert_request(), None);
+            .addNotificationRequest_withCompletionHandler(&message_alert_request(alert), None);
+    }
+
+    fn show_example(&self, alert: MessageAlert<'static>) -> MessageAlertFuture<bool> {
+        let notification = example_notification(alert);
+        Box::pin(self.executor.spawn(async move {
+            let Ok(settings) = blocking::get_notification_settings() else {
+                return false;
+            };
+            if settings.alert_enabled != NotificationSettingStatus::Enabled {
+                return false;
+            }
+            // Let the notification service assign a fresh identifier to each click.
+            blocking::send(notification).is_ok()
+        }))
     }
 }
 
@@ -163,10 +194,25 @@ fn with_preference_write(directory: &Path, key: &str, write: impl FnOnce() -> bo
     lock.lock().is_ok() && write()
 }
 
-fn message_alert_request() -> impl std::ops::Deref<Target = UNNotificationRequest> {
+fn example_notification(alert: MessageAlert<'static>) -> Notification {
+    let mut notification = Notification::new()
+        .title(alert.title())
+        .message(alert.preview().unwrap_or_default());
+    if alert.sound() == MessageAlertSound::SystemDefault {
+        notification = notification.default_sound();
+    }
+    notification
+}
+
+fn message_alert_request(
+    alert: MessageAlert<'_>,
+) -> impl std::ops::Deref<Target = UNNotificationRequest> {
     let content = UNMutableNotificationContent::new();
-    content.setTitle(&NSString::from_str(PRIVATE_MESSAGE_ALERT_TITLE));
-    content.setBody(&NSString::from_str(""));
+    content.setTitle(&NSString::from_str(alert.title()));
+    content.setBody(&NSString::from_str(alert.preview().unwrap_or_default()));
+    if alert.sound() == MessageAlertSound::SystemDefault {
+        content.setSound(Some(&UNNotificationSound::defaultSound()));
+    }
     UNNotificationRequest::requestWithIdentifier_content_trigger(
         &NSString::from_str("matrix-workspace-message"),
         &content,
@@ -201,7 +247,8 @@ mod tests {
         let path = directory.path();
         let record = |suffix: &str| path.join(format!("account{suffix}"));
         write_value(&record(".pause"), "corrupt").unwrap();
-        let read = |suffix: &str| read_value(&record(suffix)).map_err(|error| error.kind());
+        let read =
+            |suffix: &str| message_alert_preferences::read_native_record(&record(suffix), suffix);
         let replace = |suffix: &str, value: &str| write_value(&record(suffix), value).is_ok();
         let (locked, acquired) = std::sync::mpsc::channel();
         let (commit, pending) = std::sync::mpsc::channel();
@@ -241,15 +288,26 @@ mod tests {
     }
 
     #[test]
-    fn message_alert_has_no_conversation_data_or_scheduled_trigger() {
-        let request = message_alert_request();
-        assert_eq!(request.identifier().to_string(), "matrix-workspace-message");
+    fn message_alert_payload_uses_privacy_and_sound_choices() {
+        let private = message_alert_request(MessageAlert::NewMessage {
+            sound: MessageAlertSound::Silent,
+            preview: None,
+        });
+        assert_eq!(private.identifier().to_string(), "matrix-workspace-message");
+        assert_eq!(private.content().title().to_string(), "New Matrix message");
+        assert!(private.content().body().is_empty());
+        assert!(private.trigger().is_none());
+        assert!(private.content().sound().is_none());
+
+        let with_preview = message_alert_request(MessageAlert::NewMessage {
+            sound: MessageAlertSound::SystemDefault,
+            preview: Some("Synthetic message"),
+        });
         assert_eq!(
-            request.content().title().to_string(),
-            PRIVATE_MESSAGE_ALERT_TITLE
+            with_preview.content().body().to_string(),
+            "Synthetic message"
         );
-        assert!(request.content().body().is_empty());
-        assert!(request.trigger().is_none());
+        assert!(with_preview.content().sound().is_some());
     }
 
     #[test]

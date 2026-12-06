@@ -6,11 +6,14 @@ mod composer;
 mod composer_format;
 mod composer_toolbar;
 mod conversation_view;
+mod count_badge;
 mod emoji_choices;
 mod homeserver_connection;
 mod image_thumbnail;
 mod message_action_bar;
 mod message_row;
+pub(crate) mod preference_form;
+mod preference_navigation_row;
 mod reply_context;
 mod searchable_list;
 pub(crate) use searchable_list::select_first_search_result;
@@ -38,6 +41,7 @@ pub use account_session_panel::{
 pub(crate) use avatar::{AvatarStyle, avatar, direct_conversation_avatar};
 pub(crate) use composer::{ComposerDelivery, ComposerSubmission, composer};
 pub(crate) use conversation_view::{ConversationView, conversation_details};
+pub(crate) use count_badge::count_badge;
 pub(crate) use emoji_choices::{QUICK_REACTIONS, emoji_button, emoji_choices, emoji_trigger};
 pub use homeserver_connection::homeserver_connection;
 pub(crate) use image_thumbnail::{ImageThumbnailContent, image_thumbnail_frame};
@@ -46,9 +50,10 @@ pub(crate) use message_row::{
     MessageBodyFormat, MessageHeader, MessageRowAccessories, MessageRowStyle, message_body_width,
     message_row, reaction_pill,
 };
+pub(crate) use preference_navigation_row::preference_navigation_row;
 pub(crate) use reply_context::ReplyContext;
 pub(crate) use sidebar::{SelectRoom, SidebarLayout, conversation_sidebar};
-pub(crate) use sidebar_destination::SidebarDestination;
+pub(crate) use sidebar_destination::{SidebarDestination, destination_label_icon};
 pub(crate) use sidebar_dm_filter::{DmRowFocus, SidebarDmFilter, UnreadDmSidebar};
 pub(crate) use sidebar_navigation::SidebarNavigation;
 pub(crate) use sidebar_spaces::{SidebarChannelRow, SidebarSpaces};

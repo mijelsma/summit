@@ -14,7 +14,7 @@ use matrix_workspace_core::{AuthenticatedAccount, MessageAlertChange};
 use super::{WorkspaceConnection, account_switcher::account_dialog_item};
 use crate::{
     design::tokens::{color, space, typography},
-    workspace_screen::OpenNotificationPreferences,
+    workspace_screen::{OpenAvailabilityPreferences, OpenNotificationPreferences},
 };
 
 const PAUSE_CHOICES: [(&str, PauseDuration); 5] = [
@@ -133,15 +133,26 @@ impl WorkspaceConnection {
             ));
         }
         if state.can_edit_working_hours() {
-            menu = menu.separator().item(account_dialog_item(
-                "Edit working hours…",
-                connection,
-                Some(account),
-                Self::open_notification_working_hours,
-            ));
+            let item = if matches!(
+                state
+                    .message_alert_preferences()
+                    .and_then(|preferences| preferences.working_hours),
+                Some(matrix_workspace_core::WorkingHours::Custom(_))
+            ) {
+                PopupMenuItem::new("Edit working hours…")
+                    .action(Box::new(OpenAvailabilityPreferences))
+            } else {
+                account_dialog_item(
+                    "Edit working hours…",
+                    connection,
+                    Some(account),
+                    Self::open_notification_working_hours,
+                )
+            };
+            menu = menu.separator().item(item);
         }
         menu.item(
-            PopupMenuItem::new("Notification settings")
+            PopupMenuItem::new("Notification preferences")
                 .action(Box::new(OpenNotificationPreferences)),
         )
     }
