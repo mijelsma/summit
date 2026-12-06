@@ -292,7 +292,7 @@ impl ConversationFinder {
             window,
             |finder, list, event, window, cx| match event {
                 ListEvent::Confirm(index) => {
-                    if let Some((choice, _)) = list.read(cx).delegate().index.result(index.row) {
+                    if let Some((choice, _, _)) = list.read(cx).delegate().index.result(index.row) {
                         finder.choose(choice.id.clone(), window, cx);
                     }
                 }
@@ -488,7 +488,7 @@ impl ListDelegate for ConversationResults {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
-        let (choice, context) = self.index.result(index.row)?;
+        let (choice, context, display_context) = self.index.result(index.row)?;
         let palette = crate::design::tokens::color::for_dark_mode(cx.theme().is_dark());
         let avatar = (choice.kind == RoomKind::Direct).then(|| {
             direct_conversation_avatar(
@@ -530,7 +530,7 @@ impl ListDelegate for ConversationResults {
                                             .truncate()
                                             .text_size(px(typography::META))
                                             .text_color(cx.theme().muted_foreground)
-                                            .child(context.to_owned()),
+                                            .child(display_context.to_owned()),
                                     )
                                 }),
                         )

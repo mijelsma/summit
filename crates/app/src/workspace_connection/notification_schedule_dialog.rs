@@ -5,7 +5,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
-        input::{Input, InputState},
+        input::InputState,
     },
     div,
     prelude::*,
@@ -19,9 +19,11 @@ use super::{
     WorkspaceConnection, notification_menu::minutes_from_now,
     working_hours_control::WorkingHoursSlot,
 };
-use crate::design::tokens::{color, space, typography};
+use crate::design::{
+    components::preference_form::{labelled_input, parse_duration_minutes},
+    tokens::{color, space, typography},
+};
 
-const MAX_CUSTOM_MINUTES: u32 = 7 * 24 * 60;
 const PAUSE_CONFLICT: &str =
     "Notifications are already paused. Resume them from your profile menu to set a new duration.";
 const DISCARD_PAUSE: &str = "Discard the unsaved pause in the Notifications menu.";
@@ -51,10 +53,7 @@ impl ScheduleInputs {
     ) -> Result<MessageAlertChange, &'static str> {
         match self {
             Self::Minutes(input) => {
-                let duration = input.read(cx).value().trim().parse::<u32>().ok();
-                let minutes = duration
-                    .filter(|minutes| (1..=MAX_CUSTOM_MINUTES).contains(minutes))
-                    .ok_or("Enter a duration between 1 and 10,080 minutes.")?;
+                let minutes = parse_duration_minutes(&input.read(cx).value())?;
                 let now = Local::now();
                 Ok(MessageAlertChange::PauseUntil {
                     requested_at: now.timestamp(),
@@ -290,11 +289,11 @@ impl Render for NotificationScheduleDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = color::for_dark_mode(cx.theme().is_dark());
         let (fields, submit): (AnyElement, _) = match &self.inputs {
-            ScheduleInputs::Minutes(input) => (field("Duration in minutes", input).into_any_element(), "Pause"),
+            ScheduleInputs::Minutes(input) => (labelled_input("Duration in minutes", input).into_any_element(), "Pause"),
             ScheduleInputs::Hours { start, end, slot, .. } => (
                 div().flex().flex_col().gap(px(space::SM))
-                    .child(field("Start", start))
-                    .child(field("End", end))
+                    .child(labelled_input("Start", start))
+                    .child(labelled_input("End", end))
                     .child(div().text_size(px(typography::META)).text_color(rgb(palette.text_muted))
                         .child(match slot {
                             WorkingHoursSlot::Repeating(WorkingDays::EveryDay) => "Applies every day in your local time. Clear both times to remove working hours.",
@@ -352,15 +351,6 @@ impl Render for NotificationScheduleDialog {
                     ),
             )
     }
-}
-
-fn field(label: &'static str, input: &Entity<InputState>) -> gpui_kit::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(space::XS))
-        .child(label)
-        .child(Input::new(input).aria_label(label).w_full())
 }
 
 fn parse_minute(value: &str) -> Option<u16> {

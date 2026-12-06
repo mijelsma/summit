@@ -18,8 +18,11 @@ use super::{
 use crate::{
     conversation_avatars::ConversationAvatars,
     design::tokens::{color::Palette, dimension, radius, space},
+    focus_mode::FocusMode,
     presentation::conversation_label,
 };
+
+pub(super) const STARRED_ROOM_SCOPE: &str = "starred";
 
 #[derive(IntoElement)]
 pub(super) struct SidebarRoomRow {
@@ -58,13 +61,21 @@ impl RenderOnce for SidebarRoomRow {
         if let Some(rows) = dm_row_focus {
             rows.register(&room.id, &focus);
         }
-        let unread = room.read_state.unread_count > 0;
+        let unread_count = room.read_state.unread_count;
+        let focus_active = FocusMode::is_active(cx);
+        let emphasize_unread = !focus_active && unread_count > 0;
+        let room_label = conversation_label(&room);
+        let accessible_name = match (focus_active, unread_count) {
+            (true, 1) => format!("Open {room_label}, 1 unread message"),
+            (true, count) if count > 1 => format!("Open {room_label}, {count} unread messages"),
+            _ => format!("Open {room_label}"),
+        };
         let symbol_color = if is_selected {
             palette.nav_active_text
         } else {
             palette.nav_muted
         };
-        let label_color = if !is_selected && unread {
+        let label_color = if !is_selected && emphasize_unread {
             palette.nav_text
         } else {
             symbol_color
@@ -92,9 +103,14 @@ impl RenderOnce for SidebarRoomRow {
                 .text_color(rgb(symbol_color))
                 .into_any_element(),
         };
-        Button::new(("room", index))
+        let row_id = if focus_scope == STARRED_ROOM_SCOPE {
+            ("starred-room", index)
+        } else {
+            ("room", index)
+        };
+        Button::new(row_id)
             .track_focus(&focus)
-            .accessibility_label(format!("Open {}", conversation_label(&room)))
+            .accessibility_label(accessible_name)
             .mx(px(space::SM))
             .h(height)
             .flex_shrink_0()
@@ -124,7 +140,7 @@ impl RenderOnce for SidebarRoomRow {
                     .items_center()
                     .gap(px(space::SM))
                     .text_color(rgb(label_color))
-                    .font_weight(if unread {
+                    .font_weight(if emphasize_unread {
                         FontWeight::SEMIBOLD
                     } else {
                         FontWeight::NORMAL
@@ -132,13 +148,8 @@ impl RenderOnce for SidebarRoomRow {
                     .child(symbol)
                     .child(div().min_w(px(0.)).truncate().child(room.name)),
             )
-            .when(unread, |row| {
-                row.child(count_badge(
-                    room.read_state.unread_count,
-                    px(20.),
-                    badge_fill,
-                    badge_text,
-                ))
+            .when(emphasize_unread, |row| {
+                row.child(count_badge(unread_count, px(20.), badge_fill, badge_text))
             })
     }
 }

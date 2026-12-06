@@ -25,6 +25,7 @@ pub(crate) fn workspace_header(
     heading: WorkspaceHeading,
     narrow: bool,
     navigation_control: Option<AnyElement>,
+    leading_action: Option<AnyElement>,
     actions: impl IntoIterator<Item = AnyElement>,
     palette: Palette,
 ) -> impl IntoElement {
@@ -65,6 +66,7 @@ pub(crate) fn workspace_header(
                 .items_center()
                 .gap(px(space::SM))
                 .children(navigation_control)
+                .children(leading_action)
                 .child(
                     div()
                         .min_w_0()

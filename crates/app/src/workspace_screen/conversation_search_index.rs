@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use matrix_workspace_core::{MemberAvatar, Room, RoomKind};
 
@@ -21,7 +21,8 @@ pub(super) struct ConversationChoice {
 
 struct Location {
     path: String,
-    context: String,
+    accessible_context: String,
+    display_context: String,
 }
 
 impl ConversationSearchIndex {
@@ -46,7 +47,10 @@ impl ConversationSearchIndex {
                 .entry(name.to_lowercase())
                 .or_insert_with(HashMap::new);
             for path in paths {
-                *places.entry(path.to_lowercase()).or_insert(0) += 1;
+                places
+                    .entry(compact_path(path).to_lowercase())
+                    .or_insert_with(HashSet::new)
+                    .insert(room.id.as_str());
             }
             if let Some(alias) = room.canonical_alias() {
                 *aliases.entry(alias).or_insert(0) += 1;
@@ -64,15 +68,21 @@ impl ConversationSearchIndex {
                     .into_iter()
                     .map(|path| {
                         let normalized_path = path.to_lowercase();
-                        let duplicate = occurrences[&normalized_path] > 1;
-                        let context = match (path.is_empty(), duplicate) {
-                            (true, true) => identifier.to_owned(),
-                            (false, true) => format!("{path} · {identifier}"),
-                            (_, false) => path,
-                        };
+                        let short_path = compact_path(&path);
+                        let duplicate = occurrences[&short_path.to_lowercase()].len() > 1;
+                        let (accessible_context, display_context) =
+                            match (path.is_empty(), duplicate) {
+                                (true, true) => (identifier.to_owned(), identifier.to_owned()),
+                                (false, true) => (
+                                    format!("{path} · {identifier}"),
+                                    format!("{identifier} · {short_path}"),
+                                ),
+                                (_, false) => (path, short_path),
+                            };
                         Location {
                             path: normalized_path,
-                            context,
+                            accessible_context,
+                            display_context,
                         }
                     })
                     .collect();
@@ -104,10 +114,15 @@ impl ConversationSearchIndex {
         !self.choices.is_empty()
     }
 
-    pub(super) fn result(&self, row: usize) -> Option<(&ConversationChoice, &str)> {
+    pub(super) fn result(&self, row: usize) -> Option<(&ConversationChoice, &str, &str)> {
         let (choice, location) = *self.matches.get(row)?;
         let choice = &self.choices[choice];
-        Some((choice, &choice.locations[location].context))
+        let location = &choice.locations[location];
+        Some((
+            choice,
+            &location.accessible_context,
+            &location.display_context,
+        ))
     }
 
     pub(super) fn filter(&mut self, query: &str) {
@@ -136,6 +151,20 @@ impl ConversationSearchIndex {
         self.matches
             .sort_by_key(|(index, _)| !self.choices[*index].normalized_name.starts_with(prefix));
     }
+}
+
+// Keep the end of a shared breadcrumb visible, where nested paths often diverge.
+fn compact_path(path: &str) -> String {
+    const MAX_PATH_CHARACTERS: usize = 26;
+    if path.chars().count() <= MAX_PATH_CHARACTERS {
+        return path.to_owned();
+    }
+    let (start, _) = path
+        .char_indices()
+        .rev()
+        .nth(MAX_PATH_CHARACTERS - 2)
+        .unwrap();
+    format!("…{}", &path[start..])
 }
 
 #[cfg(test)]
@@ -167,12 +196,40 @@ mod tests {
         ] {
             index.filter(query);
             assert_eq!(index.len(), 1);
-            let (room, path) = index.result(0).unwrap();
+            let (room, path, _) = index.result(0).unwrap();
             assert_eq!(room.id, "!ops:example.org");
             assert_eq!(path, expected);
         }
         index.filter("product support algemeen");
         assert_eq!(index.len(), 0);
+    }
+
+    #[test]
+    fn long_paths_show_the_tail_or_the_identifier_first() {
+        let rooms = [
+            Room::new("!support:a.test", "General", "", 0, vec![]),
+            Room::new("!design:a.test", "General", "", 0, vec![]),
+            Room::new("!ops:a.test", "General", "", 0, vec![])
+                .with_canonical_alias(Some("#ops:a.test".into())),
+        ];
+        let support = "Customer Delivery and Partner Integration / Support";
+        let design = "Customer Delivery and Partner Integration / Design";
+        let ops = "Operations, Inc. Delivery and Partner Integration / Design";
+        let index = ConversationSearchIndex::new(
+            rooms.iter(),
+            HashMap::from([
+                ("!support:a.test", vec![support.into()]),
+                ("!design:a.test", vec![design.into()]),
+                ("!ops:a.test", vec![ops.into()]),
+            ]),
+        );
+        let (_, full, visible) = index.result(0).unwrap();
+        assert_eq!(full, support);
+        assert!(visible.starts_with('…') && visible.ends_with("Support"));
+        let (_, full, visible) = index.result(1).unwrap();
+        assert_eq!(full, format!("{design} · !design:a.test"));
+        assert!(visible.starts_with("!design:a.test · …"));
+        assert!(index.result(2).unwrap().2.starts_with("#ops:a.test · …"));
     }
 
     #[test]

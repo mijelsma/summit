@@ -1,10 +1,13 @@
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    time::Duration,
+};
 
 use matrix_sdk::{
     Client, Error,
     config::SyncSettings,
     deserialized_responses::RawAnySyncOrStrippedTimelineEvent,
-    ruma::{push::Action, serde::Raw},
+    ruma::{events::AnyRoomAccountDataEvent, push::Action, serde::Raw},
     sync::State,
 };
 use matrix_workspace_core::{
@@ -17,7 +20,9 @@ use crate::{
     message_authors::apply_timeline_authors,
     public_read_receipts::sync_receipts,
     room_directory::{project_directory, visible_memberships},
+    room_favorites::project_favorite,
     room_history::{project_timeline, redaction_rules},
+    room_pins::project_pin_ids,
     room_read::project_room_read_state,
     room_typing::project_room_typing,
     session_refresh::session_was_rejected,
@@ -71,6 +76,8 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
     } else {
         Some(project_directory(&client, MatrixDataSource::Homeserver).await)
     };
+    let mut pin_updates = BTreeMap::new();
+    let mut favorite_updates = BTreeMap::new();
     let mut timelines = Vec::new();
     let mut read_updates = Vec::new();
     let mut typing_updates = Vec::new();
@@ -79,6 +86,30 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
         let Some(room) = client.get_room(&room_id) else {
             continue;
         };
+        let pin_state_changed = match &joined.state {
+            State::Before(events) => {
+                events.iter().any(is_pinned_state)
+                    || joined
+                        .timeline
+                        .events
+                        .iter()
+                        .any(|event| is_pinned_state(event.raw()))
+            }
+            State::After(events) => events.iter().any(is_pinned_state),
+        };
+        if pin_state_changed && !room.is_space() {
+            // Project the SDK’s resolved state, not the contents of an older
+            // pin state event that may have appeared earlier in the response.
+            pin_updates.insert(room_id.to_string(), project_pin_ids(&room));
+        }
+        if !room.is_space() && room.direct_targets().is_empty() {
+            for event in &joined.account_data {
+                if let Ok(AnyRoomAccountDataEvent::Tag(event)) = event.deserialize() {
+                    favorite_updates
+                        .insert(room_id.to_string(), project_favorite(&event.content.tags));
+                }
+            }
+        }
         if !room.is_space() {
             read_updates.push(RoomReadUpdate {
                 room_id: room_id.to_string(),
@@ -126,6 +157,8 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
     }
     Ok(RoomSyncBatch {
         directory,
+        pin_updates,
+        favorite_updates,
         timelines,
         read_updates,
         typing_updates,
@@ -165,6 +198,16 @@ fn alert_kind(actions: &[Action], is_direct: bool) -> Option<MessageAlertKind> {
             MessageAlertKind::ChannelMessage
         }
     })
+}
+
+fn is_pinned_state<T>(event: &Raw<T>) -> bool {
+    event.get_field::<String>("type").ok().flatten().as_deref() == Some("m.room.pinned_events")
+        && event
+            .get_field::<String>("state_key")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("")
 }
 
 fn updates_room_metadata<T>(event: &Raw<T>, direct: bool) -> bool {
