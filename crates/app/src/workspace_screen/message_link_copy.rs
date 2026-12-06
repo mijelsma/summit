@@ -24,7 +24,10 @@ pub(super) enum MessageLinkCopy {
         _task: Task<()>,
     },
     #[cfg(target_arch = "wasm32")]
-    Ready(String),
+    Ready {
+        link: String,
+        target: MessageActionTarget,
+    },
     Copied,
     Failed(MessageActionTarget),
 }
@@ -55,7 +58,7 @@ impl WorkspaceScreen {
                     } else {
                         match result {
                             #[cfg(target_arch = "wasm32")]
-                            Ok(link) => MessageLinkCopy::Ready(link),
+                            Ok(link) => MessageLinkCopy::Ready { link, target },
                             #[cfg(not(target_arch = "wasm32"))]
                             Ok(link) => {
                                 cx.write_to_clipboard(ClipboardItem::new_string(link));
@@ -74,11 +77,13 @@ impl WorkspaceScreen {
     fn can_copy_message_link(&self, target: &MessageActionTarget, cx: &App) -> bool {
         target.is_current(self, cx)
             && target.message_id.starts_with('$')
-            && self.current_live_rooms(cx).is_some_and(|live| {
-                live.history
-                    .message(&target.message_id)
-                    .is_some_and(|message| !message.is_redacted())
-            })
+            && self
+                .current_live_rooms(cx)
+                .and_then(|live| live.history.message(&target.message_id))
+                .map_or_else(
+                    || self.has_available_reference(&target.message_id, cx),
+                    |message| !message.is_redacted(),
+                )
     }
 
     pub(super) fn message_link_notice(
@@ -101,7 +106,11 @@ impl WorkspaceScreen {
             MessageLinkCopy::Idle => return None,
             MessageLinkCopy::Copying { .. } => (WorkspaceStatus::CopyingMessageLink, None),
             #[cfg(target_arch = "wasm32")]
-            MessageLinkCopy::Ready(_) => (
+            MessageLinkCopy::Ready { target, .. } if !self.can_copy_message_link(target, cx) => {
+                return None;
+            }
+            #[cfg(target_arch = "wasm32")]
+            MessageLinkCopy::Ready { .. } => (
                 WorkspaceStatus::MessageLinkReady,
                 Some(
                     div()
@@ -114,7 +123,9 @@ impl WorkspaceScreen {
                                 .label("Copy link")
                                 .on_click(cx.listener(|screen, _, _, cx| {
                                     // Clipboard writes in browsers need a direct input gesture.
-                                    if let MessageLinkCopy::Ready(link) = &screen.message_link_copy
+                                    if let MessageLinkCopy::Ready { link, target } =
+                                        &screen.message_link_copy
+                                        && screen.can_copy_message_link(target, cx)
                                     {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
                                             link.clone(),

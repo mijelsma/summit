@@ -52,6 +52,32 @@ fn pinned_messages_follow_sync_and_preserve_the_draft_when_revealed(cx: &mut Tes
             ]))
         }),
     ));
+    let link = "https://matrix.to/#/!studio:example.org/$older?via=example.org";
+    let stale_link = "https://matrix.to/#/!studio:example.org/$older?via=other.test";
+    let copy_waiter = Rc::new(Cell::new(None::<Waker>));
+    let release_copy = Rc::new(Cell::new(false));
+    source.message_permalink_requests.borrow_mut().extend([
+        (
+            STUDIO,
+            "$older",
+            Box::pin(async move { Ok(link.into()) }) as MessagePermalinkFuture,
+        ),
+        (
+            STUDIO,
+            "$older",
+            Box::pin(poll_fn({
+                let copy_waiter = copy_waiter.clone();
+                let release_copy = release_copy.clone();
+                move |cx| {
+                    if release_copy.get() {
+                        return Poll::Ready(Ok(stale_link.into()));
+                    }
+                    copy_waiter.set(Some(cx.waker().clone()));
+                    Poll::Pending
+                }
+            })),
+        ),
+    ]);
     let release = Rc::new(Cell::new(false));
     let waiter = Rc::new(Cell::new(None::<Waker>));
     source.updates.borrow_mut().push_back(Box::pin(poll_fn({
@@ -110,16 +136,58 @@ fn pinned_messages_follow_sync_and_preserve_the_draft_when_revealed(cx: &mut Tes
             .find(("message-content", 1usize));
         window.find_by_label("This pin needs encryption keys");
         window.find("retry-pinned-messages");
+        assert!(
+            window
+                .within("pinned-message:$locked")
+                .try_find_by_label("Copy message link")
+                .is_none()
+        );
+        let copy = "copy-referenced-message-link:$older";
+        for _ in 0..28 {
+            if window.find(copy).focused() == Some(true) {
+                break;
+            }
+            window.press("tab", cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(window.find(copy).focused(), Some(true));
+        window.press("enter", cx);
     })
     .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .as_deref(),
+        Some(link)
+    );
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("copy-referenced-message-link:$older", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(source.message_permalink_requests.borrow().is_empty());
     release.set(true);
     waiter.take().expect("awaiting sync").wake();
     cx.run_until_parked();
+    release_copy.set(true);
+    copy_waiter.take().expect("awaiting permalink").wake();
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .as_deref(),
+        Some(link)
+    );
     cx.simulate_window_resize(window, size(px(620.), px(780.)));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("pinned-message:$locked").is_none());
         window.find_by_label("Pinned message deleted");
+        assert!(
+            window
+                .try_find("copy-referenced-message-link:$older")
+                .is_none()
+        );
         assert!(
             window
                 .within("pinned-message:$older")
