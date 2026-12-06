@@ -138,6 +138,7 @@ pub struct WorkspaceScreen {
     timeline_scroll: gpui_kit::base::VirtualListScrollHandle,
     preview_timeline_layouts: HashMap<String, TimelineLayoutCache>,
     pending_message_reveal: Option<room_history::MessageReveal>,
+    active_thread: Option<gpui_kit::WeakEntity<message_thread::MessageThread>>,
     timeline_focus: FocusHandle,
     composer: Entity<TextareaState>,
     composer_reply_to: Option<String>,
@@ -388,6 +389,7 @@ impl WorkspaceScreen {
             timeline_scroll: gpui_kit::base::VirtualListScrollHandle::new(),
             preview_timeline_layouts,
             pending_message_reveal: None,
+            active_thread: None,
             timeline_focus: cx.focus_handle().tab_stop(true),
             sidebar_scroll: ScrollHandle::new(),
             sidebar_destination: SidebarDestination::Home,
@@ -563,7 +565,7 @@ impl WorkspaceScreen {
             .child(composer(
                 self.composer.clone(),
                 message_prompt(room),
-                narrow,
+                crate::design::components::ComposerPlacement::Conversation { narrow },
                 palette,
                 self.composer_submission(&room.id, palette, cx),
             ))

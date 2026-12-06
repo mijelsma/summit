@@ -39,10 +39,15 @@ pub(crate) struct ComposerSubmission {
     pub(crate) submit: SubmitMessage,
 }
 
+pub(crate) enum ComposerPlacement {
+    Conversation { narrow: bool },
+    Dialog,
+}
+
 pub(crate) fn composer(
     state: Entity<TextareaState>,
     prompt: String,
-    narrow: bool,
+    placement: ComposerPlacement,
     palette: Palette,
     submission: Option<ComposerSubmission>,
 ) -> impl IntoElement {
@@ -105,13 +110,18 @@ pub(crate) fn composer(
             }
         });
     let shortcut_editor = state.clone();
-    div()
+    let region = div()
         .id("composer-region")
-        .min_h(px(dimension::COMPOSER_MIN))
-        .px(px(if narrow { space::LG } else { space::XXL }))
-        .pt(px(space::SM))
-        .pb(px(if narrow { space::MD } else { space::XL }))
-        .bg(rgb(palette.surface))
+        .min_h(px(dimension::COMPOSER_MIN));
+    let region = match placement {
+        ComposerPlacement::Conversation { narrow } => region
+            .px(px(if narrow { space::LG } else { space::XXL }))
+            .pt(px(space::SM))
+            .pb(px(if narrow { space::MD } else { space::XL }))
+            .bg(rgb(palette.surface)),
+        ComposerPlacement::Dialog => region,
+    };
+    region
         .children(
             [
                 ("composer-send-failed", file_error.or(failure)),
