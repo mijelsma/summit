@@ -1,9 +1,8 @@
 use gpui_kit::{
     Div, ElementId, FontWeight, IntoElement, Pixels, SharedString, TestSupportExt as _,
     assets::IconName,
-    component::{
-        Disableable as _, Icon, Sizable as _, button::Button, checkbox::Checkbox, radio::Radio,
-    },
+    base::Radio,
+    component::{Disableable as _, Icon, Sizable as _, button::Button, checkbox::Checkbox},
     div,
     prelude::*,
     px, relative, rgb,
@@ -86,28 +85,80 @@ pub(crate) fn checks(choices: &[(&'static str, &'static str)]) -> Div {
     )
 }
 
-pub(crate) fn radios(choices: &[(&'static str, &'static str)]) -> Div {
-    radio_choices(choices, None)
-}
-
 pub(crate) fn radio_choices(
     choices: &[(&'static str, &'static str)],
     current: Option<&str>,
+    palette: Palette,
 ) -> Div {
-    div().flex().flex_col().gap(px(space::SM)).children(
+    div().flex().flex_col().gap(px(space::XS)).children(
         choices
             .iter()
             .copied()
-            .map(|(id, label)| radio_choice(id, label, current == Some(id))),
+            .map(|(id, label)| radio_choice(id, label, current == Some(id), None, palette)),
     )
 }
 
-pub(crate) fn radio_choice(id: &'static str, label: &'static str, checked: bool) -> Radio {
+pub(crate) fn radio_choice(
+    id: &'static str,
+    label: &'static str,
+    checked: bool,
+    detail: Option<&'static str>,
+    palette: Palette,
+) -> Radio {
     Radio::new(id)
-        .small()
-        .label(label)
+        .accessibility_label(label)
         .checked(checked)
         .disabled(true)
+        .flex()
+        .items_start()
+        .gap(px(space::MD))
+        .text_size(px(typography::BODY))
+        .text_color(rgb(palette.text_muted))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(typography::BODY * 1.4))
+                .flex_shrink_0()
+                .child(radio_indicator(checked, palette)),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(space::XS))
+                .line_height(relative(1.4))
+                .child(label)
+                .children(detail.map(|detail| hint(detail, palette))),
+        )
+}
+
+pub(crate) fn radio_indicator(checked: bool, palette: Palette) -> impl IntoElement {
+    let border = if checked {
+        palette.accent
+    } else {
+        palette.control_border
+    };
+    div()
+        .id("radio-indicator")
+        .test_support()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(dimension::PREFERENCES_RADIO_SIZE))
+        .flex_shrink_0()
+        .rounded_full()
+        .border_1()
+        .border_color(rgb(border))
+        .children(checked.then(|| {
+            div()
+                .id("radio-dot")
+                .test_support()
+                .size(px(dimension::PREFERENCES_RADIO_DOT))
+                .rounded_full()
+                .bg(rgb(palette.accent))
+        }))
 }
 
 fn field_button(id: impl Into<ElementId>, palette: Palette) -> Button {

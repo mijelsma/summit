@@ -1,7 +1,7 @@
 use gpui_kit::{AnyElement, Div, FontWeight, div, prelude::*, px, rgb};
 
 use crate::design::components::preference_form::{
-    checks, divider, heading, hint, radios, section, unavailable_button,
+    checks, divider, heading, hint, radio_choices, section, unavailable_button,
 };
 use crate::design::{
     components::{AvatarStyle, avatar},
@@ -49,10 +49,14 @@ pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> 
         .gap(px(space::XL))
         .child(
             section("Message layout")
-                .child(radios(&[
-                    ("media-density-comfortable", "Comfortable"),
-                    ("media-density-compact", "Compact"),
-                ]))
+                .child(radio_choices(
+                    &[
+                        ("media-density-comfortable", "Comfortable"),
+                        ("media-density-compact", "Compact"),
+                    ],
+                    None,
+                    palette,
+                ))
                 .child(example(
                     "Maya Chen",
                     "The design notes are ready to review.",
@@ -62,10 +66,14 @@ pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> 
         .child(divider(palette))
         .child(
             section("Names")
-                .child(radios(&[
-                    ("media-names-full", "Full & display names"),
-                    ("media-names-display", "Display names"),
-                ]))
+                .child(radio_choices(
+                    &[
+                        ("media-names-full", "Full & display names"),
+                        ("media-names-display", "Display names"),
+                    ],
+                    None,
+                    palette,
+                ))
                 .child(example(
                     "Jordan",
                     "I’ll take a look this afternoon.",
@@ -118,13 +126,17 @@ pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> 
                         "Show one-click reactions on messages",
                     ),
                 ]))
-                .child(radios(&[
-                    (
-                        "media-quick-reactions-frequent",
-                        "Use my most frequent emoji",
-                    ),
-                    ("media-quick-reactions-custom", "Choose my own reactions"),
-                ])),
+                .child(radio_choices(
+                    &[
+                        (
+                            "media-quick-reactions-frequent",
+                            "Use my most frequent emoji",
+                        ),
+                        ("media-quick-reactions-custom", "Choose my own reactions"),
+                    ],
+                    None,
+                    palette,
+                )),
         )
         .child(divider(palette))
         .child(section("Inline media and links").child(checks(&[

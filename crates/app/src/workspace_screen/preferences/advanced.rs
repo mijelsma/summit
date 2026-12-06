@@ -1,7 +1,7 @@
 use gpui_kit::{Div, component::kbd::Kbd, div, prelude::*, px};
 
 use crate::design::components::preference_form::{
-    check, checks, divider, heading, hint, inactive_field, radio_choices, radios, section,
+    check, checks, divider, heading, hint, inactive_field, radio_choices, section,
     unavailable_button,
 };
 use crate::design::tokens::{color::Palette, space};
@@ -46,6 +46,7 @@ pub(super) fn advanced(palette: Palette) -> Div {
                         ("input-enter-newline", "Start a new line"),
                     ],
                     Some("input-enter-send"),
+                    palette,
                 ))
                 .child(
                     div()
@@ -64,10 +65,14 @@ pub(super) fn advanced(palette: Palette) -> Div {
                 .child(heading("Exclude channels from search results"))
                 .child(inactive_field("Type a channel name…", palette))
                 .child(heading("Default sort order"))
-                .child(radios(&[
-                    ("search-sort-relevance", "Most relevant"),
-                    ("search-sort-last-used", "Last used"),
-                ])),
+                .child(radio_choices(
+                    &[
+                        ("search-sort-relevance", "Most relevant"),
+                        ("search-sort-last-used", "Last used"),
+                    ],
+                    None,
+                    palette,
+                )),
         )
         .child(divider(palette))
         .child(

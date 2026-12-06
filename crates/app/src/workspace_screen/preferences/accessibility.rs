@@ -42,7 +42,7 @@ pub(super) fn accessibility(reduce_motion: bool, palette: Palette) -> Div {
         )
         .child(
             section("Zoom")
-                .child(radio_choices(&ZOOM_LEVELS, Some("zoom-100")))
+                .child(radio_choices(&ZOOM_LEVELS, Some("zoom-100"), palette))
                 .child(hint(
                     "Summit uses your device or browser’s display scaling.",
                     palette,

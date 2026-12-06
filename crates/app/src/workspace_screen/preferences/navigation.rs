@@ -16,7 +16,7 @@ use crate::{
     design::{
         components::{
             destination_label_icon,
-            preference_form::{heading, hint, icon_checkbox, section},
+            preference_form::{heading, hint, icon_checkbox, radio_indicator, section},
         },
         tokens::{color::Palette, dimension, radius, space, typography},
     },
@@ -153,16 +153,10 @@ fn appearance_choices(
                         div()
                             .flex()
                             .items_center()
-                            .justify_between()
-                            .gap(px(space::XS))
+                            .gap(px(space::SM))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(label)
-                            .children(selected.then(|| {
-                                Icon::new(IconName::Check)
-                                    .size(px(dimension::PREFERENCES_NAV_ICON))
-                                    .flex_shrink_0()
-                                    .text_color(rgb(palette.accent))
-                            })),
+                            .child(radio_indicator(selected, palette))
+                            .child(label),
                     )
                     .child(navigation_preview(id, preferences, icons_only, palette))
                     .on_change(move |_, _, _, cx| {

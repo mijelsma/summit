@@ -414,6 +414,14 @@ fn preferences_keep_navigation_visible_while_the_page_scrolls(cx: &mut TestAppCo
             assert_eq!(option.checked(), Some(checked));
             assert_eq!(option.disabled(), Some(true));
         }
+        let sort_name = window.within("home-sort-name");
+        let ring = sort_name.find("radio-indicator").bounds();
+        let dot = sort_name.find("radio-dot").bounds();
+        assert_eq!(ring.center(), dot.center());
+        assert!(dot.size.width < ring.size.width);
+        let sort_recent = window.within("home-sort-recent");
+        assert_eq!(sort_recent.find("radio-indicator").bounds().size, ring.size);
+        assert!(sort_recent.try_find("radio-dot").is_none());
         assert_eq!(
             window.find("home-mentions-first").label(),
             Some("Move conversations with unread mentions to the top of each section"),
@@ -1240,6 +1248,13 @@ fn navigation_preferences_reorder_hide_and_restore_the_workspace_tabs(cx: &mut T
         window.render_frame(cx);
         assert_eq!(window.find("nav-icons-only").checked(), Some(true));
         assert_eq!(window.find("nav-icons-text").checked(), Some(false));
+        assert!(window.within("nav-icons-only").find("radio-dot").visible());
+        assert!(
+            window
+                .within("nav-icons-text")
+                .try_find("radio-dot")
+                .is_none()
+        );
         window.click("close", cx);
         window.render_frame(cx);
         assert!(window.try_find("rail-dms").is_none());

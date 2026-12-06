@@ -11,7 +11,7 @@ use crate::design::{
     components::{
         count_badge,
         preference_form::{
-            check, checks, description, divider, heading, hint, icon_checkbox, radio_choice,
+            check, checks, description, divider, heading, icon_checkbox, radio_choice,
             radio_choices, section, unavailable_checkbox,
         },
     },
@@ -126,14 +126,24 @@ pub(super) fn home(palette: Palette) -> Div {
         .child(
             section("Filter conversations by")
                 .pb(px(space::SM))
+                .gap(px(space::XS))
                 .children([
-                    radio_choice("home-filter-active", "Active only", true).child(hint(
-                        "Conversations with new messages in the last 30 days",
+                    radio_choice(
+                        "home-filter-active",
+                        "Active only",
+                        true,
+                        Some("Conversations with new messages in the last 30 days"),
                         palette,
-                    )),
-                    radio_choice("home-filter-unread", "Unread messages", false),
-                    radio_choice("home-filter-mentions", "Mentions", false),
-                    radio_choice("home-filter-all", "All", false),
+                    ),
+                    radio_choice(
+                        "home-filter-unread",
+                        "Unread messages",
+                        false,
+                        None,
+                        palette,
+                    ),
+                    radio_choice("home-filter-mentions", "Mentions", false, None, palette),
+                    radio_choice("home-filter-all", "All", false, None, palette),
                 ]),
         )
         .child(divider(palette))
@@ -150,6 +160,7 @@ pub(super) fn home(palette: Palette) -> Div {
                         ),
                     ],
                     Some("home-sort-name"),
+                    palette,
                 )),
         )
         .child(divider(palette))
