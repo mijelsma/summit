@@ -124,21 +124,7 @@ impl MessageAlertBackend for BrowserMessageAlerts {
     }
 
     fn permission(&self) -> MessageAlertPermission {
-        let Some(window) = web_sys::window() else {
-            return MessageAlertPermission::Unavailable;
-        };
-        if !window.is_secure_context()
-            || !js_sys::Reflect::has(window.as_ref(), &JsValue::from_str("Notification"))
-                .unwrap_or(false)
-        {
-            return MessageAlertPermission::Unavailable;
-        }
-        match Notification::permission() {
-            NotificationPermission::Default => MessageAlertPermission::Requestable,
-            NotificationPermission::Granted => MessageAlertPermission::Granted,
-            NotificationPermission::Denied => MessageAlertPermission::Blocked,
-            _ => MessageAlertPermission::Unavailable,
-        }
+        browser_permission()
     }
 
     fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission> {
@@ -151,7 +137,7 @@ impl MessageAlertBackend for BrowserMessageAlerts {
             if let Ok(request) = request {
                 let _ = JsFuture::from(request).await;
             }
-            Self.permission()
+            browser_permission()
         })
     }
 
@@ -176,6 +162,24 @@ impl MessageAlertBackend for BrowserMessageAlerts {
                 None => false,
             }
         })
+    }
+}
+
+fn browser_permission() -> MessageAlertPermission {
+    let Some(window) = web_sys::window() else {
+        return MessageAlertPermission::Unavailable;
+    };
+    if !window.is_secure_context()
+        || !js_sys::Reflect::has(window.as_ref(), &JsValue::from_str("Notification"))
+            .unwrap_or(false)
+    {
+        return MessageAlertPermission::Unavailable;
+    }
+    match Notification::permission() {
+        NotificationPermission::Default => MessageAlertPermission::Requestable,
+        NotificationPermission::Granted => MessageAlertPermission::Granted,
+        NotificationPermission::Denied => MessageAlertPermission::Blocked,
+        _ => MessageAlertPermission::Unavailable,
     }
 }
 
