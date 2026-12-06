@@ -213,6 +213,9 @@ fn switches_channels_with_tab_enter_and_space(cx: &mut TestAppContext) {
         assert_eq!(window.find("workspace-create-menu").focused(), Some(true));
         window.press("tab", cx);
         window.render_frame(cx);
+        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
+        window.press("tab", cx);
+        window.render_frame(cx);
         assert_eq!(window.find("workspace-preferences").focused(), Some(true));
         window.press("tab", cx);
         window.render_frame(cx);
@@ -539,6 +542,9 @@ fn narrow_channel_list_scrolls_below_a_fixed_back_control_and_resets_on_resize(
         assert_eq!(window.find("rail-activity").focused(), Some(true));
         window.press("tab", cx);
         assert_eq!(window.find("workspace-create-menu").focused(), Some(true));
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
         window.press("tab", cx);
         assert_eq!(window.find("workspace-preferences").focused(), Some(true));
         window.press("tab", cx);
@@ -7572,6 +7578,239 @@ fn retries_working_hours_when_native_readback_was_temporarily_unavailable(cx: &m
         backend.preferences.borrow()[&account].working_hours,
         WorkingHours::new(540, 1050)
     );
+}
+
+#[gpui_kit::test]
+fn focus_mode_uses_the_same_session_across_windows_and_preserves_a_narrow_draft(
+    cx: &mut TestAppContext,
+) {
+    let review = Room::new("!review:example.org", "review", "", 4, Vec::new());
+    let rooms = room_requests([
+        Box::pin(async { Ok(vec![joined_channel(), review]) }) as FixtureRoomListFuture
+    ]);
+    rooms.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(async { Ok(RoomHistoryPage::default()) }),
+    ));
+    let window = open_restored_workspace(cx, rooms);
+    let other = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Open #review");
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let composer = window
+            .find_by_label("Message #studio")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.within("message-composer").click(composer, cx);
+        window.input("Keep this draft", cx);
+        window.click("workspace-focus-mode", cx);
+    })
+    .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
+        window.find_by_label("Open #review, 4 unread messages");
+        window.click("rail-activity", cx);
+        window.render_frame(cx);
+        window.find("unread-conversations-section");
+        window.find_by_label("Open #review, 4 unread messages");
+    })
+    .unwrap();
+    cx.update_window(other, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find_by_label("Open #product, 4 unread messages")
+                .is_some()
+        );
+    })
+    .unwrap();
+
+    cx.simulate_window_resize(window, size(px(620.), px(780.)));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("workspace-focus-mode").is_none());
+        open_account_menu(window, cx);
+        window.find_by_label("Turn off Focus mode");
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
+        window.find_by_label("Open #review");
+        window.click("back-to-conversation", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message #studio").value(),
+            Some("Keep this draft")
+        );
+    })
+    .unwrap();
+    cx.update_window(other, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Open #product");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn focus_mode_suppresses_alerts_across_accounts_without_changing_their_policy(
+    cx: &mut TestAppContext,
+) {
+    use chrono::TimeZone as _;
+    use matrix_workspace_core::{IncomingMessageAlert, MessageAlertKind};
+
+    let first = authenticated_account();
+    let second =
+        AuthenticatedAccount::new("@alice:second.test".into(), "https://second.test/".into());
+    let deadline = chrono::Local
+        .with_ymd_and_hms(2099, 12, 7, 19, 57, 0)
+        .unwrap()
+        .timestamp();
+    let first_preferences = MessageAlertPreferences {
+        enabled: true,
+        paused_until: Some(deadline),
+        ..Default::default()
+    };
+    let mut second_preferences = MessageAlertPreferences {
+        enabled: true,
+        ..Default::default()
+    };
+    second_preferences.dock.bounce = true;
+    let mut backend = FixtureMessageAlerts::new(MessageAlertPermission::Granted);
+    backend.dock = Some(FixtureNotificationDock::default());
+    let backend = Rc::new(backend);
+    backend.preferences.borrow_mut().extend([
+        (first.clone(), first_preferences),
+        (second.clone(), second_preferences),
+    ]);
+    let rooms = room_requests([
+        Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture,
+        Box::pin(async { Ok(vec![joined_channel()]) }),
+    ]);
+    rooms.expected_accounts.borrow_mut().push(second.clone());
+    let released = Rc::new(Cell::new(0));
+    let waiting = Rc::new(Cell::new(None::<Waker>));
+    for (index, event) in ["$paused", "$focused", "$blocked", "$focused", "$fresh"]
+        .into_iter()
+        .enumerate()
+    {
+        rooms.updates.borrow_mut().push_back(Box::pin(poll_fn({
+            let released = released.clone();
+            let waiting = waiting.clone();
+            move |cx| {
+                if released.get() <= index {
+                    waiting.set(Some(cx.waker().clone()));
+                    return Poll::Pending;
+                }
+                Poll::Ready(Ok(RoomSyncBatch {
+                    message_alerts: vec![IncomingMessageAlert {
+                        room_id: "!studio:example.org".into(),
+                        event_id: event.into(),
+                        kind: MessageAlertKind::MentionOrDirectMessage,
+                    }],
+                    ..RoomSyncBatch::default()
+                }))
+            }
+        })));
+        if index == 0 {
+            // The first account waits for another batch until we switch away.
+            rooms.updates.borrow_mut().push_back(Box::pin(pending()));
+        }
+    }
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services
+            .with_message_alerts(backend.clone())
+            .with_account_directory(Rc::new(FixtureAccountDirectory {
+                accounts: vec![first.clone(), second.clone()],
+                fail_next: Cell::new(false),
+            }))
+    });
+    let deliver = |count, cx: &mut TestAppContext| {
+        released.set(count);
+        waiting.take().unwrap().wake();
+        cx.run_until_parked();
+    };
+    let dock = backend.dock.as_ref().unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(dock.badge.get());
+        dock.attention.set(Some(DockBounce::Once));
+        window.click("workspace-focus-mode", cx);
+    })
+    .unwrap();
+    assert!(!dock.badge.get());
+    assert_eq!(dock.attention.get(), None);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    assert!(dock.badge.get());
+    deliver(1, cx);
+    assert_eq!(backend.delivered.get(), 0);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-focus-mode", cx);
+        window.render_frame(cx);
+        open_account_picker(window, cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!dock.badge.get());
+        assert_eq!(
+            window.find("workspace-account-menu").label(),
+            Some("Profile and account for @alice:second.test"),
+        );
+        open_account_menu(window, cx);
+        window.find_by_label("Turn off Focus mode");
+        window.press("escape", cx);
+    })
+    .unwrap();
+    deliver(2, cx);
+    assert_eq!(backend.delivered.get(), 0);
+
+    // Focus can still be changed when the OS blocks notification permission.
+    backend.permission.set(MessageAlertPermission::Blocked);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        choose_account_action("Turn off Focus mode", window, cx);
+    })
+    .unwrap();
+    deliver(3, cx);
+    assert_eq!(backend.delivered.get(), 0);
+    assert_eq!(backend.requests.get(), 0);
+
+    backend.permission.set(MessageAlertPermission::Granted);
+    deliver(4, cx);
+    assert_eq!(backend.delivered.get(), 0);
+    deliver(5, cx);
+    assert_eq!(backend.delivered.get(), 1);
+    assert_eq!(dock.attention.get(), Some(DockBounce::Once));
+    assert_eq!(backend.preferences.borrow()[&first], first_preferences);
+    assert_eq!(backend.preferences.borrow()[&second], second_preferences);
 }
 
 #[gpui_kit::test]

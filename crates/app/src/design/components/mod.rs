@@ -62,5 +62,5 @@ pub(crate) use timeline_date::timeline_date;
 pub(crate) use unread_divider::unread_divider;
 pub(crate) use workspace_empty_state::{WorkspaceEmptyState, workspace_empty_state};
 pub(crate) use workspace_header::{WorkspaceHeading, workspace_header};
-pub(crate) use workspace_rail::{workspace_mark, workspace_rail};
+pub(crate) use workspace_rail::{workspace_focus_button, workspace_mark, workspace_rail};
 pub(crate) use workspace_top_bar::workspace_top_bar;
