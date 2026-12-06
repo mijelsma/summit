@@ -1,23 +1,23 @@
 use std::rc::Rc;
 
 use gpui_kit::{Context, Task};
-use matrix_workspace_core::{NavigationPreferenceStore, NavigationPreferences};
+use matrix_workspace_core::LocalPreferenceStore;
 
 #[derive(Default)]
-pub(crate) struct NavigationSettings {
-    pub(crate) preferences: NavigationPreferences,
+pub(crate) struct LocalPreferenceSettings<T> {
+    pub(crate) preferences: T,
     pub(crate) save_failed: bool,
-    store: Option<Rc<dyn NavigationPreferenceStore>>,
+    store: Option<Rc<dyn LocalPreferenceStore<T>>>,
     operation: Option<Task<()>>,
 }
 
-impl NavigationSettings {
+impl<T: Copy + PartialEq + 'static> LocalPreferenceSettings<T> {
     pub(crate) fn restore(
         &mut self,
-        store: Rc<dyn NavigationPreferenceStore>,
+        store: Rc<dyn LocalPreferenceStore<T>>,
         cx: &mut Context<Self>,
     ) {
-        let load = store.load_navigation();
+        let load = store.load_local();
         self.store = Some(store);
         self.operation = Some(cx.spawn(async move |entity, cx| {
             let preferences = load.await;
@@ -33,13 +33,9 @@ impl NavigationSettings {
         self.operation.is_some()
     }
 
-    pub(crate) fn change(
-        &mut self,
-        edit: impl FnOnce(&mut NavigationPreferences),
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn change(&mut self, edit: impl FnOnce(&mut T), cx: &mut Context<Self>) {
         // Serialize the initial restore and writes so an older value cannot
-        // replace a newer order when these operations complete out of turn.
+        // replace a newer choice when these operations complete out of turn.
         if self.is_busy() {
             return;
         }
@@ -51,7 +47,7 @@ impl NavigationSettings {
         self.preferences = next;
         self.save_failed = false;
         if let Some(store) = &self.store {
-            let save = store.save_navigation(next);
+            let save = store.save_local(next);
             self.operation = Some(cx.spawn(async move |entity, cx| {
                 let saved = save.await;
                 let _ = entity.update(cx, |settings, cx| {

@@ -1,5 +1,8 @@
 use gpui_kit::KeyBinding;
 use matrix_workspace_client::OpenPreferences;
+use matrix_workspace_core::{
+    LocalPreferenceFuture, LocalPreferenceStore, NavigationPreferences, TypingIndicatorVisibility,
+};
 
 use super::*;
 
@@ -1371,31 +1374,145 @@ fn dock_preferences_follow_unread_activity_and_keep_the_subordinate_choice(
 }
 
 #[derive(Default)]
-struct FixtureNavigationPreferences {
-    current: Cell<matrix_workspace_core::NavigationPreferences>,
+struct FixtureLocalPreference<T> {
+    current: Cell<T>,
     fail_next_save: Cell<bool>,
 }
 
-impl matrix_workspace_core::NavigationPreferenceStore for FixtureNavigationPreferences {
-    fn load_navigation(
-        &self,
-    ) -> matrix_workspace_core::NavigationPreferenceFuture<
-        matrix_workspace_core::NavigationPreferences,
-    > {
+impl<T: std::marker::Copy + 'static> LocalPreferenceStore<T> for FixtureLocalPreference<T> {
+    fn load_local(&self) -> LocalPreferenceFuture<T> {
         let current = self.current.get();
         Box::pin(async move { current })
     }
 
-    fn save_navigation(
-        &self,
-        preferences: matrix_workspace_core::NavigationPreferences,
-    ) -> matrix_workspace_core::NavigationPreferenceFuture<bool> {
+    fn save_local(&self, preference: T) -> LocalPreferenceFuture<bool> {
         let saved = !self.fail_next_save.replace(false);
         if saved {
-            self.current.set(preferences);
+            self.current.set(preference);
         }
         Box::pin(async move { saved })
     }
+}
+
+#[gpui_kit::test]
+fn typing_indicator_preference_hides_live_activity_and_restores_after_retry(
+    cx: &mut TestAppContext,
+) {
+    let store = Rc::new(FixtureLocalPreference::<TypingIndicatorVisibility>::default());
+    let open = |cx: &mut TestAppContext| {
+        let adapter =
+            room_requests(
+                [Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture],
+            );
+        let release = Rc::new(Cell::new(false));
+        let waiter = Rc::new(Cell::new(None::<Waker>));
+        adapter.updates.borrow_mut().push_back(Box::pin(poll_fn({
+            let release = release.clone();
+            let waiter = waiter.clone();
+            move |cx| {
+                if !release.get() {
+                    waiter.set(Some(cx.waker().clone()));
+                    return Poll::Pending;
+                }
+                Poll::Ready(Ok(RoomSyncBatch {
+                    typing_updates: vec![RoomTypingUpdate {
+                        room_id: "!studio:example.org".into(),
+                        participant_count: 1,
+                        participant_labels: vec!["Bob Chen".into()],
+                    }],
+                    ..RoomSyncBatch::default()
+                }))
+            }
+        })));
+        let window = open_restored_workspace_with_screen(
+            cx,
+            adapter,
+            |services| services,
+            |screen, _, cx| screen.with_typing_indicator_preferences(store.clone(), cx),
+        );
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("room", 0usize), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        release.set(true);
+        waiter.take().expect("waiting for typing update").wake();
+        cx.run_until_parked();
+        window
+    };
+
+    let open_preferences = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-messages-and-media", cx);
+        window.render_frame(cx);
+    };
+
+    let window = open(cx);
+    store.fail_next_save.set(true);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("composer-typing-status").label(),
+            Some("Bob Chen is typing…")
+        );
+        open_preferences(window, cx);
+        assert_eq!(window.find("media-typing").checked(), Some(true));
+        for _ in 0..35 {
+            if window.find("media-typing").focused() == Some(true) {
+                break;
+            }
+            window.press("tab", cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(window.find("media-typing").focused(), Some(true));
+        window.press("space", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("media-typing").checked(), Some(false));
+        window.find("typing-preference-save-failed");
+        assert!(window.try_find("composer-typing-status").is_none());
+        window.click("typing-preference-retry", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(store.current.get(), TypingIndicatorVisibility::Hide);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("typing-preference-save-failed").is_none());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("composer-typing-status").is_none());
+    })
+    .unwrap();
+
+    let window = open(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("composer-typing-status").is_none());
+        open_preferences(window, cx);
+        assert_eq!(window.find("media-typing").checked(), Some(false));
+        window.click("media-typing", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(store.current.get(), TypingIndicatorVisibility::Show);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("composer-typing-status").label(),
+            Some("Bob Chen is typing…")
+        );
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -1454,7 +1571,7 @@ fn notification_scope_menu_matches_the_field_and_fits_compact_preferences(cx: &m
 fn navigation_preferences_reorder_hide_and_restore_the_workspace_tabs(cx: &mut TestAppContext) {
     use matrix_workspace_core::SidebarDestination::{Activity, DirectMessages, Home};
 
-    let store = Rc::new(FixtureNavigationPreferences::default());
+    let store = Rc::new(FixtureLocalPreference::<NavigationPreferences>::default());
     let open = |cx: &mut TestAppContext| {
         open_restored_workspace_with_screen(
             cx,

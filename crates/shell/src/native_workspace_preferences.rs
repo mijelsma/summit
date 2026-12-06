@@ -2,8 +2,8 @@ use crate::native_preference_file::{preferences_directory, read_value, write_val
 use gpui_kit::{App, BackgroundExecutor};
 use matrix_workspace_core::{
     AppearancePreference, AppearancePreferenceStore, AppearanceStorageFuture,
-    AppearanceStorageUnavailable, NavigationPreferenceFuture, NavigationPreferenceStore,
-    NavigationPreferences,
+    AppearanceStorageUnavailable, LocalPreferenceFuture, LocalPreferenceStore,
+    NavigationPreferences, TypingIndicatorVisibility,
 };
 use std::path::{Path, PathBuf};
 
@@ -31,6 +31,28 @@ impl WorkspacePreferencesStore {
         });
         Box::pin(task)
     }
+
+    fn load_value<T: Default + Send + 'static>(
+        &self,
+        filename: &'static str,
+        parse: fn(Option<&str>) -> T,
+    ) -> LocalPreferenceFuture<T> {
+        let load = self.run(move |directory| {
+            let value = read_value(&directory.join(filename))?;
+            Ok(parse(value.as_deref()))
+        });
+        Box::pin(async move { load.await.unwrap_or_default() })
+    }
+
+    fn save_value(
+        &self,
+        filename: &'static str,
+        value: impl AsRef<str> + Send + 'static,
+    ) -> LocalPreferenceFuture<bool> {
+        let save =
+            self.run(move |directory| write_value(&directory.join(filename), value.as_ref()));
+        Box::pin(async move { save.await.is_ok() })
+    }
 }
 
 impl AppearancePreferenceStore for WorkspacePreferencesStore {
@@ -43,28 +65,30 @@ impl AppearancePreferenceStore for WorkspacePreferencesStore {
     }
 }
 
-impl NavigationPreferenceStore for WorkspacePreferencesStore {
-    fn load_navigation(&self) -> NavigationPreferenceFuture<NavigationPreferences> {
-        let load = self.run(|directory| {
-            let value = read_value(&directory.join(NAVIGATION_FILE))?;
-            Ok(NavigationPreferences::from_storage(value.as_deref()))
-        });
-        Box::pin(async move { load.await.unwrap_or_default() })
+impl LocalPreferenceStore<NavigationPreferences> for WorkspacePreferencesStore {
+    fn load_local(&self) -> LocalPreferenceFuture<NavigationPreferences> {
+        self.load_value(NAVIGATION_FILE, NavigationPreferences::from_storage)
     }
 
-    fn save_navigation(
-        &self,
-        preferences: NavigationPreferences,
-    ) -> NavigationPreferenceFuture<bool> {
-        let save = self.run(move |directory| {
-            write_value(
-                &directory.join(NAVIGATION_FILE),
-                &preferences.storage_value(),
-            )
-        });
-        Box::pin(async move { save.await.is_ok() })
+    fn save_local(&self, preferences: NavigationPreferences) -> LocalPreferenceFuture<bool> {
+        self.save_value(NAVIGATION_FILE, preferences.storage_value())
     }
 }
+
+impl LocalPreferenceStore<TypingIndicatorVisibility> for WorkspacePreferencesStore {
+    fn load_local(&self) -> LocalPreferenceFuture<TypingIndicatorVisibility> {
+        self.load_value(
+            TYPING_INDICATOR_FILE,
+            TypingIndicatorVisibility::from_storage,
+        )
+    }
+
+    fn save_local(&self, preference: TypingIndicatorVisibility) -> LocalPreferenceFuture<bool> {
+        self.save_value(TYPING_INDICATOR_FILE, preference.storage_value())
+    }
+}
+
+const TYPING_INDICATOR_FILE: &str = "typing-indicator";
 
 const NAVIGATION_FILE: &str = "navigation";
 

@@ -14,8 +14,8 @@ mod theme_preview;
 mod workspace_pages;
 
 use gpui_kit::{
-    AnyElement, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
-    ScrollHandle, Subscription, TestSupportExt as _, WeakEntity, Window, actions,
+    AnyElement, App, Context, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, Render,
+    Role, ScrollHandle, Subscription, TestSupportExt as _, WeakEntity, Window, actions,
     assets::IconName,
     component::{
         ActiveTheme as _, WindowExt as _,
@@ -26,6 +26,8 @@ use gpui_kit::{
     prelude::*,
     px, rgb,
 };
+
+use matrix_workspace_core::{NavigationPreferences, TypingIndicatorVisibility};
 
 use self::{
     category::Category, messages_and_media::messages_and_media, theme_preview::ThemePreview,
@@ -44,7 +46,7 @@ use crate::{
         components::{preference_form as form, preference_navigation_row},
         tokens::{breakpoint, color, dimension, space, typography},
     },
-    navigation_settings::NavigationSettings,
+    local_preference_settings::LocalPreferenceSettings,
     workspace_connection::WorkspaceConnection,
 };
 
@@ -61,7 +63,9 @@ struct PreferencesDialog {
     category: Option<Category>,
     appearance: Entity<AppearanceSettings>,
     theme_preview: Entity<ThemePreview>,
-    navigation: Entity<NavigationSettings>,
+    navigation: Entity<LocalPreferenceSettings<NavigationPreferences>>,
+    typing_indicator: Entity<LocalPreferenceSettings<TypingIndicatorVisibility>>,
+    _typing_indicator: Subscription,
     _navigation: Subscription,
     connection: Option<Entity<WorkspaceConnection>>,
     conversation_notifications: Option<Entity<ConversationNotifications>>,
@@ -142,6 +146,11 @@ impl WorkspaceScreen {
             let navigation = self.navigation_settings.clone();
             let navigation_changes =
                 cx.observe(&navigation, |_: &mut PreferencesDialog, _, cx| cx.notify());
+            let typing_indicator = self.typing_indicator.clone();
+            let typing_indicator_changes = cx
+                .observe(&typing_indicator, |_: &mut PreferencesDialog, _, cx| {
+                    cx.notify()
+                });
             let navigation_scroll = ScrollHandle::new();
             let categories = Category::ALL.map(|category| {
                 let focus = cx.focus_handle();
@@ -158,6 +167,8 @@ impl WorkspaceScreen {
                 theme_preview: cx.new(|_| ThemePreview::default()),
                 navigation,
                 _navigation: navigation_changes,
+                typing_indicator,
+                _typing_indicator: typing_indicator_changes,
                 connection,
                 conversation_notifications,
                 categories,
@@ -311,7 +322,9 @@ impl PreferencesDialog {
             ),
             Category::MessagesAndMedia => messages_and_media(
                 self.gif_form.clone().map(IntoElement::into_any_element),
+                &self.typing_indicator,
                 palette,
+                cx,
             ),
             Category::LanguageAndRegion => language_and_region::language_and_region(palette),
             Category::Accessibility => accessibility::accessibility(cx.reduce_motion(), palette),
@@ -462,4 +475,35 @@ impl Render for PreferencesDialog {
                     )
             }))
     }
+}
+
+fn preference_save_error<T: Copy + PartialEq + 'static>(
+    settings: &Entity<LocalPreferenceSettings<T>>,
+    error_id: &'static str,
+    retry_id: &'static str,
+    message: &'static str,
+    palette: color::Palette,
+    cx: &App,
+) -> Option<impl IntoElement> {
+    settings.read(cx).save_failed.then(|| {
+        let settings = settings.clone();
+        div()
+            .id(error_id)
+            .test_support()
+            .role(Role::Status)
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(space::SM))
+            .child(form::hint(message, palette))
+            .child(
+                Button::new(retry_id)
+                    .outline()
+                    .compact()
+                    .label("Retry")
+                    .on_click(move |_, _, cx| {
+                        settings.update(cx, |settings, cx| settings.change(|_| {}, cx));
+                    }),
+            )
+    })
 }

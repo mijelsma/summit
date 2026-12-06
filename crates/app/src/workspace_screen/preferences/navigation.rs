@@ -1,5 +1,5 @@
 use gpui_kit::{
-    App, Context, Div, Entity, FontWeight, IntoElement, Render, Role, TestSupportExt as _, Window,
+    App, Context, Div, Entity, FontWeight, IntoElement, Render, TestSupportExt as _, Window,
     assets::IconName,
     base::{Radio, RadioGroup},
     component::{
@@ -12,6 +12,8 @@ use gpui_kit::{
 };
 use matrix_workspace_core::{NavigationPreferences, SidebarDestination};
 
+use super::preference_save_error;
+
 use crate::{
     design::{
         components::{
@@ -20,15 +22,18 @@ use crate::{
         },
         tokens::{color::Palette, dimension, radius, space, typography},
     },
-    navigation_settings::NavigationSettings,
+    local_preference_settings::LocalPreferenceSettings,
 };
 
-pub(super) fn navigation(settings: &Entity<NavigationSettings>, palette: Palette, cx: &App) -> Div {
+pub(super) fn navigation(
+    settings: &Entity<LocalPreferenceSettings<NavigationPreferences>>,
+    palette: Palette,
+    cx: &App,
+) -> Div {
     let state = settings.read(cx);
     let preferences = state.preferences;
     let editable = !state.is_busy();
     let destinations = preferences.order();
-    let retry = settings.clone();
     div()
         .flex()
         .gap(px(space::XXL))
@@ -79,30 +84,18 @@ pub(super) fn navigation(settings: &Entity<NavigationSettings>, palette: Palette
                     palette,
                 )),
         )
-        .children(state.save_failed.then(|| {
-            div()
-                .id("navigation-save-failed")
-                .test_support()
-                .role(Role::Status)
-                .flex()
-                .items_center()
-                .flex_wrap()
-                .gap(px(space::SM))
-                .child(hint("Could not save your navigation choices.", palette))
-                .child(
-                    Button::new("navigation-retry")
-                        .outline()
-                        .compact()
-                        .label("Retry")
-                        .on_click(move |_, _, cx| {
-                            retry.update(cx, |settings, cx| settings.change(|_| {}, cx))
-                        }),
-                )
-        }))
+        .children(preference_save_error(
+            settings,
+            "navigation-save-failed",
+            "navigation-retry",
+            "Could not save your navigation choices.",
+            palette,
+            cx,
+        ))
 }
 
 fn appearance_choices(
-    settings: &Entity<NavigationSettings>,
+    settings: &Entity<LocalPreferenceSettings<NavigationPreferences>>,
     preferences: NavigationPreferences,
     editable: bool,
     palette: Palette,
@@ -224,7 +217,7 @@ fn navigation_preview(
 }
 
 fn tab_row(
-    settings: &Entity<NavigationSettings>,
+    settings: &Entity<LocalPreferenceSettings<NavigationPreferences>>,
     destination: SidebarDestination,
     index: usize,
     visible: bool,

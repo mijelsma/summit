@@ -1,7 +1,7 @@
 use matrix_workspace_core::{
     AppearancePreference, AppearancePreferenceStore, AppearanceStorageFuture,
-    AppearanceStorageUnavailable, NavigationPreferenceFuture, NavigationPreferenceStore,
-    NavigationPreferences,
+    AppearanceStorageUnavailable, LocalPreferenceFuture, LocalPreferenceStore,
+    NavigationPreferences, TypingIndicatorVisibility,
 };
 
 use crate::browser_storage::local_storage;
@@ -11,6 +11,27 @@ pub(crate) struct WorkspacePreferencesStore;
 impl WorkspacePreferencesStore {
     pub(crate) fn new(_: &gpui_kit::App) -> Self {
         Self
+    }
+
+    fn load_value<T: 'static>(
+        &self,
+        key: &'static str,
+        parse: fn(Option<&str>) -> T,
+    ) -> LocalPreferenceFuture<T> {
+        Box::pin(async move {
+            let value = local_storage().and_then(|storage| storage.get_item(key).ok().flatten());
+            parse(value.as_deref())
+        })
+    }
+
+    fn save_value(
+        &self,
+        key: &'static str,
+        value: impl AsRef<str> + 'static,
+    ) -> LocalPreferenceFuture<bool> {
+        Box::pin(async move {
+            local_storage().is_some_and(|storage| storage.set_item(key, value.as_ref()).is_ok())
+        })
     }
 }
 
@@ -35,28 +56,30 @@ impl AppearancePreferenceStore for WorkspacePreferencesStore {
     }
 }
 
-impl NavigationPreferenceStore for WorkspacePreferencesStore {
-    fn load_navigation(&self) -> NavigationPreferenceFuture<NavigationPreferences> {
-        Box::pin(async {
-            let value =
-                local_storage().and_then(|storage| storage.get_item(NAVIGATION_KEY).ok().flatten());
-            NavigationPreferences::from_storage(value.as_deref())
-        })
+impl LocalPreferenceStore<NavigationPreferences> for WorkspacePreferencesStore {
+    fn load_local(&self) -> LocalPreferenceFuture<NavigationPreferences> {
+        self.load_value(NAVIGATION_KEY, NavigationPreferences::from_storage)
     }
 
-    fn save_navigation(
-        &self,
-        preferences: NavigationPreferences,
-    ) -> NavigationPreferenceFuture<bool> {
-        Box::pin(async move {
-            local_storage().is_some_and(|storage| {
-                storage
-                    .set_item(NAVIGATION_KEY, &preferences.storage_value())
-                    .is_ok()
-            })
-        })
+    fn save_local(&self, preferences: NavigationPreferences) -> LocalPreferenceFuture<bool> {
+        self.save_value(NAVIGATION_KEY, preferences.storage_value())
     }
 }
+
+impl LocalPreferenceStore<TypingIndicatorVisibility> for WorkspacePreferencesStore {
+    fn load_local(&self) -> LocalPreferenceFuture<TypingIndicatorVisibility> {
+        self.load_value(
+            TYPING_INDICATOR_KEY,
+            TypingIndicatorVisibility::from_storage,
+        )
+    }
+
+    fn save_local(&self, preference: TypingIndicatorVisibility) -> LocalPreferenceFuture<bool> {
+        self.save_value(TYPING_INDICATOR_KEY, preference.storage_value())
+    }
+}
+
+const TYPING_INDICATOR_KEY: &str = "matrix-workspace-client.typing-indicator";
 
 const NAVIGATION_KEY: &str = "matrix-workspace-client.navigation";
 
