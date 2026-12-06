@@ -16,7 +16,7 @@ use matrix_workspace_core::{
 
 use super::{WorkspaceConnection, account_switcher::account_dialog_item};
 use crate::design::{
-    components::preference_form::hint,
+    components::preference_form::{hint, select_button},
     tokens::{color, dimension, space, typography},
 };
 
@@ -230,6 +230,7 @@ impl Boundary {
         slot: WorkingHoursSlot,
         hours: Option<WorkingHours>,
         active: Option<&WorkingHoursEditor>,
+        palette: color::Palette,
     ) -> AnyElement {
         let id = match self {
             Self::Start => "working-hours-start",
@@ -259,6 +260,7 @@ impl Boundary {
             value,
             self.accessible_name(slot),
             px(dimension::WORKING_TIME_WIDTH),
+            palette,
         );
         let can_pick = range.is_some() || (slot.weekday().is_some() && matches!(self, Self::Start));
         match active.cloned().filter(|_| can_pick) {
@@ -276,15 +278,16 @@ fn time_pair(
     slot: WorkingHoursSlot,
     hours: Option<WorkingHours>,
     active: Option<&WorkingHoursEditor>,
+    palette: color::Palette,
 ) -> gpui_kit::Div {
     div()
         .flex()
         .flex_wrap()
         .items_center()
         .gap(px(space::SM))
-        .child(Boundary::Start.picker(slot, hours, active))
+        .child(Boundary::Start.picker(slot, hours, active, palette))
         .child("to")
-        .child(Boundary::End.picker(slot, hours, active))
+        .child(Boundary::End.picker(slot, hours, active, palette))
 }
 
 impl WorkspaceConnection {
@@ -314,6 +317,7 @@ impl WorkspaceConnection {
             day_label(hours),
             "Notification days",
             px(dimension::WORKING_DAYS_WIDTH),
+            palette,
         );
         let days = match active.cloned() {
             Some(editor) => day_button
@@ -369,10 +373,15 @@ impl WorkspaceConnection {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(space::MD))
+                    .gap(px(space::LG))
                     .child(days)
                     .children((!custom).then(|| {
-                        time_pair(WorkingHoursSlot::Repeating(repeating_days), hours, active)
+                        time_pair(
+                            WorkingHoursSlot::Repeating(repeating_days),
+                            hours,
+                            active,
+                            palette,
+                        )
                     })),
             )
             .children(custom.then(|| {
@@ -384,7 +393,12 @@ impl WorkspaceConnection {
                             .items_center()
                             .gap(px(space::SM))
                             .child(div().w(px(dimension::WORKING_DAY_LABEL_WIDTH)).child(label))
-                            .child(time_pair(WorkingHoursSlot::Day(day), hours, active))
+                            .child(time_pair(
+                                WorkingHoursSlot::Day(day),
+                                hours,
+                                active,
+                                palette,
+                            ))
                     }),
                 )
             }))
@@ -417,18 +431,15 @@ fn schedule_button(
     label: impl Into<SharedString>,
     accessible_name: impl Into<SharedString>,
     width: Pixels,
+    palette: color::Palette,
 ) -> Button {
     let label = label.into();
     let accessible_name = accessible_name.into();
-    Button::new(id)
-        .outline()
-        .compact()
+    let accessibility_label = format!("{accessible_name}: {label}");
+    select_button(id, label, None, palette)
         .w(width)
         .max_w_full()
-        .h(px(dimension::PREFERENCES_FIELD_HEIGHT))
-        .accessibility_label(format!("{accessible_name}: {label}"))
-        .label(label)
-        .dropdown_caret(true)
+        .accessibility_label(accessibility_label)
 }
 
 fn day_label(hours: Option<WorkingHours>) -> &'static str {

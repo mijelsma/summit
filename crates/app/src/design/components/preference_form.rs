@@ -1,5 +1,5 @@
 use gpui_kit::{
-    Div, FontWeight, Pixels, SharedString,
+    Div, ElementId, FontWeight, Pixels, SharedString,
     assets::IconName,
     component::{
         Disableable as _, Icon, Sizable as _, button::Button, checkbox::Checkbox, radio::Radio,
@@ -80,7 +80,7 @@ pub(crate) fn radio_choices(
         }))
 }
 
-fn field_button(id: &'static str, palette: Palette) -> Button {
+fn field_button(id: impl Into<ElementId>, palette: Palette) -> Button {
     Button::new(id)
         .outline()
         .compact()
@@ -110,43 +110,38 @@ pub(crate) fn unavailable_select(
 }
 
 pub(crate) fn select_button(
-    id: &'static str,
+    id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     icon: Option<IconName>,
     palette: Palette,
 ) -> Button {
     let label = label.into();
-    let button = field_button(id, palette)
+    field_button(id, palette)
         .w_full()
         .max_w(select_width(icon))
         .h(px(dimension::PREFERENCES_FIELD_HEIGHT))
-        .dropdown_caret(true);
-    if let Some(icon) = icon {
-        button
-            .rounded(px(radius::MD))
-            .px(px(space::MD))
-            .pr(px(space::LG))
-            .bg(rgb(palette.surface))
-            .border_color(rgb(palette.control_border))
-            .accessibility_label(label.clone())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(px(space::MD))
-                    .text_size(px(typography::BODY))
-                    .child(
-                        Icon::new(icon)
-                            .size(px(dimension::PREFERENCES_SELECT_ICON))
-                            .flex_shrink_0(),
-                    )
-                    .child(div().min_w_0().truncate().child(label)),
-            )
-    } else {
-        button.label(label)
-    }
+        .dropdown_caret(true)
+        .rounded(px(radius::MD))
+        .px(px(space::MD))
+        .pr(px(space::LG))
+        .bg(rgb(palette.surface))
+        .border_color(rgb(palette.control_border))
+        .accessibility_label(label.clone())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(space::MD))
+                .text_size(px(typography::BODY))
+                .children(icon.map(|icon| {
+                    Icon::new(icon)
+                        .size(px(dimension::PREFERENCES_SELECT_ICON))
+                        .flex_shrink_0()
+                }))
+                .child(div().min_w_0().truncate().child(label)),
+        )
 }
 
 pub(crate) fn select_width(icon: Option<IconName>) -> Pixels {
