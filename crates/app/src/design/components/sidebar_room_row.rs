@@ -1,11 +1,9 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, FontWeight, IntoElement, Pixels, RenderOnce, ScrollHandle, SharedString,
-    Window,
+    App, FontWeight, IntoElement, Pixels, RenderOnce, ScrollHandle, SharedString, Window,
     assets::IconName,
     base::Button,
-    canvas,
     component::{Icon, Sizable as _},
     div,
     prelude::*,
@@ -14,10 +12,7 @@ use gpui_kit::{
 use matrix_workspace_core::{Room, RoomKind};
 
 use super::{
-    DmRowFocus,
-    avatar::{initials, sidebar_avatar},
-    count_badge,
-    sidebar::SelectRoom,
+    DmRowFocus, avatar::direct_conversation_avatar, count_badge, sidebar::SelectRoom,
     sidebar_row_focus::sidebar_row_focus,
 };
 use crate::{
@@ -96,7 +91,13 @@ impl RenderOnce for SidebarRoomRow {
                 .text_color(rgb(symbol_color))
                 .child("#")
                 .into_any_element(),
-            RoomKind::Direct => direct_avatar(&room, avatars, palette),
+            RoomKind::Direct => direct_conversation_avatar(
+                &room.name,
+                &room.id,
+                room.direct_peer_avatar(),
+                avatars,
+                palette,
+            ),
             RoomKind::Group => Icon::new(IconName::Users)
                 .small()
                 .text_color(rgb(symbol_color))
@@ -151,37 +152,4 @@ impl RenderOnce for SidebarRoomRow {
                 row.child(count_badge(unread_count, px(20.), badge_fill, badge_text))
             })
     }
-}
-
-fn direct_avatar(
-    room: &Room,
-    avatars: Option<Rc<ConversationAvatars>>,
-    palette: Palette,
-) -> AnyElement {
-    let initials = initials(&room.name);
-    let (Some(avatars), Some(reference)) = (avatars, room.direct_peer_avatar().cloned()) else {
-        return sidebar_avatar(initials, None, false, palette).into_any_element();
-    };
-    let room_id = room.id.clone();
-    // The full sidebar keeps offscreen rows mounted for keyboard focus.
-    // Prepaint knows their actual clipped bounds, including after scrolling.
-    canvas(
-        move |bounds, window, cx| {
-            if bounds.intersect(&window.content_mask().bounds).is_empty() {
-                return None;
-            }
-            let photo = avatars.photo(&room_id, &reference, window, cx);
-            let mut element = sidebar_avatar(initials, photo, false, palette).into_any_element();
-            element.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
-            Some(element)
-        },
-        |_, element, window, cx| {
-            if let Some(mut element) = element {
-                element.paint(window, cx);
-            }
-        },
-    )
-    .size(px(dimension::COMPACT_AVATAR))
-    .flex_shrink_0()
-    .into_any_element()
 }

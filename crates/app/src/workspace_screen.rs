@@ -10,6 +10,7 @@ mod conversation_finder;
 mod conversation_message_search;
 mod conversation_notifications;
 mod conversation_pins;
+mod conversation_search_index;
 mod conversation_shared_items;
 mod direct_message_filter;
 mod draft_persistence;

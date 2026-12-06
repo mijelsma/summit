@@ -188,6 +188,7 @@ pub(crate) async fn project_joined_room(
     )
     .with_kind(kind)
     .with_pinned_event_ids(project_pin_ids(room))
+    .with_canonical_alias(room.canonical_alias().map(|alias| alias.to_string()))
     .with_direct_peer_avatar(avatar);
     if kind == RoomKind::Channel
         && let Ok(Some(tags)) = room.tags().await
