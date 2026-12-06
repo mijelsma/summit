@@ -137,6 +137,73 @@ fn keyboard_appearance_choice_is_restored_in_a_new_window(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn theme_previews_switch_tabs_and_fit_narrow_preferences(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let store = Rc::new(TestAppearanceStore::default());
+    let window = open_test_workspace(cx, 1180., demo_presentation(), store.clone());
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-appearance", cx);
+        window.render_frame(cx);
+        let first = window.find("theme-swatch-0-0").bounds();
+        let third = window.find("theme-swatch-0-2").bounds();
+        assert_eq!(first.top(), third.top());
+        assert!(first.right() < third.left());
+        let custom = window
+            .find_by_label("Custom theme")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.click(custom, cx);
+        window.render_frame(cx);
+        assert!(window.try_find("appearance-theme-presets").is_none());
+        let navigation = window.find(("theme-color", 0usize)).bounds();
+        let selection = window.find(("theme-color", 1usize)).bounds();
+        assert_eq!(navigation.top(), selection.top());
+        assert!(navigation.right() < selection.left());
+        assert_eq!(window.find("theme-share").disabled(), Some(true));
+        window.click_at(
+            ("theme-color", 0usize),
+            point(navigation.size.width / 2., navigation.size.height - px(16.)),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(window.find_by_label("HSLA").visible());
+        window.press("escape", cx);
+        assert!(window.try_find_by_label("HSLA").is_none());
+        assert!(window.find("appearance-theme-custom").visible());
+    })
+    .unwrap();
+    cx.simulate_window_resize(window, size(px(360.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let navigation = window.find(("theme-color", 0usize)).bounds();
+        let selection = window.find(("theme-color", 1usize)).bounds();
+        assert_eq!(navigation.left(), selection.left());
+        assert!(navigation.bottom() < selection.top());
+        assert!(selection.right() <= px(360.));
+        let presets = window
+            .find_by_label("Summit themes")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.click(presets, cx);
+        window.render_frame(cx);
+        let second = window.find("theme-swatch-0-1").bounds();
+        let third = window.find("theme-swatch-0-2").bounds();
+        assert!(second.bottom() < third.top());
+        assert!(second.right() <= px(360.));
+    })
+    .unwrap();
+    assert_eq!(store.preference.get(), AppearancePreference::System);
+}
+
+#[gpui_kit::test]
 fn preferences_keep_the_section_and_keyboard_focus_across_resize(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     let window = open_test_workspace(

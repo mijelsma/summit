@@ -8,6 +8,7 @@ mod mark_as_read;
 mod messages_and_media;
 mod navigation;
 mod notifications;
+mod theme_preview;
 mod workspace_pages;
 
 use gpui_kit::{
@@ -24,7 +25,9 @@ use gpui_kit::{
     px, rgb,
 };
 
-use self::{category::Category, messages_and_media::messages_and_media};
+use self::{
+    category::Category, messages_and_media::messages_and_media, theme_preview::ThemePreview,
+};
 
 use super::{
     WorkspaceScreen,
@@ -55,6 +58,7 @@ actions!(
 struct PreferencesDialog {
     category: Option<Category>,
     appearance: Entity<AppearanceSettings>,
+    theme_preview: Entity<ThemePreview>,
     navigation: Entity<NavigationSettings>,
     _navigation: Subscription,
     connection: Option<Entity<WorkspaceConnection>>,
@@ -149,6 +153,7 @@ impl WorkspaceScreen {
             PreferencesDialog {
                 category: (!is_compact(window)).then_some(Category::Availability),
                 appearance: self.appearance.clone(),
+                theme_preview: cx.new(|_| ThemePreview::default()),
                 navigation,
                 _navigation: navigation_changes,
                 connection,
@@ -297,9 +302,11 @@ impl PreferencesDialog {
             ),
             Category::Navigation => navigation::navigation(&self.navigation, palette, cx),
             Category::Home => workspace_pages::home(palette),
-            Category::Appearance => {
-                appearance::appearance(self.appearance.clone().into_any_element(), palette)
-            }
+            Category::Appearance => appearance::appearance(
+                self.appearance.clone().into_any_element(),
+                self.theme_preview.clone().into_any_element(),
+                palette,
+            ),
             Category::MessagesAndMedia => messages_and_media(
                 self.gif_form.clone().map(IntoElement::into_any_element),
                 palette,

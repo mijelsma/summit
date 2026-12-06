@@ -118,15 +118,57 @@ pub mod color {
 
     pub(crate) const MODAL_BACKDROP: u32 = 0x00000085;
 
-    pub(crate) const THEME_SWATCHES: [(&str, u32); 8] = [
-        ("Summit Plum", 0x6a3771),
-        ("Ember", 0xa84b28),
-        ("Amber", 0x9b751d),
-        ("Evergreen", 0x296750),
-        ("Glacier", 0x226388),
-        ("Mulberry", 0x8d3c59),
-        ("Graphite", 0x555a64),
-        ("Indigo", 0x514f9a),
+    pub(crate) type ThemeSwatch = (&'static str, [u32; 2]);
+
+    pub(crate) const THEME_SWATCHES: [(&str, &[ThemeSwatch]); 4] = [
+        (
+            "Single color",
+            &[
+                ("Summit Plum", [0x6a3771, 0x36264e]),
+                ("Ember", [0xe47c46, 0x8c321c]),
+                ("Amber", [0xffe894, 0xc98a16]),
+                ("Evergreen", [0x39a77b, 0x175844]),
+                ("Glacier", [0x398fb4, 0x123b5a]),
+                ("Mulberry", [0xcc7099, 0x71304e]),
+                ("Graphite", [0x9b9faa, 0x41444e]),
+                ("Indigo", [0x756fcb, 0x252758]),
+            ],
+        ),
+        (
+            "Contrast",
+            &[
+                ("Midnight", [0x57616b, 0x0d1015]),
+                ("Iris", [0xa97aaa, 0x3e2150]),
+            ],
+        ),
+        (
+            "Color blends",
+            &[
+                ("Wildflower", [0xcfa0eb, 0xd15888]),
+                ("Deep Current", [0x515e72, 0x3441b1]),
+                ("Mango Sorbet", [0xffd0c8, 0xe7a920]),
+                ("Alpine Meadow", [0xbbe48d, 0x6a9cdb]),
+                ("Fig & Oat", [0xe0c7ae, 0xc978a1]),
+                ("Tide Pool", [0x41ae88, 0x12596b]),
+                ("Cedar", [0x84934a, 0x5c392c]),
+                ("Skyline", [0xf1a9c0, 0x37a9d8]),
+                ("Sea Glass", [0x87e3d8, 0xa584d8]),
+                ("Citrus Grove", [0xe7b91b, 0x2d7647]),
+                ("Copperleaf", [0xb87b51, 0x78652d]),
+                ("First Light", [0xffdfbf, 0xe981a7]),
+            ],
+        ),
+        (
+            "Summit classics",
+            &[
+                ("Juniper", [0x927c54, 0x255e54]),
+                ("Festival", [0x70cde8, 0xd86f9e]),
+                ("Dusk", [0x2d7496, 0x53523c]),
+                ("Snowfield", [0xf2f9fb, 0x84d0e7]),
+                ("Harbor", [0x3877bc, 0x133e6b]),
+                ("Peach Bloom", [0xfad5d4, 0xe68269]),
+            ],
+        ),
     ];
 
     pub fn for_dark_mode(dark: bool) -> Palette {
@@ -170,8 +212,8 @@ pub mod dimension {
     pub(crate) const PREFERENCES_NAV_ICON: f32 = 16.;
     pub(crate) const PREFERENCES_NAV_CHOICE_WIDTH: f32 = 200.;
     pub(crate) const PREFERENCES_NAV_PREVIEW_HEIGHT: f32 = 66.;
-    pub(crate) const THEME_SWATCH: f32 = 28.;
-    pub(crate) const THEME_PRESET_WIDTH: f32 = 132.;
+    pub(crate) const THEME_SWATCH: f32 = 38.;
+    pub(crate) const THEME_PRESET_HEIGHT: f32 = 58.;
     pub(crate) const PREFERENCES_SELECT_WIDTH: f32 = 284.;
     pub(crate) const PREFERENCES_ICON_SELECT_WIDTH: f32 = 300.;
     pub(crate) const PREFERENCES_SELECT_ICON: f32 = 18.;
@@ -241,6 +283,7 @@ pub mod radius {
 pub mod breakpoint {
     pub const NARROW: f32 = 760.;
     pub const WIDE: f32 = 960.;
+    pub(crate) const THEME_GRID: f32 = 520.;
 }
 
 #[cfg(test)]
