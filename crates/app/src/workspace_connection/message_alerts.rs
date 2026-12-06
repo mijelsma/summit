@@ -295,14 +295,10 @@ impl MessageAlerts {
         }
         // A refused opt-out leaves the unsaved pause in place. A successful
         // opt-out can clear it because the saved policy keeps alerts quiet.
-        match (change, self.failure) {
+        match (change, self.failed_change()) {
             (
                 MessageAlertChange::Enabled(false),
-                Some(
-                    MessageAlertChangeFailure::InterruptedPause(pause)
-                    | MessageAlertChangeFailure::ConflictedRetry(pause)
-                    | MessageAlertChangeFailure::OptOutFailedWithUnresolvedPause(pause),
-                ),
+                Some(pause @ MessageAlertChange::PauseUntil { .. }),
             ) => MessageAlertChangeFailure::OptOutFailedWithUnresolvedPause(pause),
             _ => MessageAlertChangeFailure::Storage(change),
         }
@@ -1142,6 +1138,48 @@ mod tests {
         alerts.apply_loaded_preferences(Ok(active));
         assert_eq!(alerts.failed_change(), Some(change));
         assert!(alerts.can_start_change(change));
+    }
+
+    #[test]
+    fn failed_opt_out_retains_the_original_failed_pause_on_workspace_switch() {
+        let now = Local.with_ymd_and_hms(2099, 1, 16, 11, 0, 0).unwrap();
+        let first =
+            AuthenticatedAccount::new("@sam:first.test".into(), "https://first.test".into());
+        let second =
+            AuthenticatedAccount::new("@sam:second.test".into(), "https://second.test".into());
+        let mut alerts = MessageAlerts::new(Rc::new(RecordingAlerts::default()));
+        let original = MessageAlertPreferences {
+            enabled: true,
+            ..Default::default()
+        };
+        let pause = MessageAlertChange::PauseUntil {
+            requested_at: now.timestamp(),
+            deadline: now.timestamp() + 1800,
+        };
+        let opt_out = MessageAlertChange::Enabled(false);
+
+        alerts.switch_account(Some(first.clone()));
+        alerts.apply_loaded_preferences(Ok(original));
+        assert!(matches!(
+            alerts.write_failure(opt_out, Ok(original)),
+            MessageAlertChangeFailure::Storage(change) if change == opt_out
+        ));
+        alerts.failure = Some(alerts.write_failure(pause, Ok(original)));
+        assert!(alerts.can_start_change(opt_out));
+        alerts.failure = Some(alerts.write_failure(opt_out, Ok(original)));
+
+        alerts.switch_account(Some(second.clone()));
+        alerts.apply_loaded_preferences(Ok(original));
+        assert!(alerts.incoming_preferences(&second, now).is_some());
+        alerts.switch_account(Some(first.clone()));
+        alerts.apply_loaded_preferences(Ok(original));
+        assert!(alerts.incoming_preferences(&first, now).is_none());
+        assert_eq!(
+            alerts.discardable_pause(),
+            Some((pause, "Discard unsaved pause"))
+        );
+        assert!(alerts.can_start_change(opt_out));
+        assert_eq!(alerts.current_preferences(), Some(original));
     }
 
     #[test]
