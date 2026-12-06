@@ -223,6 +223,7 @@ impl WorkspaceScreen {
         self.workspace.replace_rooms(Vec::new());
         self.new_message = None;
         self.conversation_view = Default::default();
+        self.shared_items = Default::default();
         self.composer_reply_to = None;
         self.drafts = ConversationDrafts::default();
         if let Some(resume) = resume {

@@ -4,7 +4,8 @@
 //! treating this module as a fallback when an integration is unavailable.
 
 use matrix_workspace_core::{
-    FormattedMessageBody, MatrixSpace, Message, MessageTimestamp, Room, RoomKind, WorkspaceSnapshot,
+    AttachmentInfo, FormattedMessageBody, MatrixSpace, Message, MessageTimestamp, Room, RoomKind,
+    WorkspaceSnapshot,
 };
 
 use crate::{DirectMessageItem, MessageExtras, WorkspacePresentation};
@@ -38,6 +39,24 @@ pub(crate) fn demo_spaces() -> Vec<MatrixSpace> {
         child_ids: children.into_iter().map(str::to_owned).collect(),
     })
     .collect()
+}
+
+pub(crate) fn demo_workspace_preview() -> WorkspacePresentation {
+    let mut presentation = demo_presentation();
+    if let Some(mut room) = presentation.workspace.selected_room().cloned() {
+        room.messages.extend([
+            Message::new("$preview-brief", "Maya Chen", "09:57", "Project brief.pdf")
+                .with_attachment(AttachmentInfo::new("Project brief.pdf", Some(45120))),
+            Message::new(
+                "$preview-notes",
+                "Jordan Lee",
+                "09:58",
+                "The research notes are at https://example.test/research-notes",
+            ),
+        ]);
+        presentation.workspace.upsert_room(room);
+    }
+    presentation
 }
 
 pub fn demo_presentation() -> WorkspacePresentation {

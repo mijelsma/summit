@@ -15,6 +15,7 @@ use crate::design::tokens::{color::Palette, dimension, radius, space, typography
 pub(crate) enum ConversationView {
     #[default]
     Messages,
+    FilesAndLinks,
     Details,
 }
 
@@ -22,6 +23,7 @@ impl ConversationView {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Messages => "Messages",
+            Self::FilesAndLinks => "Files and links",
             Self::Details => "Details",
         }
     }
@@ -40,7 +42,7 @@ impl ConversationView {
                 IconName::MessageSquare,
             ),
             (
-                None,
+                Some(Self::FilesAndLinks),
                 "conversation-files-tab",
                 "Files and links",
                 IconName::Files,
