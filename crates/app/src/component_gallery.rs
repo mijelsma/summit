@@ -279,7 +279,9 @@ impl Render for ComponentGallery {
                     .child(composer(
                         self.composer.clone(),
                         crate::presentation::message_prompt(selected_room),
-                        is_narrow,
+                        crate::design::components::ComposerPlacement::Conversation {
+                            narrow: is_narrow,
+                        },
                         palette,
                         None,
                     )),

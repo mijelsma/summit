@@ -4190,6 +4190,40 @@ mod tests {
         assert_eq!(sent_reply.reply_to(), Some("$new"));
         assert_eq!(sent_reply.body(), "Acknowledged");
 
+        let threaded = OutgoingText::for_destination(
+            "!zebra:example.org".into(),
+            ConversationDraft::new("In the thread".into(), None),
+            Some(matrix_workspace_core::ThreadReplyTarget {
+                root_id: "$old".into(),
+                latest_id: "$new".into(),
+            }),
+        )
+        .unwrap();
+        Mock::given(method("PUT"))
+            .and(wiremock::matchers::path_regex(format!(
+                r"/_matrix/client/v3/rooms/.*zebra.*/send/m\.room\.message/{}$",
+                threaded.transaction_id()
+            )))
+            .and(wiremock::matchers::body_partial_json(serde_json::json!({
+                "msgtype":"m.text",
+                "body":"In the thread",
+                "m.relates_to":{
+                    "rel_type":"m.thread",
+                    "event_id":"$old",
+                    "m.in_reply_to":{"event_id":"$new"},
+                    "is_falling_back":true
+                }
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "event_id":"$thread-reply"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let sent = session.send_text(account.clone(), threaded).await.unwrap();
+        assert_eq!(sent.thread_root(), Some("$old"));
+        assert_eq!(sent.reply_to(), None);
+
         Mock::given(method("GET"))
             .and(wiremock::matchers::path_regex(r"/_matrix/client/v3/rooms/.*zebra.*/members$"))
             .respond_with(ResponseTemplate::new(200).set_body_raw(r#"{"chunk":[

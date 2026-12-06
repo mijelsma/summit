@@ -40,7 +40,7 @@ pub use account_session_panel::{
     LocalDataAction, SubmitPasswordSignIn, SubmitSignOut, account_session_panel,
 };
 pub(crate) use avatar::{AvatarStyle, avatar, direct_conversation_avatar};
-pub(crate) use composer::{ComposerDelivery, ComposerSubmission, composer};
+pub(crate) use composer::{ComposerDelivery, ComposerPlacement, ComposerSubmission, composer};
 pub(crate) use conversation_view::{ConversationView, conversation_details};
 pub(crate) use count_badge::count_badge;
 pub(crate) use emoji_choices::{QUICK_REACTIONS, emoji_button, emoji_choices, emoji_trigger};

@@ -25,6 +25,168 @@ fn choose_thread(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App, event_id
 }
 
 #[gpui_kit::test]
+fn thread_retry_keeps_room_draft_and_reuses_the_transaction(cx: &mut TestAppContext) {
+    let first = authenticated_account();
+    let second = AuthenticatedAccount::new("@bob:example.org".into(), first.homeserver().into());
+    let directory = Rc::new(FixtureAccountDirectory {
+        accounts: vec![first, second.clone()],
+        fail_next: Cell::new(false),
+    });
+    let source = room_requests(
+        (0..3).map(|_| Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture),
+    );
+    source.expected_accounts.borrow_mut().push(second);
+    for _ in 0..3 {
+        source.history.borrow_mut().push_back((
+            STUDIO,
+            Box::pin(async {
+                let mut page = RoomHistoryPage::default();
+                page.timeline
+                    .messages
+                    .push(message(ROOT, "Original synthetic message"));
+                Ok(page)
+            }),
+        ));
+        source.thread_requests.borrow_mut().push_back((
+            ROOT,
+            None,
+            Box::pin(async {
+                Ok(MessageThreadPage {
+                    root: Some(Ok(message(ROOT, "Original synthetic message"))),
+                    replies: vec![message(REPLY, "Recent synthetic reply")],
+                    older: None,
+                    missing_keys: false,
+                })
+            }),
+        ));
+    }
+    source.sends.borrow_mut().extend([
+        Box::pin(async { Err(SendTextError::RequestFailed) }) as SendTextFuture,
+        Box::pin(async {
+            Ok(message("$confirmed", "A threaded reply\nwith two lines")
+                .in_thread(Some(ROOT.into())))
+        }),
+    ]);
+    let window = open_restored_workspace_with_services(cx, source.clone(), |services| {
+        services.with_account_directory(directory)
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.click(("room", 0usize), cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let room_editor = window
+            .find_by_label("Message #studio")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.click(room_editor, cx);
+        window.input("Channel draft", cx);
+        choose_thread(window, cx, ROOT);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Reply in thread").focused(),
+            Some(true)
+        );
+        window.input("A threaded reply", cx);
+        window.press("shift-enter", cx);
+        window.input("with two lines", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let thread = window.within("message-thread");
+        thread.find("composer-send-failed");
+        assert_eq!(
+            thread.find_by_label("Reply in thread").value(),
+            Some("A threaded reply\nwith two lines")
+        );
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_picker(window, cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.click(("room", 0usize), cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| choose_thread(window, cx, ROOT))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let thread = window.within("message-thread");
+        assert_eq!(thread.find_by_label("Reply in thread").value(), Some(""));
+        assert!(thread.try_find("composer-send-failed").is_none());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        open_account_picker(window, cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.simulate_window_resize(window, size(px(500.), px(680.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message #studio").value(),
+            Some("Channel draft")
+        );
+        choose_thread(window, cx, ROOT);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let mut thread = window.within("message-thread");
+        assert_eq!(
+            thread.find_by_label("Reply in thread").value(),
+            Some("A threaded reply\nwith two lines")
+        );
+        thread.click("composer-send", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let thread = window.within("message-thread");
+        assert_eq!(thread.find_by_label("Reply in thread").value(), Some(""));
+        thread.find(("message-content", 2usize));
+        assert_eq!(
+            window.find_by_label("Message #studio").value(),
+            Some("Channel draft")
+        );
+    })
+    .unwrap();
+    let sent = source.sent.borrow();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].transaction_id(), sent[1].transaction_id());
+    for request in sent.iter() {
+        let target = request.thread().unwrap();
+        assert_eq!(request.room_id(), STUDIO);
+        assert_eq!(target.root_id, ROOT);
+        assert_eq!(target.latest_id, REPLY);
+        assert_eq!(request.draft().reply_to, None);
+    }
+}
+
+#[gpui_kit::test]
 fn thread_opens_from_a_reply_pages_and_restores_the_room_draft(cx: &mut TestAppContext) {
     let source =
         room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);

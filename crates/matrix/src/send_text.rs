@@ -5,10 +5,11 @@ use matrix_sdk::{
         EventId, MilliSecondsSinceUnixEpoch, UserId,
         events::{
             Mentions,
+            relation::Thread,
             room::{
                 member::MembershipState,
                 message::{
-                    AddMentions, FormattedBody, RoomMessageEventContent,
+                    AddMentions, FormattedBody, Relation, RoomMessageEventContent,
                     RoomMessageEventContentWithoutRelation,
                 },
             },
@@ -32,7 +33,13 @@ pub(crate) async fn send_text(
 ) -> Result<Message, SendTextError> {
     let room = joined_room(&client, request.room_id()).ok_or(SendTextError::RoomUnavailable)?;
     let (content, formatted) = outgoing_message_content(&room, request.body()).await;
-    let content = if let Some(target) = &request.draft().reply_to {
+    let thread_root = request.thread().map(|target| target.root_id.clone());
+    let content = if let Some(thread) = request.thread() {
+        let root = EventId::parse(&thread.root_id).map_err(|_| SendTextError::ReplyUnavailable)?;
+        let latest =
+            EventId::parse(&thread.latest_id).map_err(|_| SendTextError::ReplyUnavailable)?;
+        content.with_relation(Some(Relation::Thread(Thread::plain(root, latest))))
+    } else if let Some(target) = &request.draft().reply_to {
         let event_id = EventId::parse(target).map_err(|_| SendTextError::ReplyUnavailable)?;
         room.make_reply_event(
             content,
@@ -72,7 +79,8 @@ pub(crate) async fn send_text(
         draft.text,
     )
     .with_formatted_body(formatted)
-    .replying_to(draft.reply_to);
+    .replying_to(draft.reply_to)
+    .in_thread(thread_root);
     apply_message_author(&room, &mut message).await;
     Ok(message)
 }
