@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use crate::design::components::preference_form::{
-    checks, description, divider, heading, hint, radios, section, unavailable_checkbox,
+    checks, description, divider, heading, radios, section, unavailable_checkbox,
 };
 use crate::design::tokens::{color::Palette, space};
 
