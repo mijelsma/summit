@@ -39,7 +39,7 @@ impl BrowserMessageAlerts {
         }
         if let MessageAlertSound::Custom(sound) = alert.sound() {
             // Start immediately while an example click can still authorize audio.
-            let playback = self.play_sound_preview(sound);
+            let playback = self.play_sound(sound);
             spawn_local(async move {
                 playback.await;
             });
@@ -150,7 +150,7 @@ impl MessageAlertBackend for BrowserMessageAlerts {
         Box::pin(async move { submitted })
     }
 
-    fn play_sound_preview(&self, sound: SummitSound) -> MessageAlertFuture<bool> {
+    fn play_sound(&self, sound: SummitSound) -> MessageAlertFuture<bool> {
         let mut current = self.audio.borrow_mut();
         if current.as_ref().is_none_or(|audio| audio.sound() != sound) {
             *current = BrowserNotificationAudio::new(sound).ok();

@@ -23,6 +23,14 @@ impl NotificationSoundAsset {
             SummitSound::Pebble => wav!("summit-pebble.wav"),
             SummitSound::Drift => wav!("summit-drift.wav"),
             SummitSound::Beacon => wav!("summit-beacon.wav"),
+            SummitSound::Bloom => wav!("summit-bloom.wav"),
+            SummitSound::Cascade => wav!("summit-cascade.wav"),
+            SummitSound::Echo => wav!("summit-echo.wav"),
+            SummitSound::Flint => wav!("summit-flint.wav"),
+            SummitSound::Glide => wav!("summit-glide.wav"),
+            SummitSound::Halo => wav!("summit-halo.wav"),
+            SummitSound::Orbit => wav!("summit-orbit.wav"),
+            SummitSound::Spark => wav!("summit-spark.wav"),
         }
     }
 }

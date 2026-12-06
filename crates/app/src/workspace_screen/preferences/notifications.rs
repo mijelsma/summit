@@ -72,31 +72,7 @@ pub(super) fn notifications(
                             .child(alerts.show_preview)
                             .child(alerts.mute_sounds),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(space::XS))
-                            .child(heading("Sound for new messages"))
-                            .child(alerts.sound),
-                    )
-                    .child(
-                        div().flex().flex_col().gap(px(space::MD)).children(
-                            [
-                                ("notify-sound-send", "Sound when sending a message"),
-                                ("notify-sound-active-room", "Sound in the open conversation"),
-                                ("notify-sound-call", "Sound for calls"),
-                            ]
-                            .map(|(id, label)| {
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(space::XS))
-                                    .child(label)
-                                    .child(unavailable_select(id, "None", palette))
-                            }),
-                        ),
-                    )
+                    .child(alerts.sounds)
                     .children(alerts.dock),
             )
 }

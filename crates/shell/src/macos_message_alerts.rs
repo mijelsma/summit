@@ -35,7 +35,7 @@ pub(crate) struct MacMessageAlerts {
     directory: Option<PathBuf>,
     permission: Rc<Cell<(u64, MessageAlertPermission)>>,
     dock: Option<MacNotificationDock>,
-    sound_preview: RefCell<Option<Retained<NSSound>>>,
+    local_sound: RefCell<Option<Retained<NSSound>>>,
 }
 
 impl MacMessageAlerts {
@@ -45,7 +45,7 @@ impl MacMessageAlerts {
             directory: preferences_directory().map(|directory| directory.join("message-alerts")),
             permission: Rc::new(Cell::new((0, MessageAlertPermission::Requestable))),
             dock: MacNotificationDock::new(),
-            sound_preview: RefCell::default(),
+            local_sound: RefCell::default(),
         }
     }
 
@@ -168,14 +168,14 @@ impl MessageAlertBackend for MacMessageAlerts {
             .addNotificationRequest_withCompletionHandler(&message_alert_request(alert), None);
     }
 
-    fn play_sound_preview(&self, sound: SummitSound) -> MessageAlertFuture<bool> {
-        if let Some(previous) = self.sound_preview.borrow_mut().take() {
+    fn play_sound(&self, sound: SummitSound) -> MessageAlertFuture<bool> {
+        if let Some(previous) = self.local_sound.borrow_mut().take() {
             previous.stop();
         }
         let bytes = NotificationSoundAsset::for_sound(sound).bytes;
         let sample = NSSound::initWithData(NSSound::alloc(), &NSData::with_bytes(bytes));
         let started = sample.as_ref().is_some_and(|sample| sample.play());
-        self.sound_preview.replace(sample);
+        self.local_sound.replace(sample);
         Box::pin(async move { started })
     }
 

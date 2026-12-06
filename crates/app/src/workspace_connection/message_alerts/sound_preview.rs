@@ -1,26 +1,18 @@
 use gpui_kit::{Context, Task};
-use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlertPreferences, MessageAlertSound, SummitSound,
-};
+use matrix_workspace_core::{AuthenticatedAccount, NotificationSoundEvent, SummitSound};
 
 use super::WorkspaceConnection;
 
 pub(super) enum SoundPreview {
     Starting { _task: Task<()> },
-    Failed,
-}
-
-pub(super) fn previewable_sound(preferences: MessageAlertPreferences) -> Option<SummitSound> {
-    match preferences.effective_sound() {
-        MessageAlertSound::Custom(sound) => Some(sound),
-        _ => None,
-    }
+    Failed(NotificationSoundEvent),
 }
 
 impl WorkspaceConnection {
     pub(super) fn preview_message_alert_sound(
         &mut self,
         account: &AuthenticatedAccount,
+        event: NotificationSoundEvent,
         sound: SummitSound,
         cx: &mut Context<Self>,
     ) {
@@ -32,11 +24,14 @@ impl WorkspaceConnection {
                 && alerts.operation.is_none()
                 && alerts.failed_change().is_none()
                 && !matches!(alerts.sound_preview, Some(SoundPreview::Starting { .. }))
-                && alerts.current_preferences().and_then(previewable_sound) == Some(sound)
+                && alerts
+                    .current_preferences()
+                    .and_then(|prefs| prefs.effective_sound(event).custom())
+                    == Some(sound)
         }) else {
             return;
         };
-        let playback = alerts.backend.play_sound_preview(sound);
+        let playback = alerts.backend.play_sound(sound);
         let account = account.clone();
         let task = cx.spawn(async move |connection, cx| {
             let started = playback.await;
@@ -47,7 +42,7 @@ impl WorkspaceConnection {
                 }) else {
                     return;
                 };
-                alerts.sound_preview = (!started).then_some(SoundPreview::Failed);
+                alerts.sound_preview = (!started).then_some(SoundPreview::Failed(event));
                 cx.notify();
             });
         });

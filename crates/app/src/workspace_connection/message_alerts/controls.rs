@@ -1,4 +1,5 @@
 mod checkboxes;
+mod sounds;
 
 use gpui_kit::{
     Anchor, AnyElement, App, Div, Entity, IntoElement, Role, TestSupportExt as _,
@@ -16,11 +17,13 @@ use gpui_kit::{
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlertChange, MessageAlertPermission, MessageAlertPreferences,
     MessageAlertReadError, MessageAlertScheduleField, MessageAlertScope, MessageAlertSound,
-    SummitSound,
+    NotificationSoundEvent, SummitSound,
 };
 
-use self::checkboxes::{MUTE_SOUNDS, SHOW_PREVIEW, dock_checkboxes};
-use super::sound_preview::{SoundPreview, previewable_sound};
+use self::{
+    checkboxes::{MUTE_SOUNDS, SHOW_PREVIEW, dock_checkboxes},
+    sounds::sound_fields,
+};
 use super::{
     LOCAL_ALERTS_UNAVAILABLE, MessageAlertChangeFailure, MessageAlerts, WorkspaceConnection,
 };
@@ -37,7 +40,7 @@ use crate::design::{
 pub(crate) struct MessageAlertControls {
     pub delivery: AnyElement,
     pub warning: Option<Div>,
-    pub sound: AnyElement,
+    pub sounds: Div,
     pub scope: AnyElement,
     pub example: Button,
     pub example_status: Option<AnyElement>,
@@ -137,7 +140,7 @@ impl WorkspaceConnection {
                 })
         });
         let editor = alerts.editor(preferences, connection, &account);
-        let sound = sound_controls(preferences, editor, alerts.sound_preview.as_ref(), palette);
+        let sounds = sound_fields(preferences, editor, alerts.sound_preview.as_ref(), palette);
         let scope = SCOPE_SELECTOR.render(preferences, editor, palette);
         let show_preview = SHOW_PREVIEW.render(preferences, editor);
         let mute_sounds = MUTE_SOUNDS.render(preferences, editor);
@@ -310,7 +313,7 @@ impl WorkspaceConnection {
         MessageAlertControls {
             delivery,
             warning,
-            sound,
+            sounds,
             scope,
             example,
             example_status,
@@ -364,7 +367,7 @@ fn unavailable(message: &'static str, palette: Palette) -> MessageAlertControls 
             .child(hint(message, palette))
             .into_any_element(),
         warning: None,
-        sound: SOUND_SELECTOR.render(None, None, palette),
+        sounds: sound_fields(None, None, None, palette),
         scope: SCOPE_SELECTOR.render(None, None, palette),
         example: example_button().disabled(true),
         example_status: None,
@@ -374,69 +377,64 @@ fn unavailable(message: &'static str, palette: Palette) -> MessageAlertControls 
     }
 }
 
+#[derive(Clone, Copy)]
 struct AlertChoice {
     change: MessageAlertChange,
     label: &'static str,
     detail: Option<&'static str>,
 }
 
-impl AlertChoice {
-    const fn custom_sound(sound: SummitSound) -> Self {
-        Self {
-            change: MessageAlertChange::Sound(MessageAlertSound::Custom(sound)),
-            label: sound.name(),
-            detail: None,
-        }
-    }
+#[derive(Clone, Copy)]
+enum AlertSetting {
+    Sound(NotificationSoundEvent),
+    Scope,
 }
 
-fn sound_controls(
-    preferences: Option<MessageAlertPreferences>,
-    editor: Option<(&Entity<WorkspaceConnection>, &AuthenticatedAccount)>,
-    preview: Option<&SoundPreview>,
-    palette: Palette,
-) -> AnyElement {
-    let select = SOUND_SELECTOR.render(preferences, editor, palette);
-    let Some((connection, account, sound)) = editor.and_then(|(connection, account)| {
-        preferences
-            .and_then(previewable_sound)
-            .map(|sound| (connection.clone(), account.clone(), sound))
-    }) else {
-        return select;
-    };
-    let audition = Button::new("preview-notification-sound")
-        .outline()
-        .compact()
-        .label("Play sound")
-        .accessibility_label(format!("Play {}", sound.name()))
-        .disabled(matches!(preview, Some(SoundPreview::Starting { .. })))
-        .on_click(move |_, _, cx| {
-            connection.update(cx, |connection, cx| {
-                connection.preview_message_alert_sound(&account, sound, cx);
-            });
-        });
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(space::XS))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(space::SM))
-                .child(select)
-                .child(audition),
-        )
-        .children(matches!(preview, Some(SoundPreview::Failed)).then(|| {
-            const MESSAGE: &str = "Couldn’t play the sound.";
-            hint(MESSAGE, palette)
-                .id("notification-sound-preview-error")
-                .test_support()
-                .role(Role::Status)
-                .aria_label(MESSAGE)
-        }))
-        .into_any_element()
+impl AlertSetting {
+    fn saved(self, preferences: MessageAlertPreferences) -> MessageAlertChange {
+        match self {
+            Self::Sound(event) => MessageAlertChange::Sound(event, preferences.sound_for(event)),
+            Self::Scope => MessageAlertChange::Scope(preferences.scope),
+        }
+    }
+
+    fn choices(self) -> Vec<AlertChoice> {
+        match self {
+            Self::Sound(event) => {
+                let mut choices = Vec::with_capacity(SummitSound::ALL.len() + 2);
+                choices.push(AlertChoice {
+                    change: MessageAlertChange::Sound(event, MessageAlertSound::Silent),
+                    label: "Silent",
+                    detail: None,
+                });
+                if event.uses_system_notification() {
+                    choices.push(AlertChoice {
+                        change: MessageAlertChange::Sound(event, MessageAlertSound::SystemDefault),
+                        label: "System default",
+                        detail: None,
+                    });
+                }
+                choices.extend(SummitSound::ALL.map(|sound| AlertChoice {
+                    change: MessageAlertChange::Sound(event, MessageAlertSound::Custom(sound)),
+                    label: sound.name(),
+                    detail: None,
+                }));
+                choices
+            }
+            Self::Scope => vec![
+                AlertChoice {
+                    change: MessageAlertChange::Scope(MessageAlertScope::Everything),
+                    label: "Everything",
+                    detail: None,
+                },
+                AlertChoice {
+                    change: MessageAlertChange::Scope(MessageAlertScope::MentionsAndDirectMessages),
+                    label: "Mentions and direct messages",
+                    detail: Some("Mentions of you or the room, plus DMs"),
+                },
+            ],
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -445,52 +443,15 @@ struct AlertSelector {
     title: &'static str,
     placeholder: &'static str,
     icon: Option<IconName>,
-    get: fn(MessageAlertPreferences) -> MessageAlertChange,
-    choices: &'static [AlertChoice],
+    setting: AlertSetting,
 }
-
-const SOUND_SELECTOR: AlertSelector = AlertSelector {
-    id: "notify-sound-message",
-    title: "Sound for new messages",
-    placeholder: "Choose a sound",
-    icon: None,
-    get: |prefs| MessageAlertChange::Sound(prefs.sound),
-    choices: &[
-        AlertChoice::custom_sound(SummitSound::Beacon),
-        AlertChoice::custom_sound(SummitSound::Signature),
-        AlertChoice::custom_sound(SummitSound::Pebble),
-        AlertChoice::custom_sound(SummitSound::Drift),
-        AlertChoice {
-            change: MessageAlertChange::Sound(MessageAlertSound::SystemDefault),
-            label: "System default",
-            detail: None,
-        },
-        AlertChoice {
-            change: MessageAlertChange::Sound(MessageAlertSound::Silent),
-            label: "Silent",
-            detail: None,
-        },
-    ],
-};
 
 const SCOPE_SELECTOR: AlertSelector = AlertSelector {
     id: "notify-default",
     title: "What to notify you about",
     placeholder: "Choose a scope",
     icon: Some(IconName::Bell),
-    get: |prefs| MessageAlertChange::Scope(prefs.scope),
-    choices: &[
-        AlertChoice {
-            change: MessageAlertChange::Scope(MessageAlertScope::Everything),
-            label: "Everything",
-            detail: None,
-        },
-        AlertChoice {
-            change: MessageAlertChange::Scope(MessageAlertScope::MentionsAndDirectMessages),
-            label: "Mentions and direct messages",
-            detail: Some("Mentions of you or the room, plus DMs"),
-        },
-    ],
+    setting: AlertSetting::Scope,
 };
 
 impl AlertSelector {
@@ -500,9 +461,10 @@ impl AlertSelector {
         editor: Option<(&Entity<WorkspaceConnection>, &AuthenticatedAccount)>,
         palette: Palette,
     ) -> AnyElement {
-        let saved = preferences.map(self.get);
-        let value = self
-            .choices
+        let saved = preferences.map(|preferences| self.setting.saved(preferences));
+        let choices = self.setting.choices();
+        let scrollable = matches!(self.setting, AlertSetting::Sound(_));
+        let value = choices
             .iter()
             .find(|choice| Some(choice.change) == saved)
             .map_or(self.placeholder, |choice| choice.label);
@@ -520,62 +482,67 @@ impl AlertSelector {
                 let page_gutters = px(2. * dimension::PREFERENCES_HEADER_GUTTER + space::MD + 2.);
                 let width = (window.viewport_size().width - margins - page_gutters)
                     .clamp(px(1.), select_width(self.icon));
-                self.choices.iter().fold(
-                    menu.accessibility_label(self.title)
-                        .min_w(width)
-                        .max_w(width)
-                        .check_side(if self.icon.is_some() {
-                            Side::Left
-                        } else {
-                            Side::Right
-                        }),
-                    |menu, choice| {
-                        let item = self.icon.map_or_else(
-                            || PopupMenuItem::new(choice.label),
-                            |icon| {
-                                PopupMenuItem::element(move |_, _| {
-                                    div()
-                                        .flex()
-                                        .min_w_0()
-                                        .items_start()
-                                        .gap(px(space::SM))
-                                        .py(px(space::XS))
-                                        .child(
-                                            Icon::new(icon)
-                                                .size(px(dimension::PREFERENCES_SELECT_ICON))
-                                                .flex_shrink_0(),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_col()
-                                                .min_w_0()
-                                                .text_size(px(typography::BODY))
-                                                .child(choice.label)
-                                                .children(choice.detail.map(|detail| {
-                                                    div()
-                                                        .text_size(px(typography::META))
-                                                        .child(detail)
-                                                })),
-                                        )
-                                })
-                                .accessibility_label(choice.label)
-                            },
-                        );
-                        let connection = connection.clone();
-                        let account = account.clone();
-                        menu.item(item.checked(Some(choice.change) == saved).on_click(
-                            move |_, _, cx| {
-                                connection.update(cx, |state, cx| {
-                                    let current = state.message_alert_preferences().map(self.get);
-                                    if current == saved && current != Some(choice.change) {
-                                        state.change_message_alerts(&account, choice.change, cx);
-                                    }
-                                });
-                            },
-                        ))
-                    },
-                )
+                let menu = menu
+                    .accessibility_label(self.title)
+                    .min_w(width)
+                    .max_w(width)
+                    .check_side(if self.icon.is_some() {
+                        Side::Left
+                    } else {
+                        Side::Right
+                    });
+                let menu = if scrollable {
+                    menu.scrollable(true)
+                        .max_h(px(320.).min(window.viewport_size().height * 0.6))
+                } else {
+                    menu
+                };
+                choices.iter().copied().fold(menu, |menu, choice| {
+                    let item = self.icon.map_or_else(
+                        || PopupMenuItem::new(choice.label),
+                        |icon| {
+                            PopupMenuItem::element(move |_, _| {
+                                div()
+                                    .flex()
+                                    .min_w_0()
+                                    .items_start()
+                                    .gap(px(space::SM))
+                                    .py(px(space::XS))
+                                    .child(
+                                        Icon::new(icon)
+                                            .size(px(dimension::PREFERENCES_SELECT_ICON))
+                                            .flex_shrink_0(),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .min_w_0()
+                                            .text_size(px(typography::BODY))
+                                            .child(choice.label)
+                                            .children(choice.detail.map(|detail| {
+                                                div().text_size(px(typography::META)).child(detail)
+                                            })),
+                                    )
+                            })
+                            .accessibility_label(choice.label)
+                        },
+                    );
+                    let connection = connection.clone();
+                    let account = account.clone();
+                    menu.item(item.checked(Some(choice.change) == saved).on_click(
+                        move |_, _, cx| {
+                            connection.update(cx, |state, cx| {
+                                let current = state
+                                    .message_alert_preferences()
+                                    .map(|preferences| self.setting.saved(preferences));
+                                if current == saved && current != Some(choice.change) {
+                                    state.change_message_alerts(&account, choice.change, cx);
+                                }
+                            });
+                        },
+                    ))
+                })
             })
             .into_any_element()
     }

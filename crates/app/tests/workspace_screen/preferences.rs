@@ -889,6 +889,95 @@ fn availability_edits_custom_hours_per_day_and_preserves_days_off(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn notification_sound_categories_save_independently_and_can_play(cx: &mut TestAppContext) {
+    use matrix_workspace_core::{MessageAlertSound, NotificationSoundEvent, SummitSound};
+
+    let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    let rooms =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services.with_message_alerts(backend.clone())
+    });
+    let account = authenticated_account();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-notifications", cx);
+        window.render_frame(cx);
+        window.scroll(
+            "preferences-page-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-1400.))),
+            cx,
+        );
+        window.render_frame(cx);
+    })
+    .unwrap();
+
+    for (select, play, event, sound) in [
+        (
+            "notify-sound-send",
+            "preview-send-sound",
+            NotificationSoundEvent::MessageSent,
+            SummitSound::Signature,
+        ),
+        (
+            "notify-sound-active-room",
+            "preview-open-conversation-sound",
+            NotificationSoundEvent::OpenConversation,
+            SummitSound::Pebble,
+        ),
+        (
+            "notify-sound-call",
+            "preview-call-sound",
+            NotificationSoundEvent::IncomingCall,
+            SummitSound::Spark,
+        ),
+    ] {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            if sound == SummitSound::Spark {
+                window.click(select, cx);
+                window.render_frame(cx);
+                window.scroll(
+                    "popup-menu",
+                    ScrollDelta::Pixels(point(px(0.), px(-600.))),
+                    cx,
+                );
+                window.render_frame(cx);
+                let mut menu = window.within("popup-menu");
+                let item = menu
+                    .find_by_label(sound.name())
+                    .path()
+                    .last()
+                    .unwrap()
+                    .clone();
+                menu.click(item, cx);
+            } else {
+                select_preference_option(select, sound.name(), window, cx);
+            }
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let preferences = backend.preferences.borrow()[&account];
+        assert_eq!(
+            preferences.sound_for(event),
+            MessageAlertSound::Custom(sound)
+        );
+        assert_eq!(preferences.sound, MessageAlertSound::default());
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(play, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(backend.previewed_sound.get(), Some(sound));
+    }
+    assert_eq!(backend.delivered.get(), 0);
+}
+
+#[gpui_kit::test]
 fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_choices(
     cx: &mut TestAppContext,
 ) {

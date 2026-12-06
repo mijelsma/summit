@@ -405,15 +405,29 @@ impl WorkspaceScreen {
         } else {
             None
         };
-        if let Some(alert) = live.message_alerts.consume(
+        let alerts = live.message_alerts.consume(
             message_alerts,
             visible_room,
             status.is_none() && !reconnecting,
-        ) && let Some(connection) = &self.connection
-        {
-            connection
-                .read(cx)
-                .show_message_alert(account, alert.kind, || alert.preview_from(&timelines));
+        );
+        if let Some(connection) = &self.connection {
+            let connection = connection.read(cx);
+            let notification_has_sound = alerts
+                .call
+                .is_some_and(|call| connection.show_message_alert(account, call.kind, || None))
+                || alerts.notification.is_some_and(|alert| {
+                    connection
+                        .show_message_alert(account, alert.kind, || alert.preview_from(&timelines))
+                });
+            // A batch makes at most one sound. Call and off-screen alerts take
+            // precedence over feedback in the open conversation.
+            if alerts.open_conversation && !notification_has_sound {
+                connection.play_local_message_sound(
+                    account,
+                    matrix_workspace_core::NotificationSoundEvent::OpenConversation,
+                    cx,
+                );
+            }
         }
         if let Some(room) = self.workspace.selected_room()
             && let Some(update) = typing_updates

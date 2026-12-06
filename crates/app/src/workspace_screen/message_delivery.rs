@@ -2,7 +2,8 @@ use std::{collections::HashMap, rc::Rc};
 
 use gpui_kit::{Context, Task, Window};
 use matrix_workspace_core::{
-    AuthenticatedAccount, ConversationDraft, Message, OutgoingText, SendTextError,
+    AuthenticatedAccount, ConversationDraft, Message, NotificationSoundEvent, OutgoingText,
+    SendTextError,
 };
 
 use super::WorkspaceScreen;
@@ -145,6 +146,20 @@ impl WorkspaceScreen {
         cx.notify();
     }
 
+    pub(super) fn play_message_sent_sound(
+        &self,
+        account: &AuthenticatedAccount,
+        cx: &Context<Self>,
+    ) {
+        if let Some(connection) = &self.connection {
+            connection.read(cx).play_local_message_sound(
+                account,
+                NotificationSoundEvent::MessageSent,
+                cx,
+            );
+        }
+    }
+
     fn finish_send(
         &mut self,
         account: AuthenticatedAccount,
@@ -180,6 +195,7 @@ impl WorkspaceScreen {
                 {
                     self.scroll_to_message(last);
                 }
+                self.play_message_sent_sound(&account, cx);
                 let cleared = if !selected {
                     self.drafts.clear_sent(request.room_id(), request.draft())
                 } else if &self.composer_draft(cx) == request.draft() {

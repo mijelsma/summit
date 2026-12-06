@@ -48,8 +48,8 @@ pub trait MessageAlertBackend {
     /// Submit immediately after the caller applies the device-local policy.
     /// The OS owns delivery after submission. Pass only display-ready data.
     fn show(&self, alert: MessageAlert<'_>);
-    /// Audition a bundled sound from an explicit user gesture.
-    fn play_sound_preview(&self, _: SummitSound) -> MessageAlertFuture<bool> {
+    /// Begin local playback of a bundled sound and report whether it started.
+    fn play_sound(&self, _: SummitSound) -> MessageAlertFuture<bool> {
         Box::pin(async { false })
     }
     /// Submit a synthetic test and report whether the platform accepted it.

@@ -3604,6 +3604,8 @@ fn selects_a_room_member_from_the_composer_and_saves_the_mention(cx: &mut TestAp
 fn sends_a_multiline_draft_once_and_retries_with_the_same_matrix_transaction(
     cx: &mut TestAppContext,
 ) {
+    use matrix_workspace_core::{MessageAlertSound, SummitSound};
+
     let adapter =
         room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
     adapter.history.borrow_mut().push_back((
@@ -3635,8 +3637,18 @@ fn sends_a_multiline_draft_once_and_retries_with_the_same_matrix_transaction(
     adapter.sends.borrow_mut().extend(results);
     let store = Rc::new(FixtureDraftStore::default());
     let key = (authenticated_account(), "!studio:example.org".into());
+    let audio = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    audio.preferences.borrow_mut().insert(
+        key.0.clone(),
+        MessageAlertPreferences {
+            sent_sound: MessageAlertSound::Custom(SummitSound::Flint),
+            ..Default::default()
+        },
+    );
     let window = open_restored_workspace_with_services(cx, adapter.clone(), |services| {
-        services.with_draft_store(store.clone())
+        services
+            .with_draft_store(store.clone())
+            .with_message_alerts(audio.clone())
     });
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
@@ -3664,6 +3676,7 @@ fn sends_a_multiline_draft_once_and_retries_with_the_same_matrix_transaction(
     })
     .expect("type and submit a multiline draft");
     cx.run_until_parked();
+    assert_eq!(audio.previewed_sound.get(), None);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(adapter.sent.borrow().len(), 1);
@@ -3681,6 +3694,7 @@ fn sends_a_multiline_draft_once_and_retries_with_the_same_matrix_transaction(
         assert_eq!(window.find_all(("message-content", 0usize)).len(), 1);
     })
     .expect("show the Matrix acknowledgement");
+    assert_eq!(audio.previewed_sound.get(), Some(SummitSound::Flint));
     assert!(!store.drafts.borrow().contains_key(&key));
     let sent = adapter.sent.borrow();
     assert_eq!(sent.len(), 2);
@@ -7306,10 +7320,7 @@ impl MessageAlertBackend for FixtureMessageAlerts {
         )));
     }
 
-    fn play_sound_preview(
-        &self,
-        sound: matrix_workspace_core::SummitSound,
-    ) -> MessageAlertFuture<bool> {
+    fn play_sound(&self, sound: matrix_workspace_core::SummitSound) -> MessageAlertFuture<bool> {
         self.previewed_sound.set(Some(sound));
         let started = !self.reject_next_sound.replace(false);
         Box::pin(async move { started })

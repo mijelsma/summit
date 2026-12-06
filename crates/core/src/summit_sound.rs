@@ -5,10 +5,31 @@ pub enum SummitSound {
     Pebble,
     Drift,
     Beacon,
+    Bloom,
+    Cascade,
+    Echo,
+    Flint,
+    Glide,
+    Halo,
+    Orbit,
+    Spark,
 }
 
 impl SummitSound {
-    pub const ALL: [Self; 4] = [Self::Signature, Self::Pebble, Self::Drift, Self::Beacon];
+    pub const ALL: [Self; 12] = [
+        Self::Beacon,
+        Self::Signature,
+        Self::Pebble,
+        Self::Drift,
+        Self::Bloom,
+        Self::Cascade,
+        Self::Echo,
+        Self::Flint,
+        Self::Glide,
+        Self::Halo,
+        Self::Orbit,
+        Self::Spark,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
@@ -16,6 +37,14 @@ impl SummitSound {
             Self::Pebble => "Pebble",
             Self::Drift => "Drift",
             Self::Beacon => "Summit",
+            Self::Bloom => "Bloom",
+            Self::Cascade => "Cascade",
+            Self::Echo => "Echo",
+            Self::Flint => "Flint",
+            Self::Glide => "Glide",
+            Self::Halo => "Halo",
+            Self::Orbit => "Orbit",
+            Self::Spark => "Spark",
         }
     }
 
@@ -25,6 +54,14 @@ impl SummitSound {
             Self::Pebble => "pebble",
             Self::Drift => "drift",
             Self::Beacon => "beacon",
+            Self::Bloom => "bloom",
+            Self::Cascade => "cascade",
+            Self::Echo => "echo",
+            Self::Flint => "flint",
+            Self::Glide => "glide",
+            Self::Halo => "halo",
+            Self::Orbit => "orbit",
+            Self::Spark => "spark",
         }
     }
 }
