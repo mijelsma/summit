@@ -531,6 +531,66 @@ fn preferences_keep_navigation_visible_while_the_page_scrolls(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn media_preferences_show_examples_and_indent_the_large_file_option(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-messages-and-media", cx);
+        window.render_frame(cx);
+        window.scroll(
+            "preferences-page-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-600.))),
+            cx,
+        );
+        window.render_frame(cx);
+        let default_tone = window.find("skin-tone-default");
+        assert_eq!(default_tone.label(), Some("Default emoji skin tone"));
+        assert_eq!(default_tone.checked(), Some(true));
+        assert_eq!(default_tone.disabled(), Some(true));
+        assert!(window.find("media-skin-tone-help").visible());
+        assert!(window.find("media-reaction-example").visible());
+        for (id, checked) in [
+            ("media-emoji-text", false),
+            ("media-large-emoji", true),
+            ("media-emoticon-conversion", true),
+            ("media-quick-reactions", false),
+            ("media-show-matrix", true),
+            ("media-show-external", true),
+            ("media-show-large-external", false),
+            ("media-show-link-previews", true),
+        ] {
+            let option = window.find(id);
+            assert_eq!(option.checked(), Some(checked));
+            assert_eq!(option.disabled(), Some(true));
+        }
+        let external = window.find("media-show-external").bounds();
+        let large_files = window.find("media-show-large-external").bounds();
+        assert!(external.bottom() < large_files.top());
+        assert!(external.left() < large_files.left());
+        assert!(window.try_find("media-quick-reactions-custom").is_none());
+    })
+    .unwrap();
+    cx.simulate_window_resize(window, size(px(360.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let light = window.find("skin-tone-light").bounds();
+        let dark = window.find("skin-tone-dark").bounds();
+        assert_eq!(light.size, dark.size);
+        assert!(dark.right() <= px(360.));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn remaining_preferences_expose_the_available_categories_and_capabilities(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);

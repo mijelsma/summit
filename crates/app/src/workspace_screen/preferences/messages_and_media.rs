@@ -1,10 +1,17 @@
-use gpui_kit::{AnyElement, Div, FontWeight, div, prelude::*, px, rgb};
+use gpui_kit::{
+    AnyElement, Div, FontWeight, IntoElement, TestSupportExt as _,
+    assets::IconName,
+    component::{Icon, Selectable as _, Sizable as _},
+    div,
+    prelude::*,
+    px, rgb,
+};
 
 use crate::design::components::preference_form::{
-    checks, divider, heading, hint, radio_choices, section, unavailable_button,
+    check, checks, description, divider, hint, radio_choices, section, unavailable_button,
 };
 use crate::design::{
-    components::{AvatarStyle, avatar},
+    components::{AvatarStyle, MessageActionBar, avatar},
     tokens::{color::Palette, dimension, radius, space, typography},
 };
 
@@ -94,69 +101,9 @@ pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> 
             ),
         ])))
         .child(divider(palette))
-        .child(
-            section("Emoji")
-                .child(heading("Default skin tone"))
-                .child(
-                    div().flex().flex_wrap().gap(px(space::SM)).children(
-                        [
-                            ("skin-tone-default", "✋", "Default"),
-                            ("skin-tone-light", "✋🏻", "Light"),
-                            ("skin-tone-medium-light", "✋🏼", "Medium light"),
-                            ("skin-tone-medium", "✋🏽", "Medium"),
-                            ("skin-tone-medium-dark", "✋🏾", "Medium dark"),
-                            ("skin-tone-dark", "✋🏿", "Dark"),
-                        ]
-                        .map(|(id, emoji, label)| {
-                            unavailable_button(id, emoji, palette)
-                                .size(px(dimension::EMOJI_CHOICE))
-                                .accessibility_label(format!("{label} emoji skin tone"))
-                        }),
-                    ),
-                )
-                .child(checks(&[
-                    ("media-emoji-text", "Display emoji as plain text"),
-                    ("media-large-emoji", "Enlarge emoji-only messages"),
-                    (
-                        "media-emoticon-conversion",
-                        "Convert typed emoticons to emoji",
-                    ),
-                    (
-                        "media-quick-reactions",
-                        "Show one-click reactions on messages",
-                    ),
-                ]))
-                .child(radio_choices(
-                    &[
-                        (
-                            "media-quick-reactions-frequent",
-                            "Use my most frequent emoji",
-                        ),
-                        ("media-quick-reactions-custom", "Choose my own reactions"),
-                    ],
-                    None,
-                    palette,
-                )),
-        )
+        .child(emoji_preferences(palette))
         .child(divider(palette))
-        .child(section("Inline media and links").child(checks(&[
-            (
-                "media-show-matrix",
-                "Preview images and files uploaded to Matrix",
-            ),
-            (
-                "media-show-external",
-                "Preview images and files from linked websites",
-            ),
-            (
-                "media-show-large-external",
-                "Include external files larger than 20 MB",
-            ),
-            (
-                "media-show-link-previews",
-                "Show text previews of linked websites",
-            ),
-        ])))
+        .child(inline_media())
         .children(gifs.map(|gifs| {
             div()
                 .flex()
@@ -170,4 +117,146 @@ pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> 
             "Email forwarding requires a bridge configured by your server operator.",
             palette,
         )))
+}
+
+fn emoji_preferences(palette: Palette) -> Div {
+    section("Emoji")
+        .gap(px(space::MD))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(space::XS))
+                .child("Default skin tone")
+                .child(
+                    div()
+                        .id("media-skin-tone-help")
+                        .test_support()
+                        .child(hint(
+                            "Choose a default skin tone for emoji that support it in messages and reactions.",
+                            palette,
+                        )),
+                ),
+        )
+        .child(
+            div().flex().flex_wrap().gap(px(space::MD)).children(
+                [
+                    ("skin-tone-default", "✋", "Default"),
+                    ("skin-tone-light", "✋🏻", "Light"),
+                    ("skin-tone-medium-light", "✋🏼", "Medium light"),
+                    ("skin-tone-medium", "✋🏽", "Medium"),
+                    ("skin-tone-medium-dark", "✋🏾", "Medium dark"),
+                    ("skin-tone-dark", "✋🏿", "Dark"),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(index, (id, emoji, label))| {
+                    let selected = index == 0;
+                    unavailable_button(id, emoji, palette)
+                        .size(px(dimension::EMOJI_CHOICE))
+                        .rounded(px(radius::SM))
+                        .bg(rgb(palette.surface))
+                        .border_color(rgb(if selected { palette.accent } else { palette.control_border }))
+                        .text_size(px(typography::EMOJI_PREVIEW))
+                        .selected(selected)
+                        .toggled(selected)
+                        .accessibility_label(format!("{label} emoji skin tone"))
+                }),
+            ),
+        )
+        .child(
+            div()
+                .pt(px(space::SM))
+                .flex()
+                .flex_col()
+                .gap(px(space::SM))
+                .child(check("media-emoji-text", "Display emoji as plain text", false))
+                .child(check("media-large-emoji", "Show large emoji", true).child(description(
+                    "Enlarge emoji in messages that contain only emoji.",
+                    palette,
+                )))
+                .child(check(
+                    "media-emoticon-conversion",
+                    "Convert typed emoticons to emoji, like :D → 😄",
+                    true,
+                ))
+                .child(check(
+                    "media-quick-reactions",
+                    "Show one-click reactions on messages",
+                    false,
+                )),
+        )
+        .child(reaction_example(palette))
+}
+
+fn reaction_example(palette: Palette) -> impl IntoElement {
+    div()
+        .id("media-reaction-example")
+        .test_support()
+        .flex()
+        .flex_col()
+        .gap(px(space::LG))
+        .pt(px(space::MD))
+        .child(hint("Example", palette))
+        .child(
+            div()
+                .relative()
+                .child(example(
+                    "Alex Morgan",
+                    "I reviewed the draft and left a few notes.",
+                    palette,
+                ))
+                .child(
+                    MessageActionBar::surface(palette)
+                        .absolute()
+                        .top(px(-space::LG))
+                        .right(px(space::SM))
+                        .gap(px(space::MD))
+                        .p(px(space::SM))
+                        .text_color(rgb(palette.text_muted))
+                        .children(
+                            [
+                                IconName::FaceSlightlySmilingPlus,
+                                IconName::Reply,
+                                IconName::Share2,
+                                IconName::Bookmark,
+                                IconName::Ellipsis,
+                            ]
+                            .map(|icon| Icon::new(icon).small()),
+                        ),
+                ),
+        )
+}
+
+fn inline_media() -> Div {
+    section("Inline media and links")
+        .child(check(
+            "media-show-matrix",
+            "Show images and files uploaded to Matrix",
+            true,
+        ))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(space::XS))
+                .child(check(
+                    "media-show-external",
+                    "Show images and files from linked websites",
+                    true,
+                ))
+                .child(
+                    check(
+                        "media-show-large-external",
+                        "Even if they’re larger than 20 MB",
+                        false,
+                    )
+                    .ml(px(space::XXL)),
+                ),
+        )
+        .child(check(
+            "media-show-link-previews",
+            "Show text previews of linked websites",
+            true,
+        ))
 }

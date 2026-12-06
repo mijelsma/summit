@@ -244,7 +244,7 @@ pub mod dimension {
     pub const COMPOSER_MIN: f32 = 104.;
     pub(crate) const COMPOSER_TOOL: f32 = 26.;
     pub(crate) const COMPOSER_TOOL_ICON: f32 = 15.;
-    pub(crate) const EMOJI_CHOICE: f32 = 44.;
+    pub(crate) const EMOJI_CHOICE: f32 = 40.;
     pub(crate) const MENTION_PICKER_WIDTH: f32 = 288.;
     pub(crate) const MENTION_PICKER_LIST_HEIGHT: f32 = 224.;
     pub(crate) const MENTION_PICKER_ROW_HEIGHT: f32 = 44.;
@@ -276,6 +276,7 @@ pub mod typography {
     pub const SECTION: f32 = 11.;
     pub const META: f32 = 12.;
     pub const BODY: f32 = 15.;
+    pub(crate) const EMOJI_PREVIEW: f32 = 22.;
     pub const TITLE: f32 = 18.;
 }
 
