@@ -6,7 +6,7 @@ use gpui_kit::{
     Anchor, AnimationExt, AnyElement, App, Entity, FocusHandle, FontWeight, IntoElement, Role,
     SpringAnimation, SpringConfig, TestSupportExt as _, Transformation, Window,
     assets::IconName,
-    base::Popup,
+    base::{FocusableExt as _, Popup},
     component::{
         Icon, Placement, Selectable as _, ThemeStyled as _,
         button::{Button, ButtonCustomVariant, ButtonVariants as _},
@@ -70,6 +70,7 @@ pub(crate) fn workspace_focus_control(
                 .tooltip_placement(placement)
         })
         .track_focus(&focus)
+        .focus_ring(window.last_input_was_keyboard())
         .on_click(window.listener_for(&state, {
             let focus = focus.clone();
             move |state, event: &gpui_kit::ClickEvent, window, cx| {
