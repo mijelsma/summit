@@ -50,6 +50,22 @@ pub(crate) fn check(id: &'static str, label: &'static str, checked: bool) -> Che
     unavailable_checkbox(id).label(label).checked(checked)
 }
 
+pub(crate) fn icon_checkbox(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    icon: IconName,
+) -> Checkbox {
+    Checkbox::new(id).small().accessibility_label(label).child(
+        div()
+            .flex()
+            .min_w_0()
+            .items_start()
+            .gap(px(space::XS))
+            .child(Icon::new(icon).small().flex_shrink_0())
+            .child(div().min_w_0().child(label)),
+    )
+}
+
 pub(crate) fn checks(choices: &[(&'static str, &'static str)]) -> Div {
     div().flex().flex_col().gap(px(space::SM)).children(
         choices

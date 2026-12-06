@@ -289,6 +289,18 @@ fn preferences_keep_navigation_visible_while_the_page_scrolls(cx: &mut TestAppCo
             window.find("preferences-category-home").selected(),
             Some(true)
         );
+        for (id, label) in [
+            ("home-unread-dot", "Show a dot on Home for unread activity"),
+            ("home-unread-messages", "Unread messages"),
+            ("home-calls", "Calls"),
+            ("home-threads", "Threads"),
+            ("home-drafts", "Drafts & sent"),
+            ("home-directory", "Directories"),
+        ] {
+            let option = window.find(id);
+            assert_eq!(option.label(), Some(label));
+            assert_eq!(option.disabled(), Some(true));
+        }
         let nav = window.find("preferences-navigation").bounds();
         window.scroll(
             "preferences-page-scroll",

@@ -1,14 +1,14 @@
 use gpui_kit::{
     AnyElement, Div,
     assets::IconName,
-    component::{Icon, Sizable as _, checkbox::Checkbox},
+    component::{Disableable as _, Icon, Sizable as _, checkbox::Checkbox},
     div,
     prelude::*,
     px,
 };
 
 use crate::design::components::preference_form::{
-    checks, description, divider, heading, radios, section, unavailable_checkbox,
+    checks, description, divider, heading, icon_checkbox, radios, section, unavailable_checkbox,
 };
 use crate::design::tokens::{color::Palette, space};
 
@@ -89,18 +89,33 @@ pub(super) fn home(palette: Palette) -> Div {
             "Show suggestions in new channels",
         )])))
         .child(divider(palette))
-        .child(section("Show activity").child(checks(&[(
-            "home-unread-dot",
-            "Show a dot on Home for unread activity",
-        )])))
+        .child(
+            section("Show activity").child(
+                icon_checkbox(
+                    "home-unread-dot",
+                    "Show a dot on Home for unread activity",
+                    IconName::House,
+                )
+                .disabled(true),
+            ),
+        )
         .child(divider(palette))
-        .child(section("Always show in the sidebar").child(checks(&[
-            ("home-unread-messages", "Unread messages"),
-            ("home-calls", "Calls"),
-            ("home-threads", "Threads"),
-            ("home-drafts", "Drafts & sent"),
-            ("home-directory", "Directories"),
-        ])))
+        .child(
+            section("Always show in the sidebar").children(
+                [
+                    (
+                        "home-unread-messages",
+                        "Unread messages",
+                        IconName::MessageSquareDot,
+                    ),
+                    ("home-calls", "Calls", IconName::Headphones),
+                    ("home-threads", "Threads", IconName::MessageCircleMore),
+                    ("home-drafts", "Drafts & sent", IconName::Send),
+                    ("home-directory", "Directories", IconName::BookUser),
+                ]
+                .map(|(id, label, icon)| icon_checkbox(id, label, icon).disabled(true)),
+            ),
+        )
         .child(divider(palette))
         .child(section("Filter conversations by").child(radios(&[
             ("home-filter-active", "Active in the last 30 days"),

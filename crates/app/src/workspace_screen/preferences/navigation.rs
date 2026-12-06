@@ -5,7 +5,6 @@ use gpui_kit::{
     component::{
         Disableable as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
-        checkbox::Checkbox,
     },
     div,
     prelude::*,
@@ -17,7 +16,7 @@ use crate::{
     design::{
         components::{
             destination_label_icon,
-            preference_form::{heading, hint, section},
+            preference_form::{heading, hint, icon_checkbox, section},
         },
         tokens::{color::Palette, dimension, radius, space, typography},
     },
@@ -67,7 +66,7 @@ pub(super) fn navigation(settings: &Entity<NavigationSettings>, palette: Palette
                                     .items_center()
                                     .min_h(px(dimension::CONVERSATION_ROW_NARROW))
                                     .pl(px(space::XL))
-                                    .child(tab_checkbox(id, label, icon, false).disabled(true))
+                                    .child(icon_checkbox(id, label, icon).disabled(true))
                             }),
                         ),
                 ),
@@ -280,7 +279,8 @@ fn tab_row(
     )
     .child(
         div().flex_1().min_w_0().child(
-            tab_checkbox(format!("navigation-visible-{id}"), label, icon, visible)
+            icon_checkbox(format!("navigation-visible-{id}"), label, icon)
+                .checked(visible)
                 .disabled(!editable || destination != SidebarDestination::DirectMessages)
                 .on_change(move |visible, _, cx| {
                     toggle.update(cx, |settings, cx| {
@@ -332,26 +332,6 @@ fn tab_row(
                 }),
             ),
     )
-}
-
-fn tab_checkbox(
-    id: impl Into<gpui_kit::ElementId>,
-    label: &'static str,
-    icon: IconName,
-    checked: bool,
-) -> Checkbox {
-    Checkbox::new(id)
-        .small()
-        .accessibility_label(label)
-        .checked(checked)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(space::XS))
-                .child(Icon::new(icon).small().flex_shrink_0())
-                .child(label),
-        )
 }
 
 #[derive(Clone, Copy)]
