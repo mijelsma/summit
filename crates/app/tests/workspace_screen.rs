@@ -7426,6 +7426,7 @@ struct FixtureMessageAlerts {
     refreshed_permission: Cell<Option<MessageAlertPermission>>,
     preferences: RefCell<HashMap<AuthenticatedAccount, MessageAlertPreferences>>,
     damaged: RefCell<HashMap<AuthenticatedAccount, InvalidMessageAlertSchedule>>,
+    deferred_pause_save: RefCell<Option<MessageAlertFuture<bool>>>,
     fail_next_save: Cell<bool>,
     fail_next_read: Cell<bool>,
     fail_next_load: Cell<bool>,
@@ -7512,6 +7513,11 @@ impl MessageAlertBackend for FixtureMessageAlerts {
         account: AuthenticatedAccount,
         change: MessageAlertChange,
     ) -> MessageAlertFuture<bool> {
+        if matches!(change, MessageAlertChange::PauseUntil { .. })
+            && let Some(save) = self.deferred_pause_save.borrow_mut().take()
+        {
+            return save;
+        }
         let saved = !self.fail_next_save.replace(false)
             && (change == MessageAlertChange::Enabled(false)
                 || self.read_preferences(&account).is_ok())
@@ -7591,6 +7597,7 @@ impl FixtureMessageAlerts {
             refreshed_permission: Cell::new(None),
             preferences: RefCell::default(),
             damaged: RefCell::default(),
+            deferred_pause_save: RefCell::default(),
             fail_next_save: Cell::new(false),
             fail_next_read: Cell::new(false),
             fail_next_load: Cell::new(false),
@@ -7802,6 +7809,131 @@ fn repairs_only_the_unreadable_notification_field_and_reports_the_saved_result(
         backend.preferences.borrow()[&account].paused_until,
         Some(pause_deadline)
     );
+}
+
+#[gpui_kit::test]
+fn interrupted_notification_pause_is_visible_after_switching_workspaces(cx: &mut TestAppContext) {
+    struct CancelledWrite(Rc<Cell<bool>>);
+    impl Drop for CancelledWrite {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+
+    let first = authenticated_account();
+    let second =
+        AuthenticatedAccount::new("@alice:second.test".into(), "https://second.test/".into());
+    let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    let preferences = MessageAlertPreferences {
+        enabled: true,
+        ..Default::default()
+    };
+    backend
+        .preferences
+        .borrow_mut()
+        .extend([(first.clone(), preferences), (second.clone(), preferences)]);
+    let was_cancelled = Rc::new(Cell::new(false));
+    let guard = CancelledWrite(was_cancelled.clone());
+    backend
+        .deferred_pause_save
+        .replace(Some(Box::pin(async move {
+            let _guard = guard;
+            pending().await
+        })));
+    let rooms = room_requests([
+        Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture,
+        Box::pin(async { Ok(vec![joined_channel()]) }),
+        Box::pin(async { Ok(vec![joined_channel()]) }),
+    ]);
+    rooms.expected_accounts.borrow_mut().push(second.clone());
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services
+            .with_message_alerts(backend.clone())
+            .with_account_directory(Rc::new(FixtureAccountDirectory {
+                accounts: vec![first.clone(), second.clone()],
+                fail_next: Cell::new(false),
+            }))
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("On", "30 minutes", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(backend.deferred_pause_save.borrow().is_none());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        for _ in 0..2 {
+            if window.find_all_by_label("Sign out").is_empty() {
+                break;
+            }
+            window.press("escape", cx);
+            window.render_frame(cx);
+        }
+        open_account_picker(window, cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(was_cancelled.get());
+    let newer = chrono::Local::now().timestamp() + 7200;
+    backend
+        .preferences
+        .borrow_mut()
+        .get_mut(&first)
+        .unwrap()
+        .paused_until = Some(newer);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        window.find_by_label("Notifications · On");
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_picker(window, cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        window.find_by_label("Notifications · Pause unconfirmed");
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.simulate_window_resize(window, size(px(620.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        open_notification_preferences(window, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("toggle-message-alerts").label(),
+            Some("Discard unconfirmed pause")
+        );
+        window.click("toggle-message-alerts", cx);
+        window.render_frame(cx);
+        assert_ne!(
+            window.find("toggle-message-alerts").label(),
+            Some("Discard unconfirmed pause")
+        );
+    })
+    .unwrap();
+    assert_eq!(
+        backend.preferences.borrow()[&first].paused_until,
+        Some(newer)
+    );
+    assert_eq!(backend.preferences.borrow()[&second], preferences);
 }
 
 #[gpui_kit::test]
