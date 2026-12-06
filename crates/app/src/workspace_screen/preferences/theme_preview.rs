@@ -46,6 +46,7 @@ impl Render for ThemePreview {
                 TabBar::new("appearance-theme-tabs")
                     .small()
                     .underline()
+                    .font_weight(FontWeight::SEMIBOLD)
                     .selected_index(usize::from(self.custom_selected))
                     .child(Tab::new().label("Summit themes"))
                     .child(Tab::new().label("Custom theme"))
