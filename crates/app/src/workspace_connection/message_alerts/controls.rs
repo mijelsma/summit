@@ -396,7 +396,7 @@ const SOUND_SELECTOR: AlertSelector = AlertSelector {
 const SCOPE_SELECTOR: AlertSelector = AlertSelector {
     id: "notify-default",
     title: "What to notify you about",
-    placeholder: "Choose which messages to follow",
+    placeholder: "Choose a scope",
     icon: Some(IconName::Bell),
     get: |prefs| MessageAlertChange::Scope(prefs.scope),
     choices: &[

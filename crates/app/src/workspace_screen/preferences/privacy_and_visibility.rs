@@ -12,7 +12,7 @@ pub(super) fn privacy_and_visibility(notification_preview: Checkbox, palette: Pa
         .child(divider(palette))
         .child(
             section("Read receipts").child(description(
-                "Summit saves your read position with your homeserver. Other people in the room don’t receive a read receipt from Summit.",
+                "Summit sends private read receipts to your homeserver so it can remember where you left off.",
                 palette,
             )),
         )
