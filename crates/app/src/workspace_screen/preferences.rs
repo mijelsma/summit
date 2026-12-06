@@ -8,6 +8,7 @@ mod mark_as_read;
 mod messages_and_media;
 mod navigation;
 mod notifications;
+mod theme_color_picker;
 mod theme_preview;
 mod workspace_pages;
 

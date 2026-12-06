@@ -214,6 +214,9 @@ pub mod dimension {
     pub(crate) const PREFERENCES_NAV_PREVIEW_HEIGHT: f32 = 66.;
     pub(crate) const THEME_SWATCH: f32 = 38.;
     pub(crate) const THEME_PRESET_HEIGHT: f32 = 58.;
+    pub(crate) const THEME_COLOR_POPOVER_WIDTH: f32 = 296.;
+    pub(crate) const THEME_COLOR_PLANE_SIZE: f32 = 126.;
+    pub(crate) const THEME_HUE_TRACK_HEIGHT: f32 = 10.;
     pub(crate) const PREFERENCES_SELECT_WIDTH: f32 = 284.;
     pub(crate) const PREFERENCES_ICON_SELECT_WIDTH: f32 = 300.;
     pub(crate) const PREFERENCES_SELECT_ICON: f32 = 18.;

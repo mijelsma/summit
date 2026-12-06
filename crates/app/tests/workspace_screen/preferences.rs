@@ -142,40 +142,127 @@ fn theme_previews_switch_tabs_and_fit_narrow_preferences(cx: &mut TestAppContext
     let store = Rc::new(TestAppearanceStore::default());
     let window = open_test_workspace(cx, 1180., demo_presentation(), store.clone());
     cx.run_until_parked();
+    let before_hue = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("workspace-preferences", cx);
+            window.render_frame(cx);
+            window.click("preferences-category-appearance", cx);
+            window.render_frame(cx);
+            let first = window.find("theme-swatch-0-0").bounds();
+            let third = window.find("theme-swatch-0-2").bounds();
+            assert_eq!(first.top(), third.top());
+            assert!(first.right() < third.left());
+            let custom = window
+                .find_by_label("Custom theme")
+                .path()
+                .last()
+                .unwrap()
+                .clone();
+            window.click(custom, cx);
+            window.render_frame(cx);
+            assert!(window.try_find("appearance-theme-presets").is_none());
+            let navigation = window.find(("theme-color", 0usize)).bounds();
+            let selection = window.find(("theme-color", 1usize)).bounds();
+            assert_eq!(navigation.top(), selection.top());
+            assert!(navigation.right() < selection.left());
+            assert_eq!(window.find("theme-share").disabled(), Some(true));
+            window
+                .within(("theme-color", 0usize))
+                .click("theme-color-trigger", cx);
+            window.render_frame(cx);
+            assert!(window.find("theme-color-simple").visible());
+            let initial_hex = window
+                .find_by_label("Hex color")
+                .value()
+                .unwrap()
+                .to_owned();
+            window.click_at("theme-color-plane", point(px(90.), px(36.)), cx);
+            window.render_frame(cx);
+            let picked_hex = window
+                .find_by_label("Hex color")
+                .value()
+                .unwrap()
+                .to_owned();
+            assert_ne!(picked_hex, initial_hex);
+            let start = window.find("theme-color-cursor").bounds().center();
+            let plane = window.find("theme-color-plane").bounds();
+            window.drag(
+                start,
+                point(plane.left() + px(56.), plane.top() + px(72.)),
+                cx,
+            );
+            window.render_frame(cx);
+            assert_ne!(
+                window.find_by_label("Hex color").value(),
+                Some(picked_hex.as_str())
+            );
+            let before_hue = window
+                .find_by_label("Hex color")
+                .value()
+                .unwrap()
+                .to_owned();
+            let hue = window.find_by_label("Hue").path().last().unwrap().clone();
+            window.within("theme-color-simple").click(hue, cx);
+            before_hue
+        })
+        .unwrap();
+    cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.click("workspace-preferences", cx);
-        window.render_frame(cx);
-        window.click("preferences-category-appearance", cx);
-        window.render_frame(cx);
-        let first = window.find("theme-swatch-0-0").bounds();
-        let third = window.find("theme-swatch-0-2").bounds();
-        assert_eq!(first.top(), third.top());
-        assert!(first.right() < third.left());
-        let custom = window
-            .find_by_label("Custom theme")
+        assert_ne!(
+            window.find_by_label("Hex color").value(),
+            Some(before_hue.as_str())
+        );
+        let hex = window
+            .find_by_label("Hex color")
             .path()
             .last()
             .unwrap()
             .clone();
-        window.click(custom, cx);
-        window.render_frame(cx);
-        assert!(window.try_find("appearance-theme-presets").is_none());
-        let navigation = window.find(("theme-color", 0usize)).bounds();
-        let selection = window.find(("theme-color", 1usize)).bounds();
-        assert_eq!(navigation.top(), selection.top());
-        assert!(navigation.right() < selection.left());
-        assert_eq!(window.find("theme-share").disabled(), Some(true));
-        window.click_at(
-            ("theme-color", 0usize),
-            point(navigation.size.width / 2., navigation.size.height - px(16.)),
+        window.within("theme-color-simple").click(hex, cx);
+        window.press(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
             cx,
         );
+        window.input("#3275D1", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        assert!(window.try_find("theme-color-simple").is_none());
+        window
+            .within(("theme-color", 0usize))
+            .click("theme-color-trigger", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find_by_label("Hex color").value(), Some("#3275D1"));
+        window.click("theme-color-more", cx);
+        window.render_frame(cx);
+        assert!(window.find_by_label("Palette").visible());
         assert!(window.find_by_label("HSLA").visible());
-        window.press("escape", cx);
+        assert!(window.try_find("theme-color-simple").is_none());
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.press("escape", cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
         assert!(window.try_find_by_label("HSLA").is_none());
         assert!(window.find("appearance-theme-custom").visible());
+        assert!(
+            window
+                .within(("theme-color", 0usize))
+                .find("theme-color-trigger")
+                .visible()
+        );
     })
     .unwrap();
     cx.simulate_window_resize(window, size(px(360.), px(780.)));

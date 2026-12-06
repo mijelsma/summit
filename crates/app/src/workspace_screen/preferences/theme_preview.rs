@@ -3,13 +3,14 @@ use gpui_kit::{
     assets::IconName,
     component::{
         ActiveTheme as _, Disableable as _, Sizable as _,
-        color_picker::{ColorPickerState, ColorSelect},
         tab::{Tab, TabBar},
     },
     div, linear_color_stop, linear_gradient,
     prelude::*,
     px, rgb,
 };
+
+use super::theme_color_picker::ThemeColorPicker;
 
 use crate::design::{
     components::preference_form::{heading, hint, icon_checkbox, section, unavailable_button},
@@ -30,7 +31,7 @@ const COLOR_FIELDS: [(&str, u32); 4] = [
 #[derive(Default)]
 pub(super) struct ThemePreview {
     custom_selected: bool,
-    colors: Option<[Entity<ColorPickerState>; COLOR_FIELDS.len()]>,
+    colors: Option<[Entity<ThemeColorPicker>; COLOR_FIELDS.len()]>,
 }
 
 impl Render for ThemePreview {
@@ -51,13 +52,8 @@ impl Render for ThemePreview {
                     .on_click(cx.listener(|preview, index: &usize, window, cx| {
                         preview.custom_selected = *index == 1;
                         if preview.custom_selected && preview.colors.is_none() {
-                            preview.colors = Some(COLOR_FIELDS.map(|(_, color)| {
-                                cx.new(|cx| {
-                                    let mut picker =
-                                        ColorPickerState::new(window, cx).default_value(rgb(color));
-                                    picker.set_active_tab(1, cx);
-                                    picker
-                                })
+                            preview.colors = Some(COLOR_FIELDS.map(|(label, color)| {
+                                cx.new(|cx| ThemeColorPicker::new(label, color, window, cx))
                             }));
                         }
                         cx.notify();
@@ -137,7 +133,7 @@ fn preset_themes(compact: bool, palette: Palette) -> impl IntoElement {
 }
 
 fn custom_theme(
-    colors: &[Entity<ColorPickerState>; COLOR_FIELDS.len()],
+    colors: &[Entity<ThemeColorPicker>; COLOR_FIELDS.len()],
     compact: bool,
     palette: Palette,
 ) -> impl IntoElement {
@@ -176,7 +172,7 @@ fn custom_theme(
                             .min_w_0()
                             .gap(px(space::XS))
                             .child(heading(label))
-                            .child(ColorSelect::new(color).accessibility_label(*label))
+                            .child(color.clone())
                     },
                 )),
         )
