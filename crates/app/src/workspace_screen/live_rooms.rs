@@ -87,6 +87,7 @@ impl LiveRooms {
             cx.observe_in(connection, window, |screen, connection, window, cx| {
                 let account = connection.read(cx).authenticated_account().cloned();
                 screen.reconcile_live_account(account, window, cx);
+                screen.update_dock_badge(cx);
             });
         Self {
             source,
@@ -144,6 +145,19 @@ impl WorkspaceScreen {
     pub(super) fn can_show_conversations(&self, cx: &App) -> bool {
         // A frame can render before the account observer clears the old projection.
         self.live_rooms.is_none() || self.current_live_rooms(cx).is_some()
+    }
+
+    fn update_dock_badge(&self, cx: &App) {
+        if let Some(connection) = &self.connection {
+            connection.read(cx).update_dock_badge(|| {
+                self.current_live_rooms(cx).is_some()
+                    && self
+                        .workspace
+                        .rooms()
+                        .iter()
+                        .any(|room| room.read_state.unread_count > 0)
+            });
+        }
     }
 
     fn reconcile_live_account(
@@ -270,6 +284,7 @@ impl WorkspaceScreen {
                     }
                     screen.start_room_updates(account, request_id, window, cx);
                 }
+                screen.update_dock_badge(cx);
                 cx.notify();
             });
         });
@@ -353,6 +368,7 @@ impl WorkspaceScreen {
             message_alerts,
             notification_rules_changed,
         } = updates.unwrap_or_default();
+        let directory_changed = directory.is_some();
         if let Some(directory) = directory {
             let previous_prompt = self.workspace.selected_room().map(message_prompt);
             let removed_selection = self.workspace.reconcile_rooms(directory.joined);
@@ -382,19 +398,22 @@ impl WorkspaceScreen {
             }
             changed = true;
         }
-        changed |= self.workspace.update_room_read_states(read_updates);
+        let unread_changed = self.workspace.update_room_read_states(read_updates);
+        changed |= unread_changed;
         let visible_room = if messages_visible {
             self.workspace.selected_room().map(|room| room.id.as_str())
         } else {
             None
         };
-        if live.message_alerts.should_alert(
+        if let Some(alert) = live.message_alerts.consume(
             message_alerts,
             visible_room,
             status.is_none() && !reconnecting,
         ) && let Some(connection) = &self.connection
         {
-            connection.read(cx).show_message_alert(account);
+            connection
+                .read(cx)
+                .show_message_alert(account, alert.kind, || alert.preview_from(&timelines));
         }
         if let Some(room) = self.workspace.selected_room()
             && let Some(update) = typing_updates
@@ -422,6 +441,9 @@ impl WorkspaceScreen {
         }
         if changed {
             cx.notify();
+        }
+        if directory_changed || unread_changed {
+            self.update_dock_badge(cx);
         }
         self.update_notification_scope(notification_rules_changed || reconnecting, cx);
         if reconnecting

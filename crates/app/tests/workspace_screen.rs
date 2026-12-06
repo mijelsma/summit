@@ -11,15 +11,15 @@ use std::{
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode, WindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, AppContext as _, Bounds, ClipboardItem, ElementInputHandler, InputEvent as _,
-    KeyBinding, Point, ScrollDelta, ScrollEvent, TestAppContext, WindowBounds, WindowOptions,
+    Point, ScrollDelta, ScrollEvent, TestAppContext, WindowBounds, WindowOptions,
     base::TextSelection,
     component::input::Copy,
     point, px, size,
     test::{TestInput, TestQueryExt as _, TestWindowExt as _},
 };
 use matrix_workspace_client::{
-    AccountSessionServices, ComponentGallery, OpenPreferences, WorkspacePresentation,
-    WorkspaceScreen, WorkspaceStatus, demo_presentation,
+    AccountSessionServices, ComponentGallery, WorkspacePresentation, WorkspaceScreen,
+    WorkspaceStatus, demo_presentation,
 };
 use matrix_workspace_core::{
     AccountActivationFuture, AccountDevice, AccountDevices, AccountDirectory, AccountProfile,
@@ -32,33 +32,40 @@ use matrix_workspace_core::{
     DeviceVerificationAttempt, DeviceVerificationDecision, DeviceVerificationDecisionFuture,
     DeviceVerificationNotice, DeviceVerificationNoticeFuture, DeviceVerificationProgress,
     DeviceVerificationProgressFuture, DeviceVerifier, DirectChatError, DirectChatFuture,
-    DisplayNameEdit, DownloadAttachmentError, DownloadAttachmentFuture, DraftStorageError,
-    EditMessageError, EditMessageFuture, EncryptionRecovery, FormattedMessageBody,
-    GroupCreationError, GroupCreationFuture, HistoryRecoveryError, HistoryRecoveryFuture,
-    HistoryRecoveryOutcome, HistoryRecoveryRequest, HomeserverDiscovery, HomeserverDiscoveryError,
-    HomeserverDiscoveryFuture, HomeserverDiscoveryResult, IncomingDeviceVerification,
-    InvalidMessageAlertSchedule, InvitationError, InvitationFuture, InvitationResponse,
-    LoadDisplayNameFuture, LoadDraftFuture, LoadProfilePictureFuture, LocalMatrixData,
-    LocalMatrixDataError, LocalMatrixDataFuture, MarkRoomReadError, MarkRoomReadFuture,
-    MatrixDataSource, MatrixSpace, MemberAvatar, MemberAvatars, Message, MessageAlertBackend,
-    MessageAlertChange, MessageAlertFuture, MessageAlertPermission, MessageAlertPreferences,
-    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField, MessageEdit,
-    MessageMention, MessageReaction, OutgoingAttachment, OutgoingMessageEdit,
-    OutgoingMessageRedaction, OutgoingReaction, OutgoingText, PasswordAuthenticator,
-    PasswordSignInError, PasswordSignInFuture, ProfileError, ProfilePicture, ProfilePictureEdit,
-    ReactionError, ReactionFuture, RedactMessageError, RedactMessageFuture, RemoteSignOutStatus,
-    RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess, RoomDirectory,
-    RoomDirectoryError, RoomDirectoryFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryPage,
-    RoomHistoryRequest, RoomInvitation, RoomMentionTargets, RoomMentionTargetsFuture,
-    RoomNotificationError, RoomNotificationFuture, RoomNotificationMode, RoomNotificationRules,
-    RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch, RoomSyncError, RoomSyncFuture,
-    RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate, SaveDisplayNameFuture, SaveDraftFuture,
-    SaveProfilePictureFuture, SavedAccountsFuture, SendAttachmentError, SendAttachmentFuture,
-    SendTextError, SendTextFuture, SessionRestoreError, SessionRestoreFuture, SessionRestorer,
-    SessionSignOut, SignInAttempt, SignInCapabilities, SignInProvider, SignOutError, SignOutFuture,
-    SignOutOutcome, SsoAuthenticator, SsoSignInError, SsoSignInFuture, SsoSignInOutcome,
-    StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji, WorkspaceSnapshot,
+    DisplayNameEdit, DockBounce, DownloadAttachmentError, DownloadAttachmentFuture,
+    DraftStorageError, EditMessageError, EditMessageFuture, EncryptionRecovery,
+    FormattedMessageBody, GroupCreationError, GroupCreationFuture, HistoryRecoveryError,
+    HistoryRecoveryFuture, HistoryRecoveryOutcome, HistoryRecoveryRequest, HomeserverDiscovery,
+    HomeserverDiscoveryError, HomeserverDiscoveryFuture, HomeserverDiscoveryResult,
+    IncomingDeviceVerification, InvalidMessageAlertSchedule, InvitationError, InvitationFuture,
+    InvitationResponse, LoadDisplayNameFuture, LoadDraftFuture, LoadProfilePictureFuture,
+    LocalMatrixData, LocalMatrixDataError, LocalMatrixDataFuture, MarkRoomReadError,
+    MarkRoomReadFuture, MatrixDataSource, MatrixSpace, MemberAvatar, MemberAvatars, Message,
+    MessageAlertBackend, MessageAlertChange, MessageAlertFuture, MessageAlertPermission,
+    MessageAlertPreferences, MessageAlertPreferencesRead, MessageAlertReadError,
+    MessageAlertScheduleField, MessageEdit, MessageMention, MessageReaction, NotificationDock,
+    OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction,
+    OutgoingText, PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture, ProfileError,
+    ProfilePicture, ProfilePictureEdit, ReactionError, ReactionFuture, RedactMessageError,
+    RedactMessageFuture, RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture,
+    Room, RoomAccess, RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomHistoryError,
+    RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
+    RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
+    RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
+    RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate,
+    SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture, SavedAccountsFuture,
+    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, SessionRestoreError,
+    SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt, SignInCapabilities,
+    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInError,
+    SsoSignInFuture, SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture,
+    VerificationEmoji, WorkspaceSnapshot,
 };
+
+#[path = "workspace_screen/giphy.rs"]
+mod giphy;
+
+#[path = "workspace_screen/preferences.rs"]
+mod preferences;
 
 #[path = "workspace_screen/profile_presence.rs"]
 mod profile_presence;
@@ -1176,251 +1183,6 @@ fn isolates_multiline_drafts_and_undo_across_channels(cx: &mut TestAppContext) {
         }
     })
     .expect("each channel should retain only its own draft");
-}
-
-#[gpui_kit::test]
-fn keyboard_appearance_choice_is_restored_in_a_new_window(cx: &mut TestAppContext) {
-    let shortcut = if cfg!(target_os = "macos") {
-        "cmd-,"
-    } else {
-        "ctrl-,"
-    };
-    cx.update(|cx| {
-        gpui_kit::init(cx);
-        cx.bind_keys([KeyBinding::new(shortcut, OpenPreferences, None)]);
-    });
-    let store = Rc::new(TestAppearanceStore::default());
-    let window = open_test_workspace(cx, 620., demo_presentation(), store.clone());
-
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        let composer = window
-            .find_by_label("Message #general")
-            .path()
-            .last()
-            .unwrap()
-            .clone();
-        window.within("message-composer").click(composer, cx);
-        window.input("A draft survives settings", cx);
-        window.press(shortcut, cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("preferences-category-appearance").focused(),
-            Some(true)
-        );
-        window.press("enter", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("preferences-back").focused(), Some(true));
-        window.press("enter", cx);
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("preferences-category-appearance").focused(),
-            Some(true)
-        );
-        window.press("enter", cx);
-        window.render_frame(cx);
-        window.press("tab", cx);
-        assert_eq!(
-            window.find_by_label("Appearance: System").focused(),
-            Some(true)
-        );
-        window.press("enter", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find_all_by_label("Dark").len(), 1);
-        for _ in AppearancePreference::OPTIONS {
-            window.press("down", cx);
-        }
-        window.press("enter", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("escape", cx);
-        window.render_frame(cx);
-        assert!(window.try_find("preferences-content").is_none());
-        assert_eq!(
-            window.find_by_label("Message #general").value(),
-            Some("A draft survives settings")
-        );
-        assert_eq!(
-            window.find_by_label("Message #general").focused(),
-            Some(true)
-        );
-    })
-    .expect("the appearance menu should be operable by keyboard");
-    cx.run_until_parked();
-
-    assert_eq!(store.preference.get(), AppearancePreference::Dark);
-    cx.update_window(window, |_, window, _| window.remove_window())
-        .expect("close the first workspace before testing restart");
-    let reopened = open_test_workspace(cx, 1180., demo_presentation(), store);
-    cx.run_until_parked();
-    cx.update_window(reopened, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(cx.theme().is_dark());
-        window.click("workspace-preferences", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find_all_by_label("Appearance: Dark").len(), 1);
-        window.press("escape", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("workspace-preferences").focused(), Some(true));
-    })
-    .expect("a new workspace should restore the saved mode");
-}
-
-#[gpui_kit::test]
-fn preferences_keep_the_section_and_keyboard_focus_across_resize(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let window = open_test_workspace(
-        cx,
-        1180.,
-        demo_presentation(),
-        Rc::new(TestAppearanceStore::default()),
-    );
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("workspace-preferences", cx);
-        window.render_frame(cx);
-        window.press("tab", cx);
-        window.press("tab", cx);
-        assert_eq!(window.find("workspace-appearance").focused(), Some(true));
-    })
-    .unwrap();
-
-    cx.simulate_window_resize(window, size(px(620.), px(780.)));
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(window.find("workspace-appearance").focused(), Some(true));
-        window.press("shift-tab", cx);
-        assert_eq!(window.find("preferences-back").focused(), Some(true));
-        window.press("enter", cx);
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("preferences-category-appearance").focused(),
-            Some(true)
-        );
-        window.press("tab", cx);
-        window.press("enter", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("preferences-back").focused(), Some(true));
-        assert!(window.try_find("workspace-appearance").is_none());
-    })
-    .unwrap();
-
-    cx.simulate_window_resize(window, size(px(1180.), px(780.)));
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("preferences-back").is_none());
-        assert!(window.try_find("workspace-appearance").is_none());
-        assert_eq!(
-            window.find("preferences-category-notifications").focused(),
-            Some(true)
-        );
-    })
-    .unwrap();
-
-    cx.simulate_window_resize(window, size(px(620.), px(780.)));
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(window.find("preferences-back").focused(), Some(true));
-    })
-    .unwrap();
-
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("escape", cx);
-        window.render_frame(cx);
-        assert!(window.try_find("preferences-content").is_none());
-        assert_eq!(window.find("open-channel-navigation").focused(), Some(true));
-    })
-    .unwrap();
-
-    cx.update_window(window, |_, window, cx| {
-        window.click("open-channel-navigation", cx);
-        window.render_frame(cx);
-        window.click("workspace-preferences", cx);
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("preferences-category-appearance").focused(),
-            Some(true)
-        );
-        window.press("escape", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("workspace-preferences").focused(), Some(true));
-        window.click("workspace-preferences", cx);
-    })
-    .unwrap();
-    cx.simulate_window_resize(window, size(px(1180.), px(780.)));
-    cx.simulate_window_resize(window, size(px(620.), px(780.)));
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("close", cx);
-        window.render_frame(cx);
-        assert!(window.try_find("preferences-content").is_none());
-        assert_eq!(window.find("open-channel-navigation").focused(), Some(true));
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
-fn keeps_the_selected_mode_when_saving_fails_and_allows_retry(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let store = Rc::new(TestAppearanceStore {
-        fail_load: true,
-        fail_next_save: Cell::new(true),
-        ..Default::default()
-    });
-    let window = open_test_workspace(cx, 620., demo_presentation(), store.clone());
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("open-channel-navigation", cx);
-        window.render_frame(cx);
-        window.click("workspace-preferences", cx);
-        window.render_frame(cx);
-        window.click("preferences-category-appearance", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find_all_by_label("Appearance: System").len(), 1);
-        window.press("tab", cx);
-        assert_eq!(window.find("workspace-appearance").focused(), Some(true));
-        window.press("enter", cx);
-        window.render_frame(cx);
-        for _ in AppearancePreference::OPTIONS {
-            window.press("down", cx);
-        }
-        window.press("enter", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert_eq!(store.preference.get(), AppearancePreference::System);
-
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(cx.theme().is_dark());
-        let trigger = "Appearance: Dark. Could not save preference";
-        assert_eq!(window.find_by_label(trigger).focused(), Some(true));
-        window.press("enter", cx);
-        window.render_frame(cx);
-        for _ in AppearancePreference::OPTIONS {
-            window.press("down", cx);
-        }
-        window.press("enter", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert_eq!(store.preference.get(), AppearancePreference::Dark);
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(window.find_all_by_label("Appearance: Dark").len(), 1);
-    })
-    .unwrap();
 }
 
 #[cfg(target_os = "macos")]
@@ -3369,6 +3131,19 @@ fn open_restored_workspace_with_services(
     room_access: Rc<dyn RoomAccess>,
     configure: impl FnOnce(AccountSessionServices) -> AccountSessionServices,
 ) -> AnyWindowHandle {
+    open_restored_workspace_with_screen(cx, room_access, configure, |screen, _, _| screen)
+}
+
+fn open_restored_workspace_with_screen(
+    cx: &mut TestAppContext,
+    room_access: Rc<dyn RoomAccess>,
+    configure: impl FnOnce(AccountSessionServices) -> AccountSessionServices,
+    setup: impl FnOnce(
+        WorkspaceScreen,
+        &mut gpui_kit::Window,
+        &mut gpui_kit::Context<WorkspaceScreen>,
+    ) -> WorkspaceScreen,
+) -> AnyWindowHandle {
     cx.update(gpui_kit::init);
     let (window, _) = cx.update(|cx| {
         gpui_kit::open_window(window_options(1180., 780.), cx, |window, cx| {
@@ -3381,14 +3156,15 @@ fn open_restored_workspace_with_services(
                     Some(room_access),
                     None,
                 );
-                WorkspaceScreen::new(
+                let screen = WorkspaceScreen::new(
                     demo_presentation(),
                     fixed_discovery(Ok(discovery_result())),
                     configure(services),
                     Rc::new(TestAppearanceStore::default()),
                     window,
                     cx,
-                )
+                );
+                setup(screen, window, cx)
             })
         })
         .expect("workspace test window should open")
@@ -3732,9 +3508,6 @@ fn composer_emoji_replaces_a_selection_and_preserves_a_saved_reply(cx: &mut Test
             cx,
         );
         window.press("tab", cx);
-        window.press("tab", cx);
-        window.render_frame(cx);
-        assert_eq!(window.find("composer-gif-picker").focused(), Some(true));
         window.press("tab", cx);
         window.render_frame(cx);
         assert_eq!(window.find("composer-emoji").focused(), Some(true));
@@ -4096,124 +3869,6 @@ fn attaches_a_file_only_after_confirmation_and_retries_without_losing_the_draft(
             |request| request.room_id() == "!studio:example.org" && request.bytes() == contents
         )
     );
-}
-
-#[gpui_kit::test]
-fn finds_and_sends_a_bundled_gif_without_losing_the_draft(cx: &mut TestAppContext) {
-    let adapter =
-        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
-    adapter.history.borrow_mut().push_back((
-        "!studio:example.org",
-        Box::pin(async { Ok(RoomHistoryPage::default()) }),
-    ));
-    adapter.uploads.borrow_mut().extend([
-        Box::pin(async { Err(SendAttachmentError::RequestFailed) }) as SendAttachmentFuture,
-        Box::pin(async {
-            Ok(
-                Message::new("$gif", "@alice:example.org", "09:12", "thank-you.gif")
-                    .with_attachment(AttachmentInfo::new("thank-you.gif", None)),
-            )
-        }),
-    ]);
-    let window = open_restored_workspace(cx, adapter.clone());
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click(("room", 0usize), cx);
-        window.render_frame(cx);
-        let input = window
-            .find_by_label("Message #studio")
-            .path()
-            .last()
-            .unwrap()
-            .clone();
-        window.within("message-composer").click(input, cx);
-        window.input("Keep this draft", cx);
-        window.click("composer-gif-picker", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(window.find_by_label("Search GIFs").focused(), Some(true));
-        window.input("no match", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.find_by_label("No matching GIFs");
-        window.click("gif-picker-clear-search", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.find_by_label("Celebrate");
-        window.press("escape", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update(|cx| cx.set_reduce_motion(true));
-    cx.simulate_window_resize(window, size(px(620.), px(760.)));
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("gif-picker").is_none());
-        let composer = window.find_by_label("Message #studio");
-        assert_eq!(composer.focused(), Some(true));
-        assert_eq!(composer.value(), Some("Keep this draft"));
-        window.click("composer-gif-picker", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.input("gratitude", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.find_by_label("Thank you");
-        window.find("gif-preview-thank-you.gif");
-        assert!(window.try_find_by_label("Celebrate").is_none());
-        window.press("enter", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("gif-picker").is_none());
-        assert!(adapter.uploaded.borrow().is_empty());
-        window.find("composer-remove-attachment");
-        window.click("composer-send", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.find("composer-send-failed");
-        window.click("composer-send", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("composer-send-failed").is_none());
-        assert_eq!(
-            window.find_by_label("Message #studio").value(),
-            Some("Keep this draft")
-        );
-    })
-    .unwrap();
-    let requests = adapter.uploaded.borrow();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(requests[0].transaction_id(), requests[1].transaction_id());
-    assert!(requests.iter().all(|request| {
-        request.room_id() == "!studio:example.org"
-            && request.info().name() == "thank-you.gif"
-            && request.bytes().starts_with(b"GIF89a")
-    }));
 }
 
 #[gpui_kit::test]
@@ -7461,6 +7116,12 @@ fn conversation_notification_rules_share_header_and_preferences_and_follow_sync(
         window.render_frame(cx);
         open_notification_preferences(window, cx);
         window.render_frame(cx);
+        window.scroll(
+            "preferences-page-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-430.))),
+            cx,
+        );
+        window.render_frame(cx);
         let mut section = window.within("preferences-content");
         assert_eq!(
             section.find("conversation-notification-rule").label(),
@@ -7534,6 +7195,26 @@ fn conversation_notification_rules_share_header_and_preferences_and_follow_sync(
     .unwrap();
 }
 
+#[derive(Default)]
+struct FixtureNotificationDock {
+    badge: Cell<bool>,
+    attention: Cell<Option<DockBounce>>,
+}
+
+impl NotificationDock for FixtureNotificationDock {
+    fn set_unread_badge(&self, visible: bool) {
+        self.badge.set(visible);
+    }
+
+    fn bounce(&self, mode: DockBounce) {
+        self.attention.set(Some(mode));
+    }
+
+    fn stop_bounce(&self) {
+        self.attention.set(None);
+    }
+}
+
 struct FixtureMessageAlerts {
     permission: Rc<Cell<MessageAlertPermission>>,
     refreshed_permission: Cell<Option<MessageAlertPermission>>,
@@ -7545,6 +7226,15 @@ struct FixtureMessageAlerts {
     cached_policy: Cell<bool>,
     requests: Cell<usize>,
     delivered: Cell<usize>,
+    reject_next_example: Cell<bool>,
+    dock: Option<FixtureNotificationDock>,
+    last_delivery: RefCell<
+        Option<(
+            &'static str,
+            Option<String>,
+            matrix_workspace_core::MessageAlertSound,
+        )>,
+    >,
 }
 
 impl MessageAlertBackend for FixtureMessageAlerts {
@@ -7643,8 +7333,28 @@ impl MessageAlertBackend for FixtureMessageAlerts {
         Box::pin(async move { permission })
     }
 
-    fn show(&self) {
+    fn dock(&self) -> Option<&dyn NotificationDock> {
+        self.dock.as_ref().map(|dock| dock as &dyn NotificationDock)
+    }
+
+    fn show(&self, alert: matrix_workspace_core::MessageAlert<'_>) {
         self.delivered.set(self.delivered.get() + 1);
+        self.last_delivery.replace(Some((
+            alert.title(),
+            alert.preview().map(str::to_owned),
+            alert.sound(),
+        )));
+    }
+
+    fn show_example(
+        &self,
+        alert: matrix_workspace_core::MessageAlert<'static>,
+    ) -> MessageAlertFuture<bool> {
+        let submitted = !self.reject_next_example.replace(false);
+        if submitted {
+            self.show(alert);
+        }
+        Box::pin(async move { submitted })
     }
 }
 
@@ -7661,6 +7371,9 @@ impl FixtureMessageAlerts {
             cached_policy: Cell::new(false),
             requests: Cell::new(0),
             delivered: Cell::new(0),
+            reject_next_example: Cell::new(false),
+            dock: None,
+            last_delivery: RefCell::default(),
         }
     }
 
@@ -7689,7 +7402,7 @@ fn repairs_only_the_unreadable_notification_field_and_reports_the_saved_result(
         MessageAlertPreferences {
             enabled: true,
             paused_until: Some(pause_deadline),
-            working_hours: None,
+            ..Default::default()
         },
     );
     backend.damaged.borrow_mut().insert(
@@ -7948,6 +7661,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
                     message_alerts: vec![IncomingMessageAlert {
                         room_id: "!studio:example.org".into(),
                         event_id: event.into(),
+                        kind: matrix_workspace_core::MessageAlertKind::ChannelMessage,
                     }],
                     ..RoomSyncBatch::default()
                 }))
@@ -7966,7 +7680,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         open_account_menu(window, cx);
-        choose_alert_menu("Blocked", "Notification settings", window, cx);
+        choose_alert_menu("Blocked", "Notification preferences", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -7994,7 +7708,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         open_account_menu(window, cx);
-        choose_alert_menu("Off", "Notification settings", window, cx);
+        choose_alert_menu("Off", "Notification preferences", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -8043,10 +7757,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     assert_eq!(backend.delivered.get(), 1);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("message-alert-setting-status").label(),
-            Some("Message alerts are on for this account.")
-        );
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(true));
         window.press("escape", cx);
         window.render_frame(cx);
         assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
@@ -8138,7 +7849,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
             "30 minutes",
             "Custom…",
             "Edit working hours…",
-            "Notification settings",
+            "Notification preferences",
         ] {
             assert!(submenu.try_find_by_label(hidden).is_none());
         }
@@ -8242,7 +7953,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         open_account_menu(window, cx);
-        choose_alert_menu("Pause not saved", "Notification settings", window, cx);
+        choose_alert_menu("Pause not saved", "Notification preferences", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -8271,10 +7982,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     assert!(!backend.preferences.borrow()[&first].enabled);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("toggle-message-alerts").label(),
-            Some("Enable alerts")
-        );
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(false));
         window.click("toggle-message-alerts", cx);
         window.press("escape", cx);
     })
@@ -8435,10 +8143,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("message-alert-setting-status").label(),
-            Some("Message alerts are off for this account."),
-        );
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(false));
         window.press("escape", cx);
         window.render_frame(cx);
         open_account_picker(window, cx);
@@ -8459,17 +8164,14 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
-        choose_alert_menu("On", "Notification settings", window, cx);
+        choose_alert_menu("On", "Notification preferences", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("preferences-back").focused(), Some(true));
-        assert_eq!(
-            window.find("message-alert-setting-status").label(),
-            Some("Message alerts are on for this account."),
-        );
+        assert_eq!(window.find("toggle-message-alerts").checked(), Some(true));
         window.press("escape", cx);
         window.render_frame(cx);
         assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
@@ -8491,7 +8193,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.find_by_label("Notifications · Unavailable");
+        window.find_by_label("Notifications · Off");
         window.within("popup-menu").find_by_label("Preferences");
     })
     .unwrap();
@@ -8506,7 +8208,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find("preferences-category-appearance").focused(),
+            window.find("preferences-category-availability").focused(),
             Some(true)
         );
         assert!(window.try_find("message-alert-settings").is_none());
@@ -8517,7 +8219,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
-        choose_alert_menu("Unavailable", "Edit working hours…", window, cx);
+        choose_alert_menu("Off", "Edit working hours…", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -8539,7 +8241,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         open_account_menu(window, cx);
-        choose_alert_menu("Unavailable", "Edit working hours…", window, cx);
+        choose_alert_menu("Off", "Edit working hours…", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -8556,7 +8258,7 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
         window.click("cancel-notification-schedule", cx);
         window.render_frame(cx);
         open_account_menu(window, cx);
-        choose_alert_menu("Save failed", "Notification settings", window, cx);
+        choose_alert_menu("Save failed", "Notification preferences", window, cx);
     })
     .unwrap();
     cx.run_until_parked();

@@ -2,16 +2,17 @@ use crate::native_preference_file::{preferences_directory, read_value, write_val
 use gpui_kit::{App, BackgroundExecutor};
 use matrix_workspace_core::{
     AppearancePreference, AppearancePreferenceStore, AppearanceStorageFuture,
-    AppearanceStorageUnavailable,
+    AppearanceStorageUnavailable, NavigationPreferenceFuture, NavigationPreferenceStore,
+    NavigationPreferences,
 };
 use std::path::{Path, PathBuf};
 
-pub(crate) struct AppearanceStore {
+pub(crate) struct WorkspacePreferencesStore {
     config_directory: Option<PathBuf>,
     executor: BackgroundExecutor,
 }
 
-impl AppearanceStore {
+impl WorkspacePreferencesStore {
     pub(crate) fn new(cx: &App) -> Self {
         Self {
             config_directory: preferences_directory(),
@@ -32,7 +33,7 @@ impl AppearanceStore {
     }
 }
 
-impl AppearancePreferenceStore for AppearanceStore {
+impl AppearancePreferenceStore for WorkspacePreferencesStore {
     fn load(&self) -> AppearanceStorageFuture<AppearancePreference> {
         self.run(load_preference)
     }
@@ -41,6 +42,31 @@ impl AppearancePreferenceStore for AppearanceStore {
         self.run(move |directory| save_preference(directory, preference))
     }
 }
+
+impl NavigationPreferenceStore for WorkspacePreferencesStore {
+    fn load_navigation(&self) -> NavigationPreferenceFuture<NavigationPreferences> {
+        let load = self.run(|directory| {
+            let value = read_value(&directory.join(NAVIGATION_FILE))?;
+            Ok(NavigationPreferences::from_storage(value.as_deref()))
+        });
+        Box::pin(async move { load.await.unwrap_or_default() })
+    }
+
+    fn save_navigation(
+        &self,
+        preferences: NavigationPreferences,
+    ) -> NavigationPreferenceFuture<bool> {
+        let save = self.run(move |directory| {
+            write_value(
+                &directory.join(NAVIGATION_FILE),
+                &preferences.storage_value(),
+            )
+        });
+        Box::pin(async move { save.await.is_ok() })
+    }
+}
+
+const NAVIGATION_FILE: &str = "navigation";
 
 const FILE_NAME: &str = "appearance";
 

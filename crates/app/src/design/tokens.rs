@@ -18,6 +18,7 @@ pub mod color {
         pub surface_hover: u32,
         pub border: u32,
         pub border_strong: u32,
+        pub control_border: u32,
         pub text: u32,
         pub text_muted: u32,
         pub accent: u32,
@@ -55,6 +56,7 @@ pub mod color {
         surface_hover: 0xf4f1f5,
         border: 0xe7e3e8,
         border_strong: 0xc9c3cb,
+        control_border: 0x827c85,
         text: 0x1d1c1d,
         text_muted: 0x6f6871,
         accent: 0x5b4ab3,
@@ -92,6 +94,7 @@ pub mod color {
         surface_hover: 0x2b2e33,
         border: 0x35383d,
         border_strong: 0x565960,
+        control_border: 0x777a81,
         text: 0xe8e8e8,
         text_muted: 0xababad,
         accent: 0xa89cf0,
@@ -112,6 +115,61 @@ pub mod color {
         avatar_lilac: 0x372d54,
         avatar_lilac_text: 0xd5c4ff,
     };
+
+    pub(crate) const MODAL_BACKDROP: u32 = 0x00000085;
+
+    pub(crate) type ThemeSwatch = (&'static str, [u32; 2]);
+
+    pub(crate) const THEME_SWATCHES: [(&str, &[ThemeSwatch]); 4] = [
+        (
+            "Single color",
+            &[
+                ("Summit Plum", [0x6a3771, 0x36264e]),
+                ("Ember", [0xe47c46, 0x8c321c]),
+                ("Amber", [0xffe894, 0xc98a16]),
+                ("Evergreen", [0x39a77b, 0x175844]),
+                ("Glacier", [0x398fb4, 0x123b5a]),
+                ("Mulberry", [0xcc7099, 0x71304e]),
+                ("Graphite", [0x9b9faa, 0x41444e]),
+                ("Indigo", [0x756fcb, 0x252758]),
+            ],
+        ),
+        (
+            "Contrast",
+            &[
+                ("Midnight", [0x57616b, 0x0d1015]),
+                ("Iris", [0xa97aaa, 0x3e2150]),
+            ],
+        ),
+        (
+            "Color blends",
+            &[
+                ("Wildflower", [0xcfa0eb, 0xd15888]),
+                ("Deep Current", [0x515e72, 0x3441b1]),
+                ("Mango Sorbet", [0xffd0c8, 0xe7a920]),
+                ("Alpine Meadow", [0xbbe48d, 0x6a9cdb]),
+                ("Fig & Oat", [0xe0c7ae, 0xc978a1]),
+                ("Tide Pool", [0x41ae88, 0x12596b]),
+                ("Cedar", [0x84934a, 0x5c392c]),
+                ("Skyline", [0xf1a9c0, 0x37a9d8]),
+                ("Sea Glass", [0x87e3d8, 0xa584d8]),
+                ("Citrus Grove", [0xe7b91b, 0x2d7647]),
+                ("Copperleaf", [0xb87b51, 0x78652d]),
+                ("First Light", [0xffdfbf, 0xe981a7]),
+            ],
+        ),
+        (
+            "Summit classics",
+            &[
+                ("Juniper", [0x927c54, 0x255e54]),
+                ("Festival", [0x70cde8, 0xd86f9e]),
+                ("Dusk", [0x2d7496, 0x53523c]),
+                ("Snowfield", [0xf2f9fb, 0x84d0e7]),
+                ("Harbor", [0x3877bc, 0x133e6b]),
+                ("Peach Bloom", [0xfad5d4, 0xe68269]),
+            ],
+        ),
+    ];
 
     pub fn for_dark_mode(dark: bool) -> Palette {
         if dark { DARK } else { LIGHT }
@@ -141,6 +199,7 @@ pub mod dimension {
     pub(crate) const READ_STATUS_HEIGHT: f32 = 34.;
     pub const WORKSPACE_RAIL: f32 = 64.;
     pub(crate) const WORKSPACE_MARK: f32 = 42.;
+    pub(crate) const WORKSPACE_UNREAD_BADGE: f32 = 17.;
     pub(crate) const WORKSPACE_PICKER_WIDTH: f32 = 304.;
     pub(crate) const WORKSPACE_SEARCH_MAX_WIDTH: f32 = 560.;
     pub(crate) const WORKSPACE_TOP_BAR: f32 = 42.;
@@ -148,8 +207,34 @@ pub mod dimension {
     pub(crate) const MODAL_CHROME_DRAG_HEIGHT: f32 = 24.;
     pub(crate) const WORKSPACE_TOP_BAR_ACTION: f32 = 32.;
     pub(crate) const CONVERSATION_TAB_LABELS_WIDTH: f32 = 520.;
-    pub(crate) const PREFERENCES_WIDTH: f32 = 680.;
-    pub(crate) const PREFERENCES_NAV_WIDTH: f32 = 168.;
+    pub(crate) const PREFERENCES_WIDTH: f32 = 800.;
+    pub(crate) const PREFERENCES_NAV_WIDTH: f32 = 212.;
+    pub(crate) const PREFERENCES_HEIGHT: f32 = 616.;
+    pub(crate) const PREFERENCES_NAV_ROW: f32 = 30.;
+    pub(crate) const PREFERENCES_NAV_ICON: f32 = 16.;
+    pub(crate) const PREFERENCES_NAV_CHOICE_WIDTH: f32 = 200.;
+    pub(crate) const PREFERENCES_NAV_PREVIEW_HEIGHT: f32 = 66.;
+    pub(crate) const THEME_SWATCH: f32 = 38.;
+    pub(crate) const THEME_PRESET_HEIGHT: f32 = 58.;
+    pub(crate) const THEME_COLOR_POPOVER_WIDTH: f32 = 296.;
+    pub(crate) const THEME_COLOR_PLANE_SIZE: f32 = 126.;
+    pub(crate) const THEME_HUE_TRACK_HEIGHT: f32 = 10.;
+    pub(crate) const PREFERENCES_SELECT_WIDTH: f32 = 284.;
+    pub(crate) const PREFERENCES_ICON_SELECT_WIDTH: f32 = 300.;
+    pub(crate) const PREFERENCES_SELECT_ICON: f32 = 18.;
+    pub(crate) const WORKING_DAY_LABEL_WIDTH: f32 = 106.;
+    pub(crate) const WORKING_DAYS_WIDTH: f32 = 160.;
+    pub(crate) const WORKING_TIME_WIDTH: f32 = 130.;
+    pub(crate) const PREFERENCES_FIELD_HEIGHT: f32 = 36.;
+    pub(crate) const PREFERENCES_RADIO_SIZE: f32 = 14.;
+    pub(crate) const PREFERENCES_RADIO_DOT: f32 = 8.;
+    pub(crate) const PREFERENCES_COLOR_MODE_HEIGHT: f32 = 40.;
+    pub(crate) const PREFERENCES_CAMERA_PREVIEW_WIDTH: f32 = 428.;
+    pub(crate) const PREFERENCES_HEADER_GUTTER: f32 = 28.;
+    pub(crate) const PREFERENCES_FIELD_WIDTH: f32 = 364.;
+    pub(crate) const GIF_PICKER_WIDTH: f32 = 536.;
+    pub(crate) const GIF_ROW_HEIGHT: f32 = 108.;
+    pub(crate) const GIF_GRID_HEIGHT: f32 = 300.;
     pub const RAIL_ICON: f32 = 20.;
     pub(crate) const RAIL_DESTINATION_MARK: f32 = 34.;
     pub const SIDEBAR: f32 = 248.;
@@ -161,7 +246,7 @@ pub mod dimension {
     pub const COMPOSER_MIN: f32 = 104.;
     pub(crate) const COMPOSER_TOOL: f32 = 26.;
     pub(crate) const COMPOSER_TOOL_ICON: f32 = 15.;
-    pub(crate) const EMOJI_CHOICE: f32 = 44.;
+    pub(crate) const EMOJI_CHOICE: f32 = 40.;
     pub(crate) const MENTION_PICKER_WIDTH: f32 = 288.;
     pub(crate) const MENTION_PICKER_LIST_HEIGHT: f32 = 224.;
     pub(crate) const MENTION_PICKER_ROW_HEIGHT: f32 = 44.;
@@ -193,6 +278,7 @@ pub mod typography {
     pub const SECTION: f32 = 11.;
     pub const META: f32 = 12.;
     pub const BODY: f32 = 15.;
+    pub(crate) const EMOJI_PREVIEW: f32 = 22.;
     pub const TITLE: f32 = 18.;
 }
 
@@ -205,6 +291,7 @@ pub mod radius {
 pub mod breakpoint {
     pub const NARROW: f32 = 760.;
     pub const WIDE: f32 = 960.;
+    pub(crate) const THEME_GRID: f32 = 520.;
 }
 
 #[cfg(test)]

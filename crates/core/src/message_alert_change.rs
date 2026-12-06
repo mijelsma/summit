@@ -1,4 +1,4 @@
-use crate::{MessageAlertPreferences, WorkingHours};
+use crate::{MessageAlertPreferences, MessageAlertScope, MessageAlertSound, WorkingHours};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MessageAlertChange {
@@ -6,6 +6,13 @@ pub enum MessageAlertChange {
     PauseUntil { requested_at: i64, deadline: i64 },
     ResumePause(i64),
     WorkingHours(Option<WorkingHours>),
+    Sound(MessageAlertSound),
+    Scope(MessageAlertScope),
+    ShowPreview(bool),
+    MuteSounds(bool),
+    DockBadge(bool),
+    DockBounce(bool),
+    DockBounceOnce(bool),
 }
 
 impl MessageAlertChange {
@@ -29,6 +36,13 @@ impl MessageAlertChange {
                 preferences.paused_until = None;
             }
             Self::WorkingHours(hours) => preferences.working_hours = hours,
+            Self::Sound(sound) => preferences.sound = sound,
+            Self::Scope(scope) => preferences.scope = scope,
+            Self::ShowPreview(show) => preferences.show_preview = show,
+            Self::MuteSounds(mute) => preferences.mute_sounds = mute,
+            Self::DockBadge(enabled) => preferences.dock.badge = enabled,
+            Self::DockBounce(enabled) => preferences.dock.bounce = enabled,
+            Self::DockBounceOnce(enabled) => preferences.dock.bounce_once = enabled,
         }
         true
     }

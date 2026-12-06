@@ -7,7 +7,7 @@ use gpui_kit::{
 use matrix_workspace_core::Room;
 
 use super::{
-    SidebarDestination, SidebarDmFilter, SidebarNavigation, SidebarSpaces,
+    SidebarDestination, SidebarDmFilter, SidebarNavigation, SidebarSpaces, destination_label_icon,
     sidebar_room_list::SidebarRoomList,
 };
 use crate::{
@@ -163,7 +163,7 @@ pub(crate) fn conversation_sidebar(
         }))
         .children(
             (destination != SidebarDestination::Home || search.is_some()).then(|| {
-                let title = destination.label();
+                let title = destination_label_icon(destination).0;
                 div()
                     .id("sidebar-destination-header")
                     .test_support()
