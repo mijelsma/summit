@@ -3,7 +3,7 @@ use std::{collections::HashMap, rc::Rc};
 use gpui_kit::{Context, Task, Window};
 use matrix_workspace_core::{
     AuthenticatedAccount, ConversationDraft, Message, NotificationSoundEvent, OutgoingText,
-    SendTextError,
+    SendTextError, TypingIndicatorVisibility,
 };
 
 use super::WorkspaceScreen;
@@ -91,7 +91,13 @@ impl WorkspaceScreen {
             actions,
             attachment,
             reply: self.composer_reply_reference(palette, cx),
-            typing: live.typing.peer_label().map(str::to_owned),
+            typing: live
+                .typing
+                .peer_label()
+                .filter(|_| {
+                    self.typing_indicator.read(cx).preferences == TypingIndicatorVisibility::Show
+                })
+                .map(str::to_owned),
             submit: Rc::new(move |window, cx| {
                 screen.update(cx, |screen, cx| {
                     if file_button.is_some() {

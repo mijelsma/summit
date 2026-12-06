@@ -51,8 +51,9 @@ use gpui_kit::{
 };
 use matrix_workspace_core::{
     AppearancePreferenceStore, ConversationDrafts, ConversationTimeline, GifIntegration,
-    HomeserverDiscovery, Message, NavigationPreferenceStore, Room, RoomHistoryRequest, RoomKind,
-    RoomNotificationRules, WorkspaceSnapshot,
+    HomeserverDiscovery, LocalPreferenceStore, Message, NavigationPreferences, Room,
+    RoomHistoryRequest, RoomKind, RoomNotificationRules, TypingIndicatorVisibility,
+    WorkspaceSnapshot,
 };
 
 use crate::{
@@ -74,8 +75,8 @@ use crate::{
         tokens::{breakpoint, color, dimension, space, typography},
     },
     focus_mode::FocusMode,
+    local_preference_settings::LocalPreferenceSettings,
     narrow_navigation::NarrowNavigation,
-    navigation_settings::NavigationSettings,
     presentation::{conversation_label, message_prompt},
     workspace_connection::WorkspaceConnection,
 };
@@ -94,7 +95,9 @@ use workspace_reload::WorkspaceReload;
 
 pub struct WorkspaceScreen {
     appearance: Entity<AppearanceSettings>,
-    navigation_settings: Entity<NavigationSettings>,
+    navigation_settings: Entity<LocalPreferenceSettings<NavigationPreferences>>,
+    typing_indicator: Entity<LocalPreferenceSettings<TypingIndicatorVisibility>>,
+    _typing_indicator_changes: Subscription,
     _navigation_preferences: Subscription,
     focus_mode_button: FocusHandle,
     chrome_transition: WorkspaceChromeTransition,
@@ -205,10 +208,20 @@ impl WorkspaceScreen {
 
     pub fn with_navigation_preferences(
         self,
-        store: Rc<dyn NavigationPreferenceStore>,
+        store: Rc<dyn LocalPreferenceStore<NavigationPreferences>>,
         cx: &mut Context<Self>,
     ) -> Self {
         self.navigation_settings
+            .update(cx, |settings, cx| settings.restore(store, cx));
+        self
+    }
+
+    pub fn with_typing_indicator_preferences(
+        self,
+        store: Rc<dyn LocalPreferenceStore<TypingIndicatorVisibility>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        self.typing_indicator
             .update(cx, |settings, cx| settings.restore(store, cx));
         self
     }
@@ -241,7 +254,10 @@ impl WorkspaceScreen {
         cx: &mut Context<Self>,
     ) -> Self {
         let appearance = cx.new(|cx| AppearanceSettings::new(appearance_store, window, cx));
-        let navigation_settings = cx.new(|_| NavigationSettings::default());
+        let typing_indicator = cx.new(|_| LocalPreferenceSettings::default());
+        let typing_indicator_changes = cx.observe(&typing_indicator, |_, _, cx| cx.notify());
+        let navigation_settings =
+            cx.new(|_| LocalPreferenceSettings::<NavigationPreferences>::default());
         let navigation_preferences = cx.observe(&navigation_settings, |screen, settings, cx| {
             if !settings
                 .read(cx)
@@ -330,6 +346,8 @@ impl WorkspaceScreen {
         Self {
             appearance,
             navigation_settings,
+            typing_indicator,
+            _typing_indicator_changes: typing_indicator_changes,
             _navigation_preferences: navigation_preferences,
             focus_mode_button: cx.focus_handle().tab_stop(true),
             chrome_transition: WorkspaceChromeTransition::new(

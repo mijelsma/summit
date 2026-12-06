@@ -159,7 +159,8 @@ fn run(launch: LaunchOptions) {
                                 window,
                                 cx,
                             )
-                            .with_navigation_preferences(appearance_store, cx)
+                            .with_navigation_preferences(appearance_store.clone(), cx)
+                            .with_typing_indicator_preferences(appearance_store, cx)
                             .with_gif_integration(
                                 Rc::new(matrix_workspace_matrix::GiphyIntegration::default()),
                                 window,

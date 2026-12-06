@@ -1,11 +1,16 @@
 use gpui_kit::{
-    AnyElement, Div, FontWeight, IntoElement, TestSupportExt as _,
+    AnyElement, App, Div, Entity, FontWeight, IntoElement, TestSupportExt as _,
     assets::IconName,
-    component::{Icon, Selectable as _, Sizable as _},
+    component::{Disableable as _, Icon, Selectable as _, Sizable as _, checkbox::Checkbox},
     div,
     prelude::*,
     px, rgb,
 };
+
+use matrix_workspace_core::TypingIndicatorVisibility;
+
+use super::preference_save_error;
+use crate::local_preference_settings::LocalPreferenceSettings;
 
 use crate::design::components::preference_form::{
     check, description, divider, hint, radio_choices, section, unavailable_button,
@@ -49,7 +54,14 @@ fn example(name: &'static str, message: &'static str, palette: Palette) -> Div {
         )
 }
 
-pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> Div {
+pub(super) fn messages_and_media(
+    gifs: Option<AnyElement>,
+    typing_indicator: &Entity<LocalPreferenceSettings<TypingIndicatorVisibility>>,
+    palette: Palette,
+    cx: &App,
+) -> Div {
+    let typing_state = typing_indicator.read(cx);
+    let typing_editor = typing_indicator.clone();
     div()
         .flex()
         .flex_col()
@@ -94,7 +106,31 @@ pub(super) fn messages_and_media(gifs: Option<AnyElement>, palette: Palette) -> 
         .child(divider(palette))
         .child(
             section("Message details")
-                .child(check("media-typing", "Show who is typing", true))
+                .child(
+                    Checkbox::new("media-typing")
+                        .small()
+                        .label("Show who is typing")
+                        .disabled(typing_state.is_busy())
+                        .checked(typing_state.preferences == TypingIndicatorVisibility::Show)
+                        .on_change(move |checked, _, cx| {
+                            let preference = if *checked {
+                                TypingIndicatorVisibility::Show
+                            } else {
+                                TypingIndicatorVisibility::Hide
+                            };
+                            typing_editor.update(cx, |settings, cx| {
+                                settings.change(|value| *value = preference, cx);
+                            });
+                        }),
+                )
+                .children(preference_save_error(
+                    typing_indicator,
+                    "typing-preference-save-failed",
+                    "typing-preference-retry",
+                    "Could not save your typing-indicator preference.",
+                    palette,
+                    cx,
+                ))
                 .child(check("media-24-hour", "Use a 24-hour clock", true))
                 .child(check(
                     "media-color-swatches",
