@@ -1,14 +1,55 @@
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
+    rc::Rc,
     sync::Arc,
 };
 
 use gpui_kit::{
-    Div, FontWeight, IntoElement, ObjectFit, RenderImage, TestSupportExt as _, div, img,
-    prelude::*, px, rgb,
+    AnyElement, Div, FontWeight, IntoElement, ObjectFit, RenderImage, TestSupportExt as _, canvas,
+    div, img, prelude::*, px, rgb,
 };
 
-use crate::design::tokens::{color::Palette, dimension, radius, typography};
+use matrix_workspace_core::MemberAvatar;
+
+use crate::{
+    conversation_avatars::ConversationAvatars,
+    design::tokens::{color::Palette, dimension, radius, typography},
+};
+
+pub(crate) fn direct_conversation_avatar(
+    name: &str,
+    room_id: &str,
+    reference: Option<&MemberAvatar>,
+    avatars: Option<Rc<ConversationAvatars>>,
+    palette: Palette,
+) -> AnyElement {
+    let initials = initials(name);
+    let (Some(avatars), Some(reference)) = (avatars, reference.cloned()) else {
+        return sidebar_avatar(initials, None, false, palette).into_any_element();
+    };
+    let room_id = room_id.to_owned();
+    // The full sidebar keeps offscreen rows mounted for keyboard focus.
+    // Prepaint knows their actual clipped bounds, including after scrolling.
+    canvas(
+        move |bounds, window, cx| {
+            if bounds.intersect(&window.content_mask().bounds).is_empty() {
+                return None;
+            }
+            let photo = avatars.photo(&room_id, &reference, window, cx);
+            let mut element = sidebar_avatar(initials, photo, false, palette).into_any_element();
+            element.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+            Some(element)
+        },
+        |_, element, window, cx| {
+            if let Some(mut element) = element {
+                element.paint(window, cx);
+            }
+        },
+    )
+    .size(px(dimension::COMPACT_AVATAR))
+    .flex_shrink_0()
+    .into_any_element()
+}
 
 pub(super) fn initials(name: &str) -> String {
     name.trim_start_matches('@')

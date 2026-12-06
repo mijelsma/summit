@@ -12,6 +12,7 @@ pub struct Room {
     pub read_state: RoomReadState,
     pub messages: Vec<Message>,
     pinned_event_ids: Vec<String>,
+    canonical_alias: Option<String>,
     direct_peer_avatar: Option<MemberAvatar>,
 }
 
@@ -35,6 +36,7 @@ impl Room {
             },
             messages,
             pinned_event_ids: Vec::new(),
+            canonical_alias: None,
             direct_peer_avatar: None,
         }
     }
@@ -42,6 +44,15 @@ impl Room {
     pub fn with_kind(mut self, kind: RoomKind) -> Self {
         self.kind = kind;
         self
+    }
+
+    pub fn with_canonical_alias(mut self, alias: Option<String>) -> Self {
+        self.canonical_alias = alias;
+        self
+    }
+
+    pub fn canonical_alias(&self) -> Option<&str> {
+        self.canonical_alias.as_deref()
     }
 
     pub fn with_direct_peer_avatar(mut self, avatar: Option<MemberAvatar>) -> Self {

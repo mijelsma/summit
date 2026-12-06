@@ -11,6 +11,7 @@ use crate::design::components::{SidebarChannelRow, SidebarSpaces};
 
 #[derive(Default)]
 pub(super) struct SpaceNavigation {
+    joined: Vec<MatrixSpace>,
     entries: Vec<SpaceEntry>,
     collapsed: HashSet<String>,
 }
@@ -77,6 +78,7 @@ impl SpaceNavigation {
                 });
             }
         }
+        self.joined = joined;
     }
 
     pub(super) fn reveal_room(&mut self, room: &Room) {
@@ -89,9 +91,8 @@ impl SpaceNavigation {
             .iter()
             .filter(|entry| matches!(entry.kind, SpaceEntryKind::Channel) && entry.id == room.id)
         {
-            let parents = std::iter::successors(entry.parent, |index| self.entries[*index].parent);
-            let hidden_by: Vec<_> = parents
-                .map(|index| &self.entries[index].id)
+            let hidden_by: Vec<_> = Self::ancestors(&self.entries, entry)
+                .map(|parent| &parent.id)
                 .filter(|id| self.collapsed.contains(*id))
                 .collect();
             if hidden_by.is_empty() {
@@ -101,6 +102,95 @@ impl SpaceNavigation {
         }
         for id in first_path.into_iter().flatten() {
             self.collapsed.remove(id);
+        }
+    }
+
+    fn ancestors<'a>(
+        entries: &'a [SpaceEntry],
+        entry: &SpaceEntry,
+    ) -> impl Iterator<Item = &'a SpaceEntry> {
+        std::iter::successors(entry.parent, |index| entries[*index].parent)
+            .map(|index| &entries[index])
+    }
+
+    pub(super) fn channel_paths(&self) -> HashMap<&str, Vec<String>> {
+        let mut paths: HashMap<&str, Vec<String>> = HashMap::new();
+        for entry in &self.entries {
+            if !matches!(entry.kind, SpaceEntryKind::Channel) {
+                continue;
+            }
+            let mut names: Vec<_> = Self::ancestors(&self.entries, entry)
+                .filter_map(|parent| match &parent.kind {
+                    SpaceEntryKind::Space { name } => Some(name.as_str()),
+                    SpaceEntryKind::Channel => None,
+                })
+                .collect();
+            names.reverse();
+            let path = names.join(" / ");
+            let room_paths = paths.entry(&entry.id).or_default();
+            if !room_paths.contains(&path) {
+                room_paths.push(path);
+            }
+        }
+        self.add_alternate_paths(&mut paths);
+        paths
+    }
+
+    fn add_alternate_paths<'a>(&'a self, paths: &mut HashMap<&'a str, Vec<String>>) {
+        const MAX_PATHS_PER_ROOM: usize = 32;
+        const MAX_ALTERNATE_EDGES: usize = 25_000;
+        const MAX_ALTERNATE_DEPTH: usize = 64;
+
+        let spaces: HashMap<_, _> = self
+            .joined
+            .iter()
+            .map(|space| (space.id.as_str(), space))
+            .collect();
+        let mut edges = 0;
+        let mut seen_parents = HashSet::new();
+        let has_shared_space = self.joined.iter().any(|space| {
+            space
+                .child_ids
+                .iter()
+                .any(|id| spaces.contains_key(id.as_str()) && !seen_parents.insert(id))
+        });
+        if !has_shared_space {
+            return;
+        }
+
+        // The sidebar supplies at least one path to every listed channel.
+        // Bound alternate exploration even when a server supplies a dense graph.
+        for entry in self.entries.iter().filter(|entry| entry.parent.is_none()) {
+            let root = spaces[entry.id.as_str()];
+            let mut trail = vec![root];
+            let mut stack = vec![root.child_ids.iter()];
+            while let Some(children) = stack.last_mut() {
+                let Some(child) = children.next() else {
+                    stack.pop();
+                    trail.pop();
+                    continue;
+                };
+                edges += 1;
+                if edges > MAX_ALTERNATE_EDGES {
+                    return;
+                }
+                if let Some(&space) = spaces.get(child.as_str()) {
+                    if trail.len() < MAX_ALTERNATE_DEPTH
+                        && !trail.iter().any(|ancestor| ancestor.id == space.id)
+                    {
+                        trail.push(space);
+                        stack.push(space.child_ids.iter());
+                    }
+                } else if let Some(room_paths) = paths.get_mut(child.as_str())
+                    && room_paths.len() < MAX_PATHS_PER_ROOM
+                {
+                    let names: Vec<_> = trail.iter().map(|space| space.name.as_str()).collect();
+                    let path = names.join(" / ");
+                    if !room_paths.contains(&path) {
+                        room_paths.push(path);
+                    }
+                }
+            }
         }
     }
 
