@@ -6714,23 +6714,44 @@ fn long_workspace_names_leave_intermediate_sidebar_actions_in_reach(cx: &mut Tes
     })
     .unwrap();
 
-    for width in [900., 760., 620.] {
+    for (width, workspace_in_rail, browse_first) in [
+        (1180., true, false),
+        (960., true, false),
+        (959., false, false),
+        (900., false, false),
+        (760., false, false),
+        (759., false, true),
+        (620., false, true),
+    ] {
         cx.simulate_window_resize(window, size(px(width), px(650.)));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            if width == 620. {
+            if browse_first {
                 window.click("open-channel-navigation", cx);
                 window.render_frame(cx);
             }
             let sidebar = window.find("conversation-sidebar").bounds();
+            let switcher = window.find("workspace-switcher").bounds();
+            let account = window.find("workspace-account-menu").bounds();
+            let sidebar_actions = [
+                (
+                    "workspace-preferences",
+                    window.find("workspace-preferences").bounds(),
+                ),
+                (
+                    "workspace-new-message",
+                    window.find("workspace-new-message").bounds(),
+                ),
+            ];
             let mut cursor = sidebar.left();
-            for id in [
-                "workspace-switcher",
-                "workspace-preferences",
-                "workspace-new-message",
-                "workspace-account-menu",
-            ] {
-                let button = window.find(id).bounds();
+            if workspace_in_rail {
+                assert!(switcher.size.width > px(0.) && switcher.right() <= sidebar.left());
+                assert!(account.size.width > px(0.) && account.right() <= sidebar.left());
+            } else {
+                assert!(switcher.size.width > px(0.) && switcher.left() >= cursor);
+                cursor = switcher.right();
+            }
+            for (id, button) in sidebar_actions {
                 assert!(
                     button.left() >= cursor,
                     "{id} overlaps the previous control at {width} px"
@@ -6741,11 +6762,23 @@ fn long_workspace_names_leave_intermediate_sidebar_actions_in_reach(cx: &mut Tes
                 );
                 cursor = button.right();
             }
-            if width == 620. {
+            if !workspace_in_rail {
+                assert!(account.size.width > px(0.) && account.left() >= cursor);
+                assert!(
+                    account.right() <= sidebar.right(),
+                    "profile clips at {width} px"
+                );
+            }
+            if browse_first {
                 window.press("escape", cx);
                 window.render_frame(cx);
                 assert_eq!(window.find("open-channel-navigation").focused(), Some(true));
             }
+            assert_eq!(
+                window.find_by_label("Message #studio").value(),
+                Some("Keep the workspace draft"),
+                "draft lost after resizing to {width} px"
+            );
         })
         .unwrap();
     }
