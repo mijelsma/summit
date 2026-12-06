@@ -25,6 +25,7 @@ use crate::{
         CACHE_FALLBACK_DEADLINE, homeserver_unavailable, local_store_unavailable,
     },
     message_authors::{cached_member, member_avatar},
+    room_favorites::project_favorite,
     session_refresh::session_was_rejected,
     space_directory::project_spaces,
 };
@@ -186,6 +187,11 @@ pub(crate) async fn project_joined_room(
     )
     .with_kind(kind)
     .with_direct_peer_avatar(avatar);
+    if kind == RoomKind::Channel
+        && let Ok(Some(tags)) = room.tags().await
+    {
+        projected.favorite = project_favorite(&tags);
+    }
     projected.read_state = crate::room_read::project_room_read_state(room).await;
     projected
 }

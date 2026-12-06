@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use crate::{Room, RoomReadUpdate, SelectRoomError};
+use crate::{Room, RoomFavorite, RoomReadUpdate, SelectRoomError};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkspaceSnapshot {
@@ -97,6 +97,25 @@ impl WorkspaceSnapshot {
                 && room.read_state != state
             {
                 room.read_state = state;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    pub fn update_room_favorites(
+        &mut self,
+        updates: BTreeMap<String, Option<RoomFavorite>>,
+    ) -> bool {
+        if updates.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for room in &mut self.rooms {
+            if let Some(&favorite) = updates.get(&room.id)
+                && room.favorite != favorite
+            {
+                room.favorite = favorite;
                 changed = true;
             }
         }

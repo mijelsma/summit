@@ -6,13 +6,14 @@ use crate::{
     InvitationResponse, MarkRoomReadError, Message, MessageEdit, MessageReaction,
     OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction,
     OutgoingText, ReactionError, RedactMessageError, Room, RoomDirectory, RoomDirectoryError,
-    RoomHistoryError, RoomHistoryPage, RoomHistoryRequest, RoomMentionTargets,
+    RoomFavoriteError, RoomHistoryError, RoomHistoryPage, RoomHistoryRequest, RoomMentionTargets,
     RoomMentionTargetsError, RoomSyncBatch, RoomSyncError, SendAttachmentError, SendTextError,
     TypingNoticeError,
 };
 
 pub type RoomDirectoryFuture =
     Pin<Box<dyn Future<Output = Result<RoomDirectory, RoomDirectoryError>>>>;
+pub type RoomFavoriteFuture = Pin<Box<dyn Future<Output = Result<(), RoomFavoriteError>>>>;
 pub type RoomHistoryFuture =
     Pin<Box<dyn Future<Output = Result<RoomHistoryPage, RoomHistoryError>>>>;
 pub type RoomMentionTargetsFuture =
@@ -39,6 +40,13 @@ pub type GroupCreationFuture = Pin<Box<dyn Future<Output = Result<Room, GroupCre
 /// Provides conversation operations under the active account.
 pub trait RoomAccess {
     fn load_room_directory(&self, account: AuthenticatedAccount) -> RoomDirectoryFuture;
+
+    fn set_room_favorite(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        favorite: bool,
+    ) -> RoomFavoriteFuture;
 
     fn load_room_history(
         &self,

@@ -48,18 +48,21 @@ use matrix_workspace_core::{
     OutgoingText, PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture, ProfileError,
     ProfilePicture, ProfilePictureEdit, ReactionError, ReactionFuture, RedactMessageError,
     RedactMessageFuture, RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture,
-    Room, RoomAccess, RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomHistoryError,
-    RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
-    RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
-    RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
-    RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate,
-    SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture, SavedAccountsFuture,
-    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, SessionRestoreError,
-    SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt, SignInCapabilities,
-    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInError,
-    SsoSignInFuture, SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture,
-    VerificationEmoji, WorkspaceSnapshot,
+    Room, RoomAccess, RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture,
+    RoomHistoryError, RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation,
+    RoomMentionTargets, RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture,
+    RoomNotificationMode, RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate,
+    RoomSyncBatch, RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate,
+    RoomTypingUpdate, SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture,
+    SavedAccountsFuture, SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture,
+    SessionRestoreError, SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt,
+    SignInCapabilities, SignInProvider, SignOutError, SignOutFuture, SignOutOutcome,
+    SsoAuthenticator, SsoSignInError, SsoSignInFuture, SsoSignInOutcome,
+    StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji, WorkspaceSnapshot,
 };
+
+#[path = "workspace_screen/favorites.rs"]
+mod favorites;
 
 #[path = "workspace_screen/giphy.rs"]
 mod giphy;
@@ -11639,6 +11642,7 @@ struct RoomRequests {
     reacted: RefCell<Vec<OutgoingReaction>>,
     sent: RefCell<Vec<OutgoingText>>,
     updates: RefCell<VecDeque<RoomSyncFuture>>,
+    favorites: RefCell<VecDeque<(&'static str, bool, RoomFavoriteFuture)>>,
     read_receipts: RefCell<VecDeque<MarkRoomReadFuture>>,
     marked_read: RefCell<Vec<(String, String)>>,
     typing_notices: RefCell<Vec<(String, bool)>>,
@@ -11658,6 +11662,23 @@ struct RoomRequests {
 }
 
 impl RoomAccess for RoomRequests {
+    fn set_room_favorite(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        favorite: bool,
+    ) -> RoomFavoriteFuture {
+        assert!(self.expected_accounts.borrow().contains(&account));
+        let (expected_room, expected_favorite, result) = self
+            .favorites
+            .borrow_mut()
+            .pop_front()
+            .expect("expected favorite request");
+        assert_eq!(room_id, expected_room);
+        assert_eq!(favorite, expected_favorite);
+        result
+    }
+
     fn load_room_directory(&self, account: AuthenticatedAccount) -> RoomDirectoryFuture {
         assert!(self.expected_accounts.borrow().contains(&account));
         let rooms = self
@@ -11894,6 +11915,7 @@ fn room_requests(requests: impl IntoIterator<Item = FixtureRoomListFuture>) -> R
         reacted: RefCell::default(),
         sent: RefCell::default(),
         updates: RefCell::default(),
+        favorites: RefCell::default(),
         read_receipts: RefCell::default(),
         marked_read: RefCell::default(),
         typing_notices: RefCell::default(),
