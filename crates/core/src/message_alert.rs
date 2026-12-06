@@ -16,18 +16,14 @@ pub enum MessageAlert<'a> {
 
 impl<'a> MessageAlert<'a> {
     pub fn title(self) -> &'static str {
-        match self {
-            Self::NewMessage { .. } => "New Matrix message",
-            Self::Example { .. } => "Summit test notification",
-        }
+        "New Matrix message"
     }
 
     pub fn preview(self) -> Option<&'a str> {
         match self {
             Self::NewMessage { preview, .. } => preview,
-            Self::Example { show_preview, .. } => {
-                show_preview.then_some("Your notification previews look like this.")
-            }
+            Self::Example { show_preview, .. } => show_preview
+                .then_some("The updated plan is ready. Could you take a look before tomorrow?"),
         }
     }
 

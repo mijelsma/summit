@@ -32,7 +32,7 @@ enum MessageAlertWriteOutcome {
 
 enum ExampleAlert {
     Sending { _task: Task<()> },
-    Submitted,
+    Submitted { show_preview: bool },
     Failed,
 }
 
@@ -116,14 +116,19 @@ impl MessageAlerts {
 
     fn example_status(&self) -> Option<&'static str> {
         match self.example {
-            Some(ExampleAlert::Sending { .. }) => Some("Sending test notification…"),
-            Some(ExampleAlert::Submitted) => Some("Test notification sent."),
+            Some(ExampleAlert::Sending { .. }) => Some("Sending example…"),
+            Some(ExampleAlert::Submitted { show_preview: true }) => {
+                Some("Example sent with message text.")
+            }
+            Some(ExampleAlert::Submitted {
+                show_preview: false,
+            }) => Some("Example sent with message text hidden."),
             Some(ExampleAlert::Failed) => Some(
-                "Couldn’t show the test notification. Check your device or browser’s notification settings.",
+                "Couldn’t send the example. Check your device or browser’s notification settings.",
             ),
             None => match self.backend.permission() {
                 MessageAlertPermission::Requestable => {
-                    Some("Turn on notifications above to show a test banner.")
+                    Some("Turn on notifications above to show an example.")
                 }
                 _ => None,
             },
@@ -643,9 +648,10 @@ impl WorkspaceConnection {
             return;
         };
         // This explicit action tests platform delivery even during quiet hours.
+        let show_preview = preferences.show_preview;
         let submit = alerts.backend.show_example(MessageAlert::Example {
             sound: preferences.effective_sound(),
-            show_preview: preferences.show_preview,
+            show_preview,
         });
         let account = account.clone();
         let task = cx.spawn(async move |connection, cx| {
@@ -657,7 +663,7 @@ impl WorkspaceConnection {
                     .filter(|alerts| alerts.account.as_ref() == Some(&account))
                 {
                     alerts.example = Some(if submitted {
-                        ExampleAlert::Submitted
+                        ExampleAlert::Submitted { show_preview }
                     } else {
                         ExampleAlert::Failed
                     });

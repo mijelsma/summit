@@ -948,7 +948,7 @@ fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_cho
         assert_eq!(backend.delivered.get(), 1);
         assert_eq!(
             backend.last_delivery.borrow().as_ref(),
-            Some(&("Summit test notification", None, MessageAlertSound::Silent))
+            Some(&("New Matrix message", None, MessageAlertSound::Silent))
         );
         assert!(window.try_find("notification-example").is_none());
         select_preference_option("notify-sound-message", "System default", window, cx);
@@ -961,6 +961,10 @@ fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_cho
     );
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        assert_eq!(
+            window.find("notify-test-banner-status").label(),
+            Some("Example sent with message text hidden.")
+        );
         window.click("preferences-category-privacy-and-visibility", cx);
         window.render_frame(cx);
         assert_eq!(window.find("notify-message-preview").checked(), Some(false));
@@ -997,8 +1001,8 @@ fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_cho
         assert_eq!(
             backend.last_delivery.borrow().as_ref(),
             Some(&(
-                "Summit test notification",
-                Some("Your notification previews look like this.".into()),
+                "New Matrix message",
+                Some("The updated plan is ready. Could you take a look before tomorrow?".into()),
                 MessageAlertSound::Silent
             ))
         );
@@ -1034,7 +1038,7 @@ fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_cho
         window.render_frame(cx);
         assert_eq!(
             window.find("notify-test-banner-status").label(),
-            Some("Test notification sent.")
+            Some("Example sent with message text.")
         );
         backend.reject_next_example.set(true);
         window.click("notify-test-banner", cx);
@@ -1045,7 +1049,9 @@ fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_cho
         window.render_frame(cx);
         assert_eq!(
             window.find("notify-test-banner-status").label(),
-            Some("Couldn’t show the test notification. Check your device or browser’s notification settings.")
+            Some(
+                "Couldn’t send the example. Check your device or browser’s notification settings."
+            )
         );
         backend.permission.set(MessageAlertPermission::Blocked);
         window.render_frame(cx);
