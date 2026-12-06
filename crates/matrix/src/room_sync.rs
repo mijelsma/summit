@@ -76,6 +76,7 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
     let mut read_updates = Vec::new();
     let mut typing_updates = Vec::new();
     let mut message_alerts = Vec::new();
+    let mut call_alerts = Vec::new();
     for (room_id, joined) in update.rooms.joined {
         let Some(room) = client.get_room(&room_id) else {
             continue;
@@ -101,24 +102,17 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
                 Some((event_id, kind))
             }));
         }
-        let call_alerts = if candidates.is_empty() {
-            Vec::new()
-        } else {
-            incoming_call_alerts(
+        if !room.is_space() {
+            call_alerts.extend(incoming_call_alerts(
                 room_id.as_str(),
                 room.own_user_id(),
                 &joined.timeline.events,
                 &candidates,
                 MilliSecondsSinceUnixEpoch::now(),
-            )
-        };
+            ));
+        }
         let mut timeline = project_timeline(joined.timeline.events, &redaction_rules(&room));
         timeline.public_receipts = sync_receipts(&room, &joined.ephemeral).await;
-        message_alerts.extend(
-            call_alerts
-                .into_iter()
-                .filter(|alert| !timeline.redactions.contains(&alert.event_id)),
-        );
         if !candidates.is_empty() {
             message_alerts.extend(project_message_alerts(
                 room_id.as_str(),
@@ -147,6 +141,7 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
         read_updates,
         typing_updates,
         message_alerts,
+        call_alerts,
         notification_rules_changed,
     })
 }

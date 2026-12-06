@@ -3,9 +3,9 @@ use std::cell::RefCell;
 use matrix_workspace_matrix::BrowserStorageLocks;
 
 use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
+    AuthenticatedAccount, CallRingtone, MessageAlert, MessageAlertBackend, MessageAlertChange,
     MessageAlertFuture, MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, MessageAlertSound, SummitSound,
+    MessageAlertScheduleField, MessageAlertSound, RingtonePlayback, SummitSound,
 };
 use matrix_workspace_matrix::account_storage_key;
 use wasm_bindgen::JsValue;
@@ -155,13 +155,23 @@ impl MessageAlertBackend for BrowserMessageAlerts {
         if current.as_ref().is_none_or(|audio| audio.sound() != sound) {
             *current = BrowserNotificationAudio::new(sound).ok();
         }
-        let start = current.as_ref().and_then(|audio| audio.play().ok());
+        let start = current.as_ref().and_then(|audio| audio.play(false).ok());
         Box::pin(async move {
             match start {
                 Some(start) => JsFuture::from(start).await.is_ok(),
                 None => false,
             }
         })
+    }
+
+    fn start_ringtone(&self, tone: CallRingtone) -> Option<RingtonePlayback> {
+        let ringtone = BrowserNotificationAudio::new(SummitSound::Ringtone(tone)).ok()?;
+        let started = ringtone.play(true).ok()?;
+        spawn_local(async move {
+            // Browsers can refuse playback until the user interacts with Summit.
+            let _ = JsFuture::from(started).await;
+        });
+        Some(RingtonePlayback::new(move || drop(ringtone)))
     }
 }
 

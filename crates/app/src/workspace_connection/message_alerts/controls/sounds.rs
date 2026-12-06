@@ -56,7 +56,7 @@ pub(super) fn sound_fields(
             }
             .render(preferences, editor, palette);
             let audition = editor.and_then(|(connection, account)| {
-                let sound = preferences?.effective_sound(event).custom()?;
+                let sound = preferences?.effective_sound(event).audition(event)?;
                 let connection = connection.clone();
                 let account = account.clone();
                 Some(

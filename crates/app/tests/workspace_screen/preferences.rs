@@ -890,7 +890,9 @@ fn availability_edits_custom_hours_per_day_and_preserves_days_off(cx: &mut TestA
 
 #[gpui_kit::test]
 fn notification_sound_categories_save_independently_and_can_play(cx: &mut TestAppContext) {
-    use matrix_workspace_core::{MessageAlertSound, NotificationSoundEvent, SummitSound};
+    use matrix_workspace_core::{
+        CallRingtone, MessageAlertSound, NotificationSoundEvent, SummitSound,
+    };
 
     let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
     let rooms =
@@ -912,6 +914,17 @@ fn notification_sound_categories_save_independently_and_can_play(cx: &mut TestAp
             cx,
         );
         window.render_frame(cx);
+        for (id, label) in [
+            ("notify-sound-message", "Sound for new messages: Summit"),
+            ("notify-sound-send", "Sound when sending a message: Silent"),
+            (
+                "notify-sound-active-room",
+                "Sound in the open conversation: Pebble",
+            ),
+            ("notify-sound-call", "Sound for calls: System default"),
+        ] {
+            assert_eq!(window.find(id).label(), Some(label));
+        }
     })
     .unwrap();
 
@@ -926,37 +939,18 @@ fn notification_sound_categories_save_independently_and_can_play(cx: &mut TestAp
             "notify-sound-active-room",
             "preview-open-conversation-sound",
             NotificationSoundEvent::OpenConversation,
-            SummitSound::Pebble,
+            SummitSound::Echo,
         ),
         (
             "notify-sound-call",
             "preview-call-sound",
             NotificationSoundEvent::IncomingCall,
-            SummitSound::Spark,
+            SummitSound::Ringtone(CallRingtone::Summit),
         ),
     ] {
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
-            if sound == SummitSound::Spark {
-                window.click(select, cx);
-                window.render_frame(cx);
-                window.scroll(
-                    "popup-menu",
-                    ScrollDelta::Pixels(point(px(0.), px(-600.))),
-                    cx,
-                );
-                window.render_frame(cx);
-                let mut menu = window.within("popup-menu");
-                let item = menu
-                    .find_by_label(sound.name())
-                    .path()
-                    .last()
-                    .unwrap()
-                    .clone();
-                menu.click(item, cx);
-            } else {
-                select_preference_option(select, sound.name(), window, cx);
-            }
+            select_preference_option(select, sound.name(), window, cx);
         })
         .unwrap();
         cx.run_until_parked();

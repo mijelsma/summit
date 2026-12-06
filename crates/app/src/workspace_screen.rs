@@ -1109,6 +1109,9 @@ impl Render for WorkspaceScreen {
                 window.is_window_active(),
                 palette,
             ))
+            .children(self.connection.as_ref().and_then(|connection| {
+                WorkspaceConnection::ringing_notice(connection, palette, cx)
+            }))
             .children(self.reload_notice(palette, cx))
             .child(content)
     }

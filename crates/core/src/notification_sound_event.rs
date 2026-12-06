@@ -1,4 +1,4 @@
-use crate::MessageAlertSound;
+use crate::{MessageAlertSound, SummitSound};
 
 /// The action a notification or in-app sound accompanies.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -20,7 +20,9 @@ impl NotificationSoundEvent {
     pub fn default_sound(self) -> MessageAlertSound {
         match self {
             Self::NewMessage => MessageAlertSound::default(),
-            _ => MessageAlertSound::Silent,
+            Self::MessageSent => MessageAlertSound::Silent,
+            Self::OpenConversation => MessageAlertSound::Custom(SummitSound::Pebble),
+            Self::IncomingCall => MessageAlertSound::SystemDefault,
         }
     }
 

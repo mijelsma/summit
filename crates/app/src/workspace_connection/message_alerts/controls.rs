@@ -15,9 +15,9 @@ use gpui_kit::{
     px, rgb,
 };
 use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlertChange, MessageAlertPermission, MessageAlertPreferences,
-    MessageAlertReadError, MessageAlertScheduleField, MessageAlertScope, MessageAlertSound,
-    NotificationSoundEvent, SummitSound,
+    AuthenticatedAccount, CallRingtone, MessageAlertChange, MessageAlertPermission,
+    MessageAlertPreferences, MessageAlertReadError, MessageAlertScheduleField, MessageAlertScope,
+    MessageAlertSound, NotificationSoundEvent, SummitSound,
 };
 
 use self::{
@@ -401,7 +401,8 @@ impl AlertSetting {
     fn choices(self) -> Vec<AlertChoice> {
         match self {
             Self::Sound(event) => {
-                let mut choices = Vec::with_capacity(SummitSound::ALL.len() + 2);
+                let mut choices =
+                    Vec::with_capacity(SummitSound::ALL.len() + CallRingtone::ALL.len() + 2);
                 choices.push(AlertChoice {
                     change: MessageAlertChange::Sound(event, MessageAlertSound::Silent),
                     label: "Silent",
@@ -413,6 +414,16 @@ impl AlertSetting {
                         label: "System default",
                         detail: None,
                     });
+                }
+                if event == NotificationSoundEvent::IncomingCall {
+                    choices.extend(CallRingtone::ALL.map(|tone| AlertChoice {
+                        change: MessageAlertChange::Sound(
+                            event,
+                            MessageAlertSound::Custom(SummitSound::Ringtone(tone)),
+                        ),
+                        label: tone.name(),
+                        detail: None,
+                    }));
                 }
                 choices.extend(SummitSound::ALL.map(|sound| AlertChoice {
                     change: MessageAlertChange::Sound(event, MessageAlertSound::Custom(sound)),
@@ -498,6 +509,17 @@ impl AlertSelector {
                     menu
                 };
                 choices.iter().copied().fold(menu, |menu, choice| {
+                    let menu = match choice.change {
+                        MessageAlertChange::Sound(
+                            NotificationSoundEvent::IncomingCall,
+                            MessageAlertSound::Custom(SummitSound::Ringtone(CallRingtone::Summit)),
+                        ) => menu.label("Ringtones"),
+                        MessageAlertChange::Sound(
+                            NotificationSoundEvent::IncomingCall,
+                            MessageAlertSound::Custom(SummitSound::Beacon),
+                        ) => menu.label("Play once"),
+                        _ => menu,
+                    };
                     let item = self.icon.map_or_else(
                         || PopupMenuItem::new(choice.label),
                         |icon| {

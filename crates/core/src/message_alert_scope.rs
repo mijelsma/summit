@@ -10,6 +10,6 @@ pub enum MessageAlertScope {
 
 impl MessageAlertScope {
     pub fn includes(self, kind: MessageAlertKind) -> bool {
-        self == Self::Everything || kind != MessageAlertKind::ChannelMessage
+        self == Self::Everything || kind == MessageAlertKind::MentionOrDirectMessage
     }
 }

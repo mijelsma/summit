@@ -1,3 +1,9 @@
+mod incoming_call_alert;
+pub use incoming_call_alert::IncomingCallAlert;
+mod ringtone_playback;
+pub use ringtone_playback::RingtonePlayback;
+mod call_ringtone;
+pub use call_ringtone::CallRingtone;
 mod gif_error;
 mod gif_integration;
 mod gif_page;

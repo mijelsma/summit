@@ -11,9 +11,11 @@ use matrix_workspace_core::{
 };
 
 use super::WorkspaceConnection;
+mod call_ringing;
 mod controls;
 mod sound_preview;
 
+use call_ringing::CallRinging;
 use sound_preview::SoundPreview;
 
 pub(crate) use controls::MessageAlertControls;
@@ -49,6 +51,7 @@ pub(super) struct MessageAlerts {
     failure: Option<MessageAlertChangeFailure>,
     example: Option<ExampleAlert>,
     sound_preview: Option<SoundPreview>,
+    call_ringing: Option<CallRinging>,
 }
 
 impl MessageAlerts {
@@ -62,6 +65,7 @@ impl MessageAlerts {
             failure: None,
             example: None,
             sound_preview: None,
+            call_ringing: None,
         }
     }
 
@@ -85,25 +89,11 @@ impl MessageAlerts {
         kind: MessageAlertKind,
         build_preview: impl FnOnce() -> Option<String>,
     ) -> bool {
-        let Some(preferences) = self.ready_preferences(account) else {
+        let Some(preferences) = self.incoming_preferences(account, now) else {
             return false;
         };
-        if !preferences.enabled
-            || !preferences.scope.includes(kind)
-            || self.backend.permission() != MessageAlertPermission::Granted
-            || preferences.is_paused_at(now.timestamp())
-            || outside_working_hours(preferences, now)
-        {
+        if !preferences.scope.includes(kind) {
             return false;
-        }
-
-        if kind == MessageAlertKind::CallInvitation {
-            let sound = preferences.effective_sound(NotificationSoundEvent::IncomingCall);
-            if sound == MessageAlertSound::Silent {
-                return false;
-            }
-            self.backend.show(MessageAlert::CallInvitation { sound });
-            return true;
         }
 
         let preview = preferences.show_preview.then(build_preview).flatten();
@@ -118,6 +108,30 @@ impl MessageAlerts {
             dock.bounce(mode);
         }
         sound != MessageAlertSound::Silent
+    }
+
+    fn incoming_preferences(
+        &self,
+        account: &AuthenticatedAccount,
+        now: DateTime<Local>,
+    ) -> Option<MessageAlertPreferences> {
+        let preferences = self.ready_preferences(account)?;
+        (preferences.enabled
+            && self.backend.permission() == MessageAlertPermission::Granted
+            && !preferences.is_paused_at(now.timestamp())
+            && !outside_working_hours(preferences, now))
+        .then_some(preferences)
+    }
+
+    fn incoming_call_sound(
+        &self,
+        account: &AuthenticatedAccount,
+        now: DateTime<Local>,
+    ) -> Option<MessageAlertSound> {
+        let sound = self
+            .incoming_preferences(account, now)?
+            .effective_sound(NotificationSoundEvent::IncomingCall);
+        (sound != MessageAlertSound::Silent).then_some(sound)
     }
 
     fn ready_preferences(&self, account: &AuthenticatedAccount) -> Option<MessageAlertPreferences> {
@@ -434,6 +448,7 @@ impl WorkspaceConnection {
             return;
         };
         alerts.stop_dock_bounce();
+        alerts.call_ringing = None;
         alerts.account = account;
         alerts.preferences = Err(MessageAlertReadError::Unavailable);
         alerts.repair_status = None;
@@ -526,6 +541,18 @@ impl WorkspaceConnection {
             MessageAlertChange::Sound(..) | MessageAlertChange::MuteSounds(_)
         ) {
             alerts.sound_preview = None;
+        }
+        if matches!(
+            change,
+            MessageAlertChange::Enabled(false)
+                | MessageAlertChange::MuteSounds(true)
+                | MessageAlertChange::PauseUntil { .. }
+                | MessageAlertChange::Sound(
+                    NotificationSoundEvent::IncomingCall,
+                    MessageAlertSound::Silent
+                )
+        ) {
+            alerts.call_ringing = None;
         }
         let permission = matches!(change, MessageAlertChange::Enabled(true))
             .then(|| alerts.backend.request_permission());
@@ -895,35 +922,32 @@ mod tests {
     }
 
     #[test]
-    fn incoming_call_notification_uses_call_sound_and_never_builds_a_message_preview() {
-        use matrix_workspace_core::SummitSound;
+    fn incoming_call_sound_honors_the_selected_tone_mute_and_working_hours() {
+        use matrix_workspace_core::{CallRingtone, SummitSound};
 
         let now = Local.with_ymd_and_hms(2099, 1, 16, 11, 0, 0).unwrap();
         let account =
             AuthenticatedAccount::new("@sam:example.test".into(), "https://example.test".into());
-        let backend = Rc::new(RecordingAlerts::default());
-        let mut alerts = MessageAlerts::new(backend.clone());
+        let mut alerts = MessageAlerts::new(Rc::new(RecordingAlerts::default()));
         alerts.account = Some(account.clone());
         let mut preferences = MessageAlertPreferences {
             enabled: true,
             scope: MessageAlertScope::MentionsAndDirectMessages,
-            show_preview: true,
-            call_sound: MessageAlertSound::Custom(SummitSound::Halo),
+            call_sound: MessageAlertSound::Custom(SummitSound::Ringtone(CallRingtone::Aurora)),
             ..Default::default()
         };
-        let alert = |alerts: &MessageAlerts| {
-            alerts.show_if_allowed(&account, now, MessageAlertKind::CallInvitation, || {
-                panic!("Incoming calls don't have message text")
-            })
-        };
         alerts.preferences = Ok(preferences);
-        assert!(alert(&alerts));
-        assert_eq!(backend.sound.get(), Some(preferences.call_sound));
-        assert_eq!(backend.preview.borrow().as_ref(), None);
+        assert_eq!(
+            alerts.incoming_call_sound(&account, now),
+            Some(preferences.call_sound)
+        );
         preferences.mute_sounds = true;
         alerts.preferences = Ok(preferences);
-        assert!(!alert(&alerts));
-        assert_eq!(backend.delivered.get(), 1);
+        assert_eq!(alerts.incoming_call_sound(&account, now), None);
+        preferences.mute_sounds = false;
+        preferences.working_hours = WorkingHours::new(13 * 60, 17 * 60);
+        alerts.preferences = Ok(preferences);
+        assert_eq!(alerts.incoming_call_sound(&account, now), None);
     }
 
     #[test]

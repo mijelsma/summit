@@ -10,9 +10,9 @@ use mac_usernotifications::{
     AuthorizationStatus, Notification, NotificationSettingStatus, blocking,
 };
 use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
+    AuthenticatedAccount, CallRingtone, MessageAlert, MessageAlertBackend, MessageAlertChange,
     MessageAlertFuture, MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, MessageAlertSound, NotificationDock, SummitSound,
+    MessageAlertScheduleField, MessageAlertSound, NotificationDock, RingtonePlayback, SummitSound,
 };
 use matrix_workspace_matrix::account_storage_key;
 use objc2::{AnyThread as _, rc::Retained};
@@ -172,11 +172,20 @@ impl MessageAlertBackend for MacMessageAlerts {
         if let Some(previous) = self.local_sound.borrow_mut().take() {
             previous.stop();
         }
-        let bytes = NotificationSoundAsset::for_sound(sound).bytes;
-        let sample = NSSound::initWithData(NSSound::alloc(), &NSData::with_bytes(bytes));
+        let sample = local_sound(sound, false);
         let started = sample.as_ref().is_some_and(|sample| sample.play());
         self.local_sound.replace(sample);
         Box::pin(async move { started })
+    }
+
+    fn start_ringtone(&self, tone: CallRingtone) -> Option<RingtonePlayback> {
+        let ringtone = local_sound(SummitSound::Ringtone(tone), true)?;
+        if !ringtone.play() {
+            return None;
+        }
+        Some(RingtonePlayback::new(move || {
+            ringtone.stop();
+        }))
     }
 
     fn show_example(&self, alert: MessageAlert<'static>) -> MessageAlertFuture<bool> {
@@ -192,6 +201,13 @@ impl MessageAlertBackend for MacMessageAlerts {
             blocking::send(notification).is_ok()
         }))
     }
+}
+
+fn local_sound(sound: SummitSound, looping: bool) -> Option<Retained<NSSound>> {
+    let bytes = NotificationSoundAsset::for_sound(sound).bytes;
+    let clip = NSSound::initWithData(NSSound::alloc(), &NSData::with_bytes(bytes))?;
+    clip.setLoops(looping);
+    Some(clip)
 }
 
 fn with_preference_write(directory: &Path, key: &str, write: impl FnOnce() -> bool) -> bool {
@@ -332,6 +348,19 @@ mod tests {
             "Synthetic message"
         );
         assert!(with_preview.content().sound().is_some());
+    }
+
+    #[test]
+    fn original_ringtones_are_playable_as_loops_or_auditions() {
+        for ringtone in CallRingtone::ALL {
+            let sound = SummitSound::Ringtone(ringtone);
+            let looped = local_sound(sound, true).unwrap();
+            let audition = local_sound(sound, false).unwrap();
+            assert!(looped.loops());
+            assert!(!audition.loops());
+            assert!((3.0..=4.1).contains(&looped.duration()));
+            assert_eq!(looped.duration(), audition.duration());
+        }
     }
 
     #[test]

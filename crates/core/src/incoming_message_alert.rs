@@ -1,7 +1,7 @@
 use crate::{MessageAlertKind, RoomTimelineUpdate};
 
 /// An event selected by the homeserver account's Matrix notification rules.
-/// Identifies a message or call notification without carrying its content.
+/// Identifies a message selected for local delivery without carrying its content.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct IncomingMessageAlert {
     pub room_id: String,

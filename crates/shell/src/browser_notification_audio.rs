@@ -37,7 +37,8 @@ impl BrowserNotificationAudio {
         self.sound
     }
 
-    pub(crate) fn play(&self) -> Result<Promise, JsValue> {
+    pub(crate) fn play(&self, looping: bool) -> Result<Promise, JsValue> {
+        self.element.set_loop(looping);
         self.element.set_current_time(0.);
         self.element.play()
     }

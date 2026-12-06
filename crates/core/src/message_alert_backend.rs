@@ -1,9 +1,9 @@
 use std::{future::Future, pin::Pin};
 
 use crate::{
-    AuthenticatedAccount, MessageAlert, MessageAlertChange, MessageAlertPermission,
+    AuthenticatedAccount, CallRingtone, MessageAlert, MessageAlertChange, MessageAlertPermission,
     MessageAlertPreferences, MessageAlertReadError, MessageAlertScheduleField, NotificationDock,
-    SummitSound,
+    RingtonePlayback, SummitSound,
 };
 
 pub type MessageAlertPreferencesRead = Result<MessageAlertPreferences, MessageAlertReadError>;
@@ -52,6 +52,11 @@ pub trait MessageAlertBackend {
     fn play_sound(&self, _: SummitSound) -> MessageAlertFuture<bool> {
         Box::pin(async { false })
     }
+    /// Starts a looping ringtone. Dropping the lease stops playback immediately.
+    fn start_ringtone(&self, _: CallRingtone) -> Option<RingtonePlayback> {
+        None
+    }
+
     /// Submit a synthetic test and report whether the platform accepted it.
     fn show_example(&self, alert: MessageAlert<'static>) -> MessageAlertFuture<bool>;
 }

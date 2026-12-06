@@ -4,5 +4,4 @@
 pub enum MessageAlertKind {
     ChannelMessage,
     MentionOrDirectMessage,
-    CallInvitation,
 }

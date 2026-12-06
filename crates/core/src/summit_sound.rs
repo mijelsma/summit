@@ -1,3 +1,5 @@
+use crate::CallRingtone;
+
 /// An original, locally bundled Summit notification sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SummitSound {
@@ -13,6 +15,7 @@ pub enum SummitSound {
     Halo,
     Orbit,
     Spark,
+    Ringtone(CallRingtone),
 }
 
 impl SummitSound {
@@ -45,6 +48,7 @@ impl SummitSound {
             Self::Halo => "Halo",
             Self::Orbit => "Orbit",
             Self::Spark => "Spark",
+            Self::Ringtone(ringtone) => ringtone.name(),
         }
     }
 
@@ -62,6 +66,7 @@ impl SummitSound {
             Self::Halo => "halo",
             Self::Orbit => "orbit",
             Self::Spark => "spark",
+            Self::Ringtone(ringtone) => ringtone.preference_key(),
         }
     }
 }

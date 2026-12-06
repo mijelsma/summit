@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use matrix_workspace_core::{IncomingMessageAlert, MessageAlertKind};
+use matrix_workspace_core::IncomingMessageAlert;
 
 const RECENT_EVENTS: usize = 256;
 
@@ -9,12 +9,27 @@ pub(super) struct MessageAlertHistory(VecDeque<(String, String)>);
 
 #[derive(Default)]
 pub(super) struct MessageAlertBatch {
-    pub call: Option<IncomingMessageAlert>,
     pub notification: Option<IncomingMessageAlert>,
     pub open_conversation: bool,
 }
 
 impl MessageAlertHistory {
+    /// Keeps the same bounded replay protection for messages and invitations.
+    pub(super) fn record(&mut self, room_id: &str, event_id: &str) -> bool {
+        if self
+            .0
+            .iter()
+            .any(|(room, event)| room == room_id && event == event_id)
+        {
+            return false;
+        }
+        if self.0.len() == RECENT_EVENTS {
+            self.0.pop_front();
+        }
+        self.0.push_back((room_id.to_owned(), event_id.to_owned()));
+        true
+    }
+
     /// Consume every candidate, even when current context keeps the batch quiet.
     pub(super) fn consume(
         &mut self,
@@ -24,27 +39,18 @@ impl MessageAlertHistory {
     ) -> MessageAlertBatch {
         let mut batch = MessageAlertBatch::default();
         for candidate in candidates {
-            let key = (candidate.room_id.clone(), candidate.event_id.clone());
-            if self.0.contains(&key) {
+            if !self.record(&candidate.room_id, &candidate.event_id) || !caught_up {
                 continue;
             }
-            if self.0.len() == RECENT_EVENTS {
-                self.0.pop_front();
+            if visible_room == Some(candidate.room_id.as_str()) {
+                batch.open_conversation = true;
+            } else if batch
+                .notification
+                .as_ref()
+                .is_none_or(|current| candidate.kind > current.kind)
+            {
+                batch.notification = Some(candidate);
             }
-            if caught_up {
-                if candidate.kind == MessageAlertKind::CallInvitation {
-                    batch.call = Some(candidate);
-                } else if visible_room == Some(key.0.as_str()) {
-                    batch.open_conversation = true;
-                } else if batch
-                    .notification
-                    .as_ref()
-                    .is_none_or(|current| candidate.kind > current.kind)
-                {
-                    batch.notification = Some(candidate);
-                }
-            }
-            self.0.push_back(key);
         }
         batch
     }
@@ -52,6 +58,8 @@ impl MessageAlertHistory {
 
 #[cfg(test)]
 mod tests {
+    use matrix_workspace_core::MessageAlertKind;
+
     use super::*;
 
     fn event(room_id: &str, event_id: &str) -> IncomingMessageAlert {
@@ -63,7 +71,7 @@ mod tests {
     }
 
     #[test]
-    fn distinguishes_visible_messages_and_calls_without_replaying_catch_up_alerts() {
+    fn distinguishes_visible_messages_without_replaying_catch_up_alerts() {
         let mut history = MessageAlertHistory::default();
         let visible = event("!visible", "$first");
         let missed = event("!other", "$missed");
@@ -79,15 +87,13 @@ mod tests {
 
         let mut priority = event("!another", "$next");
         priority.kind = MessageAlertKind::MentionOrDirectMessage;
-        let mut call = event("!visible", "$call");
-        call.kind = MessageAlertKind::CallInvitation;
-        let new = vec![event("!other", "$new"), priority.clone(), call.clone()];
+        assert!(history.record("!visible", "$call"));
+        assert!(!history.record("!visible", "$call"));
+        let new = vec![event("!other", "$new"), priority.clone()];
         let delivered = history.consume(new.clone(), Some("!visible"), true);
         assert_eq!(delivered.notification, Some(priority));
-        assert_eq!(delivered.call, Some(call));
         assert!(!delivered.open_conversation);
         let replayed = history.consume(new, None, true);
         assert!(replayed.notification.is_none());
-        assert!(replayed.call.is_none());
     }
 }

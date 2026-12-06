@@ -1,10 +1,10 @@
 use std::io::ErrorKind;
 
 use matrix_workspace_core::{
-    DockAlertPreferences, InvalidMessageAlertSchedule, MessageAlertChange, MessageAlertPreferences,
-    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField,
-    MessageAlertScope, MessageAlertSound, NotificationSoundEvent, SummitSound, WorkingDays,
-    WorkingHours, WorkingTimeRange,
+    CallRingtone, DockAlertPreferences, InvalidMessageAlertSchedule, MessageAlertChange,
+    MessageAlertPreferences, MessageAlertPreferencesRead, MessageAlertReadError,
+    MessageAlertScheduleField, MessageAlertScope, MessageAlertSound, NotificationSoundEvent,
+    SummitSound, WorkingDays, WorkingHours, WorkingTimeRange,
 };
 
 const OPT_IN: &str = "";
@@ -118,6 +118,12 @@ fn read_sound(
             "system" if event.uses_system_notification() => MessageAlertSound::SystemDefault,
             key => SummitSound::ALL
                 .into_iter()
+                .chain(
+                    CallRingtone::ALL
+                        .into_iter()
+                        .filter(|_| event == NotificationSoundEvent::IncomingCall)
+                        .map(SummitSound::Ringtone),
+                )
                 .find(|sound| sound.preference_key() == key)
                 .map_or(MessageAlertSound::Silent, MessageAlertSound::Custom),
         },
@@ -376,6 +382,38 @@ mod tests {
         ] {
             let prefs = load(|key| Ok((key == SOUND).then(|| saved.to_owned()))).unwrap();
             assert_eq!(prefs.sound, expected);
+        }
+    }
+
+    #[test]
+    fn ringtone_preferences_apply_only_to_calls_and_preserve_saved_choices() {
+        let defaults = load(|_| Ok(None)).unwrap();
+        assert_eq!(
+            defaults.sound,
+            MessageAlertSound::Custom(SummitSound::Beacon)
+        );
+        assert_eq!(defaults.sent_sound, MessageAlertSound::Silent);
+        assert_eq!(
+            defaults.open_conversation_sound,
+            MessageAlertSound::Custom(SummitSound::Pebble)
+        );
+        assert_eq!(defaults.call_sound, MessageAlertSound::SystemDefault);
+        assert_eq!(
+            defaults.call_sound.call_ringtone(),
+            Some(CallRingtone::Summit)
+        );
+
+        for tone in CallRingtone::ALL {
+            let sound = MessageAlertSound::Custom(SummitSound::Ringtone(tone));
+            let (key, saved) = record(MessageAlertChange::Sound(
+                NotificationSoundEvent::IncomingCall,
+                sound,
+            ));
+            let preferences =
+                load(|suffix| Ok((suffix == key || suffix == SOUND).then(|| saved.clone())))
+                    .unwrap();
+            assert_eq!(preferences.call_sound, sound);
+            assert_eq!(preferences.sound, MessageAlertSound::Silent);
         }
     }
 

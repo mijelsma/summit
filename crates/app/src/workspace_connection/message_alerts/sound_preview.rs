@@ -26,7 +26,7 @@ impl WorkspaceConnection {
                 && !matches!(alerts.sound_preview, Some(SoundPreview::Starting { .. }))
                 && alerts
                     .current_preferences()
-                    .and_then(|prefs| prefs.effective_sound(event).custom())
+                    .and_then(|prefs| prefs.effective_sound(event).audition(event))
                     == Some(sound)
         }) else {
             return;
