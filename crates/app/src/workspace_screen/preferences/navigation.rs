@@ -1,11 +1,11 @@
 use gpui_kit::{
     App, Context, Div, Entity, FontWeight, IntoElement, Render, Role, TestSupportExt as _, Window,
     assets::IconName,
+    base::{Radio, RadioGroup},
     component::{
         Disableable as _, Icon, Sizable as _,
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
-        radio::Radio,
     },
     div,
     prelude::*,
@@ -73,12 +73,12 @@ pub(super) fn navigation(settings: &Entity<NavigationSettings>, palette: Palette
                 ),
         )
         .child(
-            section("Navigation tab appearance").child(appearance_choices(
-                settings,
-                preferences,
-                editable,
-                palette,
-            )),
+            section("Navigation tab appearance")
+                .child(appearance_choices(settings, preferences, editable, palette))
+                .child(hint(
+                    "Icons only hides tab labels and numerical badges.",
+                    palette,
+                )),
         )
         .children(state.save_failed.then(|| {
             div()
@@ -107,70 +107,96 @@ fn appearance_choices(
     preferences: NavigationPreferences,
     editable: bool,
     palette: Palette,
-) -> Div {
-    div().flex().flex_wrap().gap(px(space::SM)).children(
-        [
-            ("nav-icons-text", "Icons & text", false),
-            ("nav-icons-only", "Icons only", true),
-        ]
-        .map(|(id, label, icons_only)| {
-            let selected = preferences.icons_only == icons_only;
-            let settings = settings.clone();
-            Radio::new(id)
-                .small()
-                .accessibility_label(label)
-                .checked(selected)
-                .disabled(!editable)
-                .flex_1()
-                .flex_basis(px(dimension::PREFERENCES_NAV_CHOICE_WIDTH))
-                .min_w_0()
-                .p(px(space::MD))
-                .rounded(px(radius::MD))
-                .border_1()
-                .border_color(rgb(if selected {
-                    palette.accent
-                } else {
-                    palette.border_strong
-                }))
-                .bg(rgb(if selected {
-                    palette.accent_soft
-                } else {
-                    palette.surface
-                }))
-                .when(editable && !selected, |card| {
-                    card.hover(|style| style.bg(rgb(palette.surface_hover)))
-                })
-                .focus_visible(|style| style.border_color(rgb(palette.nav_active_focus)))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
-                .child(navigation_preview(preferences, icons_only, palette))
-                .children(
-                    icons_only.then(|| hint("Hide tab labels and numerical badges.", palette)),
-                )
-                .on_change(move |_, _, cx| {
-                    settings.update(cx, |settings, cx| {
-                        settings.change(|prefs| prefs.icons_only = icons_only, cx)
-                    });
-                })
-        }),
-    )
+) -> RadioGroup {
+    RadioGroup::new("navigation-appearance")
+        .aria_label("Navigation tab appearance")
+        .flex()
+        .flex_wrap()
+        .gap(px(space::SM))
+        .children(
+            [
+                ("nav-icons-text", "Icons & text", false),
+                ("nav-icons-only", "Icons only", true),
+            ]
+            .map(|(id, label, icons_only)| {
+                let selected = preferences.icons_only == icons_only;
+                let settings = settings.clone();
+                Radio::new(id)
+                    .accessibility_label(label)
+                    .checked(selected)
+                    .disabled(!editable)
+                    .flex_1()
+                    .flex_basis(px(dimension::PREFERENCES_NAV_CHOICE_WIDTH))
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::SM))
+                    .p(px(space::MD))
+                    .rounded(px(radius::MD))
+                    .border_1()
+                    .border_color(rgb(palette.border_strong))
+                    .bg(rgb(palette.surface))
+                    .styles(|styles| {
+                        styles
+                            .checked(|style| {
+                                style
+                                    .border_color(rgb(palette.accent))
+                                    .bg(rgb(palette.accent_soft))
+                            })
+                            .disabled(|style| style.text_color(rgb(palette.text_muted)))
+                    })
+                    .when(editable && !selected, |card| {
+                        card.cursor_pointer()
+                            .hover(|style| style.bg(rgb(palette.surface_hover)))
+                    })
+                    .focus_visible(|style| style.border_color(rgb(palette.nav_active_focus)))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(space::XS))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(label)
+                            .children(selected.then(|| {
+                                Icon::new(IconName::Check)
+                                    .size(px(dimension::PREFERENCES_NAV_ICON))
+                                    .flex_shrink_0()
+                                    .text_color(rgb(palette.accent))
+                            })),
+                    )
+                    .child(navigation_preview(id, preferences, icons_only, palette))
+                    .on_change(move |_, _, _, cx| {
+                        settings.update(cx, |settings, cx| {
+                            settings.change(|prefs| prefs.icons_only = icons_only, cx)
+                        });
+                    })
+            }),
+        )
 }
 
 fn navigation_preview(
+    choice_id: &'static str,
     preferences: NavigationPreferences,
     icons_only: bool,
     palette: Palette,
-) -> Div {
+) -> impl IntoElement {
     div()
+        .id(format!("{choice_id}-preview"))
+        .test_support()
+        .w_full()
+        .min_w_0()
         .flex()
         .items_center()
         .justify_center()
         .gap(px(space::SM))
         .min_h(px(dimension::PREFERENCES_NAV_PREVIEW_HEIGHT))
         .px(px(space::XS))
-        .mt(px(space::XS))
         .rounded(px(radius::SM))
-        .bg(rgb(palette.nav_rail))
-        .text_color(rgb(palette.nav_text))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .bg(rgb(palette.surface_subtle))
+        .text_color(rgb(palette.text_muted))
         .children(
             preferences
                 .order()
@@ -191,8 +217,8 @@ fn navigation_preview(
                                 .justify_center()
                                 .rounded(px(radius::SM))
                                 .when(destination == SidebarDestination::Home, |mark| {
-                                    mark.bg(rgb(palette.nav_active))
-                                        .text_color(rgb(palette.nav_active_text))
+                                    mark.bg(rgb(palette.accent_soft))
+                                        .text_color(rgb(palette.accent))
                                 })
                                 .child(Icon::new(icon).size(px(dimension::PREFERENCES_NAV_ICON))),
                         )

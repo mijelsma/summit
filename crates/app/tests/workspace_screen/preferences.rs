@@ -1055,6 +1055,21 @@ fn navigation_preferences_reorder_hide_and_restore_the_workspace_tabs(cx: &mut T
             assert_eq!(compact_choice.checked(), Some(false));
             assert_eq!(labeled_choice.bounds().top(), compact_choice.bounds().top());
             assert!(labeled_choice.bounds().right() <= compact_choice.bounds().left());
+            let labeled_preview = window.find("nav-icons-text-preview").bounds();
+            let compact_preview = window.find("nav-icons-only-preview").bounds();
+            assert_eq!(labeled_preview.top(), compact_preview.top());
+            assert_eq!(labeled_preview.size, compact_preview.size);
+            for (choice, preview) in [
+                (labeled_choice.bounds(), labeled_preview),
+                (compact_choice.bounds(), compact_preview),
+            ] {
+                assert!(preview.left() > choice.left());
+                assert!(preview.right() < choice.right());
+                assert_eq!(
+                    preview.left() - choice.left(),
+                    choice.right() - preview.right()
+                );
+            }
             let from = window.find("navigation-drag-activity").bounds().center();
             let to = window.find("navigation-tab-home").bounds().center();
             window.drag(from, to, cx);
@@ -1098,7 +1113,8 @@ fn navigation_preferences_reorder_hide_and_restore_the_workspace_tabs(cx: &mut T
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.click("nav-icons-only", cx);
+        window.click("nav-icons-only-preview", cx);
+        window.render_frame(cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -1145,6 +1161,18 @@ fn navigation_preferences_reorder_hide_and_restore_the_workspace_tabs(cx: &mut T
         let compact_choice = window.find("nav-icons-only").bounds();
         assert!(labeled_choice.bottom() <= compact_choice.top());
         assert!(compact_choice.right() <= px(360.));
+        let compact_preview = window.find("nav-icons-only-preview").bounds();
+        assert!(compact_preview.right() < compact_choice.right());
+        window.scroll(
+            "preferences-page-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-600.))),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click("nav-icons-only-preview", cx);
+        window.press("left", cx);
     })
     .unwrap();
+    cx.run_until_parked();
+    assert!(!store.current.get().icons_only);
 }
