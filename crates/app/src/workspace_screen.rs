@@ -23,6 +23,7 @@ mod message_alert_history;
 mod message_delete_dialog;
 mod message_delivery;
 mod message_edit_dialog;
+mod message_link_copy;
 mod message_reactions;
 mod message_reply;
 mod preferences;
@@ -114,6 +115,7 @@ pub struct WorkspaceScreen {
     direct_message_filter: DirectMessageFilter,
     conversation_view: ConversationView,
     conversation_pins: conversation_pins::ConversationPins,
+    message_link_copy: message_link_copy::MessageLinkCopy,
     shared_items: conversation_shared_items::SharedItemsView,
     new_message: Option<Entity<ConversationFinder>>,
     new_message_focus: FocusHandle,
@@ -349,6 +351,7 @@ impl WorkspaceScreen {
             direct_message_filter: DirectMessageFilter::new(cx),
             conversation_view: ConversationView::Messages,
             conversation_pins: Default::default(),
+            message_link_copy: Default::default(),
             shared_items: Default::default(),
             new_message: None,
             new_message_focus: cx.focus_handle(),
@@ -393,6 +396,7 @@ impl WorkspaceScreen {
             return;
         }
         self.pending_message_reveal = None;
+        self.message_link_copy = Default::default();
         if let Some(live) = &mut self.live_rooms {
             live.history.clear_selection();
             live.mention_picker = None;
@@ -1088,6 +1092,7 @@ impl Render for WorkspaceScreen {
                         inline_sign_in
                             .map(|action| div().px(px(space::LG)).py(px(space::SM)).child(action)),
                     )
+                    .children(self.message_link_notice(palette, cx))
                     .child(
                         div()
                             .id("conversation-view-panel")

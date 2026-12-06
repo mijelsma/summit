@@ -695,6 +695,77 @@ mod tests {
     };
 
     #[tokio::test]
+    async fn formats_message_links_from_local_matrix_state() {
+        use matrix_sdk::ruma::{EventId, MatrixToUri, RoomId, ServerName};
+        use matrix_workspace_core::MessagePermalinkError;
+        use serde_json::json;
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let local = TempDir::new().unwrap();
+        let session = MatrixAccountSession::with_native_persistence(NativeSessionPersistence::new(
+            local.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        ));
+        let account = session
+            .authenticate(
+                PasswordSignInRequest::new(
+                    server.uri(),
+                    "alice".into(),
+                    "synthetic-password".into(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let room_id = "!studio-hash";
+        let event_id = "$hash/with+slash";
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch": "permalink-state",
+                "rooms": {"join": {(room_id): {"state": {"events": [
+                    {"type":"m.room.member", "state_key":"@alice:example.org", "sender":"@alice:example.org", "origin_server_ts":0, "event_id":"$join", "content":{"membership":"join"}}
+                ]}}}}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        session.load_room_directory(account.clone()).await.unwrap();
+        let requests_before = server.received_requests().await.unwrap().len();
+        let link = session
+            .message_permalink(account.clone(), room_id.into(), event_id.into())
+            .await
+            .unwrap();
+        let link = MatrixToUri::parse(&link).unwrap();
+        let room = RoomId::parse(room_id).unwrap();
+        let event = EventId::parse(event_id).unwrap();
+        let via = ServerName::parse("example.org").unwrap();
+        assert_eq!(link, room.matrix_to_event_uri_via(event, vec![via]));
+        assert_eq!(
+            session
+                .message_permalink(
+                    account.clone(),
+                    "!missing:example.org".into(),
+                    event_id.into()
+                )
+                .await,
+            Err(MessagePermalinkError::Unavailable)
+        );
+        let inactive = AuthenticatedAccount::new("@inactive:example.org".into(), server.uri());
+        assert_eq!(
+            session
+                .message_permalink(inactive, room_id.into(), event_id.into())
+                .await,
+            Err(MessagePermalinkError::SessionChanged)
+        );
+        assert_eq!(
+            server.received_requests().await.unwrap().len(),
+            requests_before
+        );
+    }
+
+    #[tokio::test]
     async fn favorites_project_cached_tags_and_write_only_the_favorite_tag() {
         use matrix_workspace_core::RoomFavorite;
         use serde_json::json;

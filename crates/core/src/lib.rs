@@ -93,6 +93,8 @@ mod message_alert_sound;
 mod message_edit;
 mod message_excerpt;
 mod message_mention;
+mod message_permalink_error;
+pub use message_permalink_error::MessagePermalinkError;
 mod message_reaction;
 mod message_timestamp;
 mod navigation_preference_store;
@@ -286,10 +288,11 @@ pub use retained_matrix_account::RetainedMatrixAccount;
 pub use room::Room;
 pub use room_access::{
     ChannelCreationFuture, ChannelJoinFuture, DirectChatFuture, DownloadAttachmentFuture,
-    EditMessageFuture, GroupCreationFuture, InvitationFuture, MarkRoomReadFuture, PinnedMessages,
-    PinnedMessagesFuture, ReactionFuture, RedactMessageFuture, RoomAccess, RoomDirectoryFuture,
-    RoomFavoriteFuture, RoomHistoryFuture, RoomMentionTargetsFuture, RoomSyncFuture,
-    SendAttachmentFuture, SendTextFuture, TypingNoticeFuture,
+    EditMessageFuture, GroupCreationFuture, InvitationFuture, MarkRoomReadFuture,
+    MessagePermalinkFuture, PinnedMessages, PinnedMessagesFuture, ReactionFuture,
+    RedactMessageFuture, RoomAccess, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryFuture,
+    RoomMentionTargetsFuture, RoomSyncFuture, SendAttachmentFuture, SendTextFuture,
+    TypingNoticeFuture,
 };
 pub use room_directory::RoomDirectory;
 pub use room_directory_error::RoomDirectoryError;

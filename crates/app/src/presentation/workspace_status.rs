@@ -10,6 +10,11 @@ pub enum WorkspaceStatus {
     StorageUnavailable,
     UpdateAvailable,
     IncomingCall,
+    CopyingMessageLink,
+    #[cfg(target_arch = "wasm32")]
+    MessageLinkReady,
+    MessageLinkCopied,
+    MessageLinkFailed,
 }
 
 impl WorkspaceStatus {
