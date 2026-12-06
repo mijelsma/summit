@@ -8000,6 +8000,125 @@ fn focus_mode_duration_replaces_the_timer_and_expires_in_a_compact_window(cx: &m
 }
 
 #[gpui_kit::test]
+fn focus_custom_duration_validates_cancels_and_cannot_extend_an_ended_session(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let window = open_test_workspace(
+        cx,
+        620.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    let open_custom = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+        window.press("down", cx);
+        window.render_frame(cx);
+        window.click("focus-duration", cx);
+        window.render_frame(cx);
+        let option = window
+            .find_by_label("Custom…")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.click(option, cx);
+    };
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-focus-mode", cx);
+        open_custom(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .find_by_label("Duration in minutes")
+                .focused()
+                .unwrap()
+        );
+        window.input("0", cx);
+        window.click("save-focus-duration", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-custom-duration-error").label(),
+            Some("Enter a duration between 1 and 10,080 minutes.")
+        );
+        window.click("cancel-focus-duration", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("down", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-duration").label(),
+            Some("Focus duration, Until I turn it off")
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        open_custom(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("7", cx);
+        window.click("save-focus-duration", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("down", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-duration").label(),
+            Some("Focus duration, 7 minutes")
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        open_custom(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Duration in minutes").value(),
+            Some("7")
+        );
+    })
+    .unwrap();
+    cx.executor().advance_clock(Duration::from_secs(7 * 60));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-custom-duration-error").label(),
+            Some("Focus ended. Start a new session to set its duration.")
+        );
+        window.click("save-focus-duration", cx);
+        window.render_frame(cx);
+        window.find("focus-custom-duration");
+        window.click("cancel-focus-duration", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        assert!(window.try_find("focus-custom-duration").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestAppContext) {
     use chrono::TimeZone as _;
     use matrix_workspace_core::{IncomingMessageAlert, WorkingHours};

@@ -14,7 +14,7 @@ pub(super) struct PanelState {
     pub(super) focus: FocusHandle,
     pub(super) visible: bool,
     pub(super) duration_open: bool,
-    button_hovered: bool,
+    pub(super) button_hovered: bool,
     panel_hovered: bool,
     transition: Option<Task<()>>,
     _focus_session: Subscription,
@@ -75,6 +75,9 @@ impl PanelState {
         };
         if *current != hovered {
             *current = hovered;
+            if matches!(area, HoverArea::Button) {
+                cx.notify();
+            }
             self.update_after_delay(window, cx);
         }
     }

@@ -1,8 +1,10 @@
+mod custom_duration_dialog;
 mod panel_state;
 
+use custom_duration_dialog::open_custom_duration;
 use gpui_kit::{
     Anchor, AnimationExt, AnyElement, App, Entity, FocusHandle, FontWeight, IntoElement, Role,
-    SpringAnimation, SpringConfig, TestSupportExt as _, Window,
+    SpringAnimation, SpringConfig, TestSupportExt as _, Transformation, Window,
     assets::IconName,
     base::Popup,
     component::{
@@ -12,7 +14,7 @@ use gpui_kit::{
     },
     div, linear_color_stop, linear_gradient,
     prelude::*,
-    px, rgb,
+    px, radians, rgb,
 };
 use panel_state::{HoverArea, PanelState};
 
@@ -37,6 +39,7 @@ pub(crate) fn workspace_focus_control(
     let focus = focus.clone();
     let state = window.use_keyed_state("workspace-focus-state", cx, |_, cx| PanelState::new(cx));
     let visible = active && state.read(cx).visible;
+    let hovered = state.read(cx).button_hovered;
     let placement = if anchor == Anchor::LeftCenter {
         Placement::Right
     } else {
@@ -57,7 +60,7 @@ pub(crate) fn workspace_focus_control(
         .size(px(dimension::RAIL_DESTINATION_MARK))
         .flex_shrink_0()
         .rounded_full()
-        .child(focus_symbol(active))
+        .child(focus_symbol(active, hovered))
         .accessibility_label("Focus mode")
         .toggled(active)
         .aria_expanded(visible)
@@ -110,28 +113,50 @@ pub(crate) fn workspace_focus_control(
         .into_any_element()
 }
 
-fn focus_symbol(active: bool) -> impl IntoElement {
+fn focus_symbol(active: bool, hovered: bool) -> impl IntoElement {
+    let target = if hovered {
+        2.
+    } else if active {
+        1.
+    } else {
+        0.
+    };
     div().relative().size(px(19.)).with_spring(
         "focus-symbol-transition",
-        SpringAnimation::new(SpringConfig::new(440., 38., 1.)).to(if active { 1. } else { 0. }),
+        SpringAnimation::new(SpringConfig::new(440., 38., 1.)).to(target),
         |symbol, progress: f32| {
-            let progress = progress.clamp(0., 1.);
+            let fill = progress.clamp(0., 1.);
+            let hover = (progress - 1.).clamp(0., 1.);
+            let tilt = Transformation::rotate(radians(-0.2 * hover));
             symbol
                 .child(
                     div()
                         .absolute()
-                        .top(px(-space::XS * progress))
+                        .top(px(-space::XS * fill))
                         .left_0()
-                        .opacity(1. - progress)
+                        .opacity(1. - fill)
                         .child(Icon::new(IconName::Moon).size(px(19.))),
                 )
                 .child(
                     div()
                         .absolute()
-                        .top(px(space::XS * (1. - progress)))
+                        .top(px(space::XS * (1. - fill) - 2. * hover))
                         .left_0()
-                        .opacity(progress)
-                        .child(Icon::new(IconName::Moon).data(FILLED_MOON).size(px(19.))),
+                        .opacity(fill)
+                        .child(
+                            Icon::default()
+                                .data(FILLED_MOON)
+                                .size(px(19.))
+                                .transform(tilt),
+                        ),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-3.))
+                        .right(px(-5. + 2. * (1. - hover)))
+                        .opacity(hover)
+                        .child(Icon::new(IconName::Sparkles).size(px(9.))),
                 )
         },
     )
@@ -145,6 +170,8 @@ fn focus_panel(
     cx: &App,
 ) -> AnyElement {
     let duration = FocusMode::duration(cx).unwrap_or_default();
+    let duration_state = state.downgrade();
+    let duration_focus = trigger_focus.clone();
     let preferences = Button::new("focus-availability-preferences")
         .ghost()
         .compact()
@@ -269,21 +296,36 @@ fn focus_panel(
                                 .flex()
                                 .items_center()
                                 .justify_between()
-                                .child(duration.label())
+                                .child(duration.label().into_owned())
                                 .child(Icon::new(IconName::ChevronDown).size(px(14.))),
                         )
                         .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, _, _| {
-                            FocusDuration::ALL.into_iter().fold(
+                            let menu = FocusDuration::PRESETS.into_iter().fold(
                                 menu.accessibility_label("Focus duration"),
                                 |menu, choice| {
                                     menu.item(
-                                        PopupMenuItem::new(choice.label())
+                                        PopupMenuItem::new(choice.label().into_owned())
                                             .checked(choice == duration)
                                             .on_click(move |_, _, cx| {
                                                 FocusMode::set_duration(choice, cx);
                                             }),
                                     )
                                 },
+                            );
+                            let focus = duration_focus.clone();
+                            let state = duration_state.clone();
+                            menu.item(
+                                PopupMenuItem::new("Custom…")
+                                    .checked(matches!(duration, FocusDuration::Custom(_)))
+                                    .on_click(move |_, window, cx| {
+                                        let state = state.clone();
+                                        let focus = focus.clone();
+                                        window.defer(cx, move |window, cx| {
+                                            let _ = state.update(cx, |panel, cx| panel.dismiss(cx));
+                                            focus.focus(window, cx);
+                                            open_custom_duration(window, cx);
+                                        });
+                                    }),
                             )
                         })
                         .on_open_change(window.listener_for(state, |panel, open, window, cx| {
