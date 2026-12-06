@@ -102,6 +102,7 @@ mod local_preference_store;
 mod message_reaction;
 mod message_reference_error;
 mod message_reference_source;
+mod message_thread_page;
 mod message_timestamp;
 mod navigation_preferences;
 mod notification_dock;
@@ -270,6 +271,7 @@ pub use message_mention::MessageMention;
 pub use message_reaction::MessageReaction;
 pub use message_reference_error::MessageReferenceError;
 pub use message_reference_source::MessageReferenceSource;
+pub use message_thread_page::MessageThreadPage;
 pub use message_timestamp::MessageTimestamp;
 pub use navigation_preferences::NavigationPreferences;
 pub use notification_dock::NotificationDock;
@@ -302,10 +304,10 @@ pub use room::Room;
 pub use room_access::{
     ChannelCreationFuture, ChannelJoinFuture, DirectChatFuture, DownloadAttachmentFuture,
     EditMessageFuture, GroupCreationFuture, InvitationFuture, MarkRoomReadFuture,
-    MessagePermalinkFuture, PinChangeFuture, ReactionFuture, RedactMessageFuture,
-    ReferencedMessages, ReferencedMessagesFuture, RoomAccess, RoomDirectoryFuture,
-    RoomFavoriteFuture, RoomHistoryFuture, RoomMentionTargetsFuture, RoomSyncFuture,
-    SendAttachmentFuture, SendTextFuture, TypingNoticeFuture,
+    MessagePermalinkFuture, MessageThreadFuture, PinChangeFuture, ReactionFuture,
+    RedactMessageFuture, ReferencedMessages, ReferencedMessagesFuture, RoomAccess,
+    RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryFuture, RoomMentionTargetsFuture,
+    RoomSyncFuture, SendAttachmentFuture, SendTextFuture, TypingNoticeFuture,
 };
 pub use room_directory::RoomDirectory;
 pub use room_directory_error::RoomDirectoryError;

@@ -152,9 +152,21 @@ pub(crate) fn project_timeline(
             timeline.edits.extend(read_text_edit(message));
             continue;
         }
-        let reply_target = match &message.content.relates_to {
-            Some(Relation::Reply(reply)) => Some(reply.in_reply_to.event_id.to_string()),
-            _ => None,
+        let (reply_target, thread_root, has_reply_fallback) = match &message.content.relates_to {
+            Some(Relation::Reply(reply)) => {
+                (Some(reply.in_reply_to.event_id.to_string()), None, true)
+            }
+            Some(Relation::Thread(thread)) => {
+                let fallback = thread.in_reply_to.as_ref();
+                (
+                    fallback
+                        .filter(|_| !thread.is_falling_back)
+                        .map(|reply| reply.event_id.to_string()),
+                    Some(thread.event_id.to_string()),
+                    fallback.is_some(),
+                )
+            }
+            _ => (None, None, false),
         };
         let timestamp = event.timestamp.map(message_timestamp).unwrap_or_default();
         let msgtype = &message.content.msgtype;
@@ -166,6 +178,7 @@ pub(crate) fn project_timeline(
                 body,
             )
             .replying_to(reply_target.clone())
+            .in_thread(thread_root.clone())
         };
         if let Some((attachment, _)) = read_attachment(msgtype) {
             timeline
@@ -176,7 +189,7 @@ pub(crate) fn project_timeline(
         let MessageType::Text(text) = msgtype else {
             continue;
         };
-        let body = if reply_target.is_some() {
+        let body = if has_reply_fallback {
             remove_plain_reply_fallback(&text.body)
         } else {
             &text.body

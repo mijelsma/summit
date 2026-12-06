@@ -28,6 +28,7 @@ mod message_link_copy;
 mod message_pin_change;
 mod message_reactions;
 mod message_reply;
+mod message_thread;
 mod preferences;
 mod read_progress;
 mod room_history;

@@ -14,6 +14,7 @@ pub struct Message {
     body: String,
     formatted: Option<FormattedMessageBody>,
     reply_to: Option<String>,
+    thread_root: Option<String>,
     attachment: Option<AttachmentInfo>,
     edits: Vec<MessageEdit>,
     redacted: bool,
@@ -35,6 +36,7 @@ impl Message {
             body: body.into(),
             formatted: None,
             reply_to: None,
+            thread_root: None,
             attachment: None,
             edits: Vec::new(),
             redacted: false,
@@ -104,6 +106,15 @@ impl Message {
         self.reply_to.as_deref()
     }
 
+    pub fn in_thread(mut self, root: Option<String>) -> Self {
+        self.thread_root = root;
+        self
+    }
+
+    pub fn thread_root(&self) -> Option<&str> {
+        self.thread_root.as_deref()
+    }
+
     pub fn is_edited(&self) -> bool {
         !self.edits.is_empty()
     }
@@ -139,6 +150,7 @@ impl Message {
         self.body.clear();
         self.formatted = None;
         self.reply_to = None;
+        self.thread_root = None;
         self.attachment = None;
         self.edits.clear();
         self.redacted = true;

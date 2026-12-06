@@ -7,13 +7,14 @@ use matrix_workspace_core::{
     DownloadAttachmentFuture, EditMessageError, EditMessageFuture, GroupCreationError,
     GroupCreationFuture, InvitationError, InvitationFuture, InvitationResponse, MarkRoomReadError,
     MarkRoomReadFuture, MessagePermalinkError, MessagePermalinkFuture, MessageReferenceError,
-    MessageReferenceSource, OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction,
-    OutgoingReaction, OutgoingText, PinChangeError, PinChangeFuture, ReactionError, ReactionFuture,
-    RedactMessageError, RedactMessageFuture, ReferencedMessagesFuture, RoomAccess,
-    RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteError, RoomFavoriteFuture,
-    RoomHistoryError, RoomHistoryFuture, RoomHistoryRequest, RoomMentionTargetsError,
-    RoomMentionTargetsFuture, RoomSyncError, RoomSyncFuture, SendAttachmentError,
-    SendAttachmentFuture, SendTextError, SendTextFuture, TypingNoticeError, TypingNoticeFuture,
+    MessageReferenceSource, MessageThreadFuture, OutgoingAttachment, OutgoingMessageEdit,
+    OutgoingMessageRedaction, OutgoingReaction, OutgoingText, PinChangeError, PinChangeFuture,
+    ReactionError, ReactionFuture, RedactMessageError, RedactMessageFuture,
+    ReferencedMessagesFuture, RoomAccess, RoomDirectoryError, RoomDirectoryFuture,
+    RoomFavoriteError, RoomFavoriteFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryRequest,
+    RoomMentionTargetsError, RoomMentionTargetsFuture, RoomSyncError, RoomSyncFuture,
+    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, TypingNoticeError,
+    TypingNoticeFuture,
 };
 
 use super::{MatrixAccountSession, active_client};
@@ -21,12 +22,12 @@ use crate::{
     create_channel::create_channel, create_group::create_group, direct_chat::open_direct_chat,
     download_attachment::download_attachment, edit_message::edit_message,
     join_channel::join_channel, message_permalink::message_permalink,
-    message_references::load_message_references, redact_message::redact_message,
-    room_directory::load_room_directory, room_favorites::set_room_favorite,
-    room_history::load_room_history, room_invitations::respond_to_invitation,
-    room_mention_targets::load_room_mention_targets, room_pins::set_message_pinned,
-    room_read::mark_room_read, room_sync::sync_room_updates, room_typing::set_typing,
-    sdk_operation::run_sdk_operation, send_attachment::send_attachment,
+    message_references::load_message_references, message_thread::load_message_thread,
+    redact_message::redact_message, room_directory::load_room_directory,
+    room_favorites::set_room_favorite, room_history::load_room_history,
+    room_invitations::respond_to_invitation, room_mention_targets::load_room_mention_targets,
+    room_pins::set_message_pinned, room_read::mark_room_read, room_sync::sync_room_updates,
+    room_typing::set_typing, sdk_operation::run_sdk_operation, send_attachment::send_attachment,
     send_reaction::send_reaction, send_text::send_text,
 };
 
@@ -129,6 +130,23 @@ impl RoomAccess for MatrixAccountSession {
             RoomMentionTargetsError::RoomUnavailable,
             RoomMentionTargetsError::RequestFailed,
             move |client, _| async move { load_room_mention_targets(client, &room_id).await },
+        )
+    }
+
+    fn load_message_thread(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        root_id: String,
+        before: Option<String>,
+    ) -> MessageThreadFuture {
+        self.run_room_operation(
+            account,
+            MessageReferenceError::Unavailable,
+            MessageReferenceError::RequestFailed,
+            move |client, _| async move {
+                load_message_thread(client, &room_id, &root_id, before).await
+            },
         )
     }
 
