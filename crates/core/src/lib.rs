@@ -1,3 +1,17 @@
+mod gif_error;
+mod gif_integration;
+mod gif_page;
+mod gif_preference_change;
+mod gif_preferences;
+mod gif_result;
+
+pub use gif_error::GifError;
+pub use gif_integration::{GifFuture, GifIntegration};
+pub use gif_page::GifPage;
+pub use gif_preference_change::GifPreferenceChange;
+pub use gif_preferences::GifPreferences;
+pub use gif_result::GifResult;
+
 mod account_device;
 mod account_devices;
 mod account_directory;
@@ -32,6 +46,8 @@ mod device_verifier;
 mod direct_chat_error;
 mod display_label;
 mod display_name_edit;
+mod dock_alert_preferences;
+mod dock_bounce;
 mod download_attachment_error;
 mod draft_storage_error;
 mod edit_message_error;
@@ -58,17 +74,24 @@ mod member_avatar;
 mod member_avatars;
 mod mention_target;
 mod message;
+mod message_alert;
 mod message_alert_backend;
 mod message_alert_change;
+mod message_alert_kind;
 mod message_alert_permission;
 mod message_alert_preferences;
 mod message_alert_read_error;
 mod message_alert_schedule_field;
+mod message_alert_scope;
+mod message_alert_sound;
 mod message_edit;
 mod message_excerpt;
 mod message_mention;
 mod message_reaction;
 mod message_timestamp;
+mod navigation_preference_store;
+mod navigation_preferences;
+mod notification_dock;
 mod outgoing_attachment;
 mod outgoing_message_edit;
 mod outgoing_message_redaction;
@@ -77,6 +100,7 @@ mod outgoing_text;
 mod password_authenticator;
 mod password_sign_in_error;
 mod password_sign_in_request;
+mod pinned_message_error;
 mod presence_availability;
 mod presence_error;
 mod presence_snapshot;
@@ -94,6 +118,8 @@ mod room;
 mod room_access;
 mod room_directory;
 mod room_directory_error;
+mod room_favorite;
+mod room_favorite_error;
 mod room_history_error;
 mod room_history_page;
 mod room_history_request;
@@ -118,6 +144,7 @@ mod send_text_error;
 mod session_restore_error;
 mod session_restorer;
 mod session_sign_out;
+mod sidebar_destination;
 mod sign_in_attempt;
 mod sign_in_capabilities;
 mod sign_in_provider;
@@ -128,7 +155,9 @@ mod sso_sign_in_error;
 mod sso_sign_in_outcome;
 mod typing_notice_error;
 mod verification_emoji;
+mod working_days;
 mod working_hours;
+mod working_time_range;
 mod workspace_snapshot;
 mod workspace_thumbnail;
 
@@ -174,6 +203,8 @@ pub use device_verifier::{
 pub use direct_chat_error::DirectChatError;
 pub use display_label::member_label;
 pub use display_name_edit::DisplayNameEdit;
+pub use dock_alert_preferences::DockAlertPreferences;
+pub use dock_bounce::DockBounce;
 pub use download_attachment_error::DownloadAttachmentError;
 pub use draft_storage_error::DraftStorageError;
 pub use edit_message_error::EditMessageError;
@@ -200,19 +231,25 @@ pub use member_avatar::MemberAvatar;
 pub use member_avatars::MemberAvatars;
 pub use mention_target::MentionTarget;
 pub use message::Message;
+pub use message_alert::MessageAlert;
 pub use message_alert_backend::{
     MessageAlertBackend, MessageAlertFuture, MessageAlertPreferencesRead,
-    PRIVATE_MESSAGE_ALERT_TITLE,
 };
 pub use message_alert_change::MessageAlertChange;
+pub use message_alert_kind::MessageAlertKind;
 pub use message_alert_permission::MessageAlertPermission;
 pub use message_alert_preferences::MessageAlertPreferences;
 pub use message_alert_read_error::MessageAlertReadError;
 pub use message_alert_schedule_field::MessageAlertScheduleField;
+pub use message_alert_scope::MessageAlertScope;
+pub use message_alert_sound::MessageAlertSound;
 pub use message_edit::MessageEdit;
 pub use message_mention::MessageMention;
 pub use message_reaction::MessageReaction;
 pub use message_timestamp::MessageTimestamp;
+pub use navigation_preference_store::{NavigationPreferenceFuture, NavigationPreferenceStore};
+pub use navigation_preferences::NavigationPreferences;
+pub use notification_dock::NotificationDock;
 pub use outgoing_attachment::{ATTACHMENT_BUFFER_LIMIT, OutgoingAttachment};
 pub use outgoing_message_edit::OutgoingMessageEdit;
 pub use outgoing_message_redaction::OutgoingMessageRedaction;
@@ -221,6 +258,7 @@ pub use outgoing_text::OutgoingText;
 pub use password_authenticator::{PasswordAuthenticator, PasswordSignInFuture};
 pub use password_sign_in_error::PasswordSignInError;
 pub use password_sign_in_request::PasswordSignInRequest;
+pub use pinned_message_error::PinnedMessageError;
 pub use presence_availability::PresenceAvailability;
 pub use presence_error::PresenceError;
 pub use presence_snapshot::PresenceSnapshot;
@@ -237,13 +275,15 @@ pub use retained_matrix_account::RetainedMatrixAccount;
 pub use room::Room;
 pub use room_access::{
     ChannelCreationFuture, ChannelJoinFuture, DirectChatFuture, DownloadAttachmentFuture,
-    EditMessageFuture, GroupCreationFuture, InvitationFuture, MarkRoomReadFuture, ReactionFuture,
-    RedactMessageFuture, RoomAccess, RoomDirectoryFuture, RoomHistoryFuture,
-    RoomMentionTargetsFuture, RoomSyncFuture, SendAttachmentFuture, SendTextFuture,
-    TypingNoticeFuture,
+    EditMessageFuture, GroupCreationFuture, InvitationFuture, MarkRoomReadFuture, PinnedMessages,
+    PinnedMessagesFuture, ReactionFuture, RedactMessageFuture, RoomAccess, RoomDirectoryFuture,
+    RoomFavoriteFuture, RoomHistoryFuture, RoomMentionTargetsFuture, RoomSyncFuture,
+    SendAttachmentFuture, SendTextFuture, TypingNoticeFuture,
 };
 pub use room_directory::RoomDirectory;
 pub use room_directory_error::RoomDirectoryError;
+pub use room_favorite::RoomFavorite;
+pub use room_favorite_error::RoomFavoriteError;
 pub use room_history_error::RoomHistoryError;
 pub use room_history_page::RoomHistoryPage;
 pub use room_history_request::RoomHistoryRequest;
@@ -268,6 +308,7 @@ pub use send_text_error::SendTextError;
 pub use session_restore_error::SessionRestoreError;
 pub use session_restorer::{SessionRestoreFuture, SessionRestorer};
 pub use session_sign_out::{SessionSignOut, SignOutFuture};
+pub use sidebar_destination::SidebarDestination;
 pub use sign_in_attempt::SignInAttempt;
 pub use sign_in_capabilities::SignInCapabilities;
 pub use sign_in_provider::SignInProvider;
@@ -278,6 +319,8 @@ pub use sso_sign_in_error::SsoSignInError;
 pub use sso_sign_in_outcome::{CancelSsoRedirect, SsoSignInOutcome};
 pub use typing_notice_error::TypingNoticeError;
 pub use verification_emoji::VerificationEmoji;
+pub use working_days::WorkingDays;
 pub use working_hours::WorkingHours;
+pub use working_time_range::WorkingTimeRange;
 pub use workspace_snapshot::WorkspaceSnapshot;
 pub use workspace_thumbnail::WorkspaceThumbnail;

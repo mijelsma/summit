@@ -5,18 +5,25 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
-        input::{Input, InputState},
+        input::InputState,
     },
     div,
     prelude::*,
     px, rgb,
 };
-use matrix_workspace_core::{AuthenticatedAccount, MessageAlertChange, WorkingHours};
+use matrix_workspace_core::{
+    AuthenticatedAccount, MessageAlertChange, WorkingDays, WorkingHours, WorkingTimeRange,
+};
 
-use super::{WorkspaceConnection, notification_menu::minutes_from_now};
-use crate::design::tokens::{color, space, typography};
+use super::{
+    WorkspaceConnection, notification_menu::minutes_from_now,
+    working_hours_control::WorkingHoursSlot,
+};
+use crate::design::{
+    components::preference_form::{labelled_input, parse_duration_minutes},
+    tokens::{color, space, typography},
+};
 
-const MAX_CUSTOM_MINUTES: u32 = 7 * 24 * 60;
 const PAUSE_CONFLICT: &str =
     "Notifications are already paused. Resume them from your profile menu to set a new duration.";
 const DISCARD_PAUSE: &str = "Discard the unsaved pause in the Notifications menu.";
@@ -26,6 +33,8 @@ enum ScheduleInputs {
     Hours {
         start: Entity<InputState>,
         end: Entity<InputState>,
+        slot: WorkingHoursSlot,
+        original: Option<WorkingHours>,
     },
 }
 
@@ -39,33 +48,44 @@ impl ScheduleInputs {
 
     fn change(
         &self,
+        current: Option<WorkingHours>,
         cx: &Context<NotificationScheduleDialog>,
     ) -> Result<MessageAlertChange, &'static str> {
         match self {
             Self::Minutes(input) => {
-                let duration = input.read(cx).value().trim().parse::<u32>().ok();
-                let minutes = duration
-                    .filter(|minutes| (1..=MAX_CUSTOM_MINUTES).contains(minutes))
-                    .ok_or("Enter a duration between 1 and 10,080 minutes.")?;
+                let minutes = parse_duration_minutes(&input.read(cx).value())?;
                 let now = Local::now();
                 Ok(MessageAlertChange::PauseUntil {
                     requested_at: now.timestamp(),
                     deadline: minutes_from_now(now, minutes),
                 })
             }
-            Self::Hours { start, end } => {
+            Self::Hours {
+                start,
+                end,
+                slot,
+                original,
+            } => {
+                if current != *original {
+                    return Err("Your working hours changed. Reopen this editor to update them.");
+                }
                 let start = start.read(cx).value();
                 let end = end.read(cx).value();
-                if start.trim().is_empty() && end.trim().is_empty() {
-                    return Ok(MessageAlertChange::WorkingHours(None));
-                }
-                let hours = parse_minute(start.trim())
-                    .zip(parse_minute(end.trim()))
-                    .and_then(|(start, end)| WorkingHours::new(start, end))
-                    .ok_or(
-                        "Enter two different times in 24-hour format, such as 09:00 and 17:30.",
-                    )?;
-                Ok(MessageAlertChange::WorkingHours(Some(hours)))
+                let range = if start.trim().is_empty() && end.trim().is_empty() {
+                    None
+                } else {
+                    Some(
+                        parse_minute(start.trim())
+                            .zip(parse_minute(end.trim()))
+                            .and_then(|(start, end)| WorkingTimeRange::new(start, end))
+                            .ok_or(
+                                "Enter two different times in 24-hour format, such as 09:00 and 17:30.",
+                            )?,
+                    )
+                };
+                Ok(MessageAlertChange::WorkingHours(
+                    slot.replace(current, range),
+                ))
             }
         }
     }
@@ -86,7 +106,7 @@ impl WorkspaceConnection {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.can_pause_message_alerts() {
+        if self.can_pause_message_alerts() && !window.has_active_dialog(cx) {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("90"));
             self.open_notification_schedule(
                 ScheduleInputs::Minutes(input),
@@ -102,25 +122,59 @@ impl WorkspaceConnection {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_edit_working_hours() {
-            return;
-        }
         let Some(preferences) = self.message_alert_preferences() else {
             return;
         };
+        let days = match preferences.working_hours {
+            Some(WorkingHours::Custom(_)) => return,
+            Some(WorkingHours::Repeating { days, .. }) => days,
+            None => WorkingDays::EveryDay,
+        };
+        self.open_exact_working_hours(
+            WorkingHoursSlot::Repeating(days),
+            preferences.working_hours,
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn open_exact_working_hours(
+        &self,
+        slot: WorkingHoursSlot,
+        original: Option<WorkingHours>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_edit_working_hours()
+            || self
+                .message_alert_preferences()
+                .map(|preferences| preferences.working_hours)
+                != Some(original)
+        {
+            return;
+        }
         let start = cx.new(|cx| InputState::new(window, cx).placeholder("09:00"));
         let end = cx.new(|cx| InputState::new(window, cx).placeholder("17:30"));
-        if let Some(hours) = preferences.working_hours {
+        if let Some(range) = slot.range(original) {
             start.update(cx, |input, cx| {
-                input.set_value(format_minute(hours.start()), window, cx)
+                input.set_value(format_minute(range.start()), window, cx)
             });
             end.update(cx, |input, cx| {
-                input.set_value(format_minute(hours.end()), window, cx)
+                input.set_value(format_minute(range.end()), window, cx)
             });
         }
+        let title = slot.weekday().map_or_else(
+            || "Working hours".into(),
+            |day| SharedString::from(format!("{day} working hours")),
+        );
         self.open_notification_schedule(
-            ScheduleInputs::Hours { start, end },
-            "Working hours",
+            ScheduleInputs::Hours {
+                start,
+                end,
+                slot,
+                original,
+            },
+            title,
             window,
             cx,
         );
@@ -129,16 +183,14 @@ impl WorkspaceConnection {
     fn open_notification_schedule(
         &self,
         inputs: ScheduleInputs,
-        title: &'static str,
+        title: impl Into<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(account) = self.managed_account().cloned() else {
             return;
         };
-        if window.has_active_dialog(cx) {
-            return;
-        }
+        let title = title.into();
         let focus = inputs.first().read(cx).focus_handle(cx);
         let connection = cx.entity();
         let form = cx.new(|cx| {
@@ -181,7 +233,7 @@ impl WorkspaceConnection {
             let confirm = form.clone();
             let cancel = form.clone();
             dialog
-                .title(title)
+                .title(title.clone())
                 .overlay_closable(false)
                 .on_cancel(move |_, _, cx| !cancel.read(cx).pending)
                 .max_w(window.viewport_size().width - px(space::XL))
@@ -204,7 +256,12 @@ impl NotificationScheduleDialog {
         let change = match state.failed_message_alert_change() {
             Some(_) if state.discardable_pause().is_some() => Err(DISCARD_PAUSE),
             Some(change) => Ok(change),
-            None => self.inputs.change(cx),
+            None => self.inputs.change(
+                state
+                    .message_alert_preferences()
+                    .and_then(|preferences| preferences.working_hours),
+                cx,
+            ),
         };
         match change {
             Ok(change) => {
@@ -232,13 +289,17 @@ impl Render for NotificationScheduleDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = color::for_dark_mode(cx.theme().is_dark());
         let (fields, submit): (AnyElement, _) = match &self.inputs {
-            ScheduleInputs::Minutes(input) => (field("Duration in minutes", input).into_any_element(), "Pause"),
-            ScheduleInputs::Hours { start, end } => (
+            ScheduleInputs::Minutes(input) => (labelled_input("Duration in minutes", input).into_any_element(), "Pause"),
+            ScheduleInputs::Hours { start, end, slot, .. } => (
                 div().flex().flex_col().gap(px(space::SM))
-                    .child(field("Start", start))
-                    .child(field("End", end))
+                    .child(labelled_input("Start", start))
+                    .child(labelled_input("End", end))
                     .child(div().text_size(px(typography::META)).text_color(rgb(palette.text_muted))
-                        .child("Applies every day in your local time. Clear both times to remove working hours."))
+                        .child(match slot {
+                            WorkingHoursSlot::Repeating(WorkingDays::EveryDay) => "Applies every day in your local time. Clear both times to remove working hours.",
+                            WorkingHoursSlot::Repeating(WorkingDays::Weekdays) => "Applies to weekdays in your local time. Clear both times to remove working hours.",
+                            WorkingHoursSlot::Day(_) => "Clear both times to set this day to Off.",
+                        }))
                     .into_any_element(),
                 "Save hours",
             ),
@@ -290,15 +351,6 @@ impl Render for NotificationScheduleDialog {
                     ),
             )
     }
-}
-
-fn field(label: &'static str, input: &Entity<InputState>) -> gpui_kit::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(space::XS))
-        .child(label)
-        .child(Input::new(input).aria_label(label).w_full())
 }
 
 fn parse_minute(value: &str) -> Option<u16> {

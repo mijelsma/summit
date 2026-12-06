@@ -10,6 +10,8 @@ use matrix_workspace_core::{PROFILE_PICTURE_EDGE, WorkspaceThumbnail};
 pub(crate) const PREVIEW_DIMENSION_LIMIT: u32 = 2048;
 const PREVIEW_DECODER_LIMIT: u64 = 32 * 1024 * 1024;
 const MAX_GIF_FRAMES: usize = 120;
+const INLINE_ANIMATION_EDGE: u32 = 192;
+const INLINE_ANIMATION_BYTES: u64 = 8 * 1024 * 1024;
 const MIN_GIF_FRAME_DELAY: Duration = Duration::from_millis(20);
 
 #[derive(Debug)]
@@ -101,44 +103,88 @@ impl AttachmentImage {
             });
         }
 
-        let mut decoder = GifDecoder::new(reader.into_inner()).map_err(decode_error)?;
-        if decoder.total_bytes() == 0 {
-            return Err(RasterImageError::Invalid);
-        }
-        decoder.set_limits(preview_limits()).map_err(decode_error)?;
+        let decoder = gif_decoder(reader)?;
         match self {
-            Self::Thumbnail => {
-                let first = decoder
-                    .into_frames()
-                    .next()
-                    .ok_or(RasterImageError::Invalid)?
-                    .map_err(decode_error)?;
-                Ok(render_thumbnail(first.into_buffer().into()))
-            }
-            Self::Preview => render_animation(decoder),
+            Self::Thumbnail => render_animation(decoder, true),
+            Self::Preview => render_animation(decoder, false),
         }
     }
 }
 
-fn render_animation(
+pub(crate) fn validate_gif(bytes: &[u8]) -> Result<(), RasterImageError> {
+    let reader = raster_reader(bytes)?;
+    if reader.format() != Some(ImageFormat::Gif) {
+        return Err(RasterImageError::Unsupported);
+    }
+    let mut frames = bounded_gif_frames(gif_decoder(reader)?, false)?;
+    frames.next().ok_or(RasterImageError::Invalid)??;
+    for frame in frames {
+        frame?;
+    }
+    Ok(())
+}
+
+fn gif_decoder(
+    reader: ImageReader<Cursor<&[u8]>>,
+) -> Result<GifDecoder<Cursor<&[u8]>>, RasterImageError> {
+    let mut decoder = GifDecoder::new(reader.into_inner()).map_err(decode_error)?;
+    if decoder.total_bytes() == 0 {
+        return Err(RasterImageError::Invalid);
+    }
+    decoder.set_limits(preview_limits()).map_err(decode_error)?;
+    Ok(decoder)
+}
+
+fn bounded_gif_frames(
     decoder: GifDecoder<Cursor<&[u8]>>,
-) -> Result<Arc<RenderImage>, RasterImageError> {
+    inline: bool,
+) -> Result<impl Iterator<Item = Result<Frame, RasterImageError>> + '_, RasterImageError> {
     // GIF frames are composited onto the full canvas. Bound retained decoded
     // pixels separately from the decoder's transient allocation limit.
-    let frame_limit =
-        (PREVIEW_DECODER_LIMIT / decoder.total_bytes()).min(MAX_GIF_FRAMES as u64) as usize;
+    let canvas_bytes = decoder.total_bytes();
+    let mut frame_limit = (PREVIEW_DECODER_LIMIT / canvas_bytes).min(MAX_GIF_FRAMES as u64);
+    if inline {
+        let max_scaled_bytes = u64::from(INLINE_ANIMATION_EDGE).pow(2) * 4;
+        let retained_limit = INLINE_ANIMATION_BYTES / canvas_bytes.min(max_scaled_bytes);
+        frame_limit = frame_limit.min(retained_limit);
+    }
+    let frame_limit = frame_limit as usize;
+    if frame_limit == 0 {
+        return Err(RasterImageError::TooLarge);
+    }
+    // Explicit previews and validation check for an over-limit animation.
+    // Inline playback stops before asking the decoder for another frame.
+    Ok(decoder
+        .into_frames()
+        .take(frame_limit + usize::from(!inline))
+        .enumerate()
+        .map(move |(index, frame)| {
+            if index == frame_limit {
+                Err(RasterImageError::TooLarge)
+            } else {
+                frame.map_err(decode_error)
+            }
+        }))
+}
+
+fn render_animation(
+    decoder: GifDecoder<Cursor<&[u8]>>,
+    inline: bool,
+) -> Result<Arc<RenderImage>, RasterImageError> {
     let mut animation = Vec::new();
-    for frame in decoder.into_frames() {
-        if animation.len() >= frame_limit {
-            return Err(RasterImageError::TooLarge);
-        }
-        let frame = frame.map_err(decode_error)?;
+    for frame in bounded_gif_frames(decoder, inline)? {
+        let frame = frame?;
         let delay = if Duration::from(frame.delay()) < MIN_GIF_FRAME_DELAY {
             Delay::from_saturating_duration(MIN_GIF_FRAME_DELAY)
         } else {
             frame.delay()
         };
         let mut buffer = frame.into_buffer();
+        if inline && buffer.width().max(buffer.height()) > INLINE_ANIMATION_EDGE {
+            buffer = DynamicImage::ImageRgba8(buffer)
+                .thumbnail(INLINE_ANIMATION_EDGE, INLINE_ANIMATION_EDGE)
+                .into_rgba8();
+        }
         swap_red_and_blue(&mut buffer);
         animation.push(Frame::from_parts(buffer, 0, 0, delay));
     }
@@ -250,11 +296,11 @@ mod tests {
     }
 
     #[test]
-    fn animates_gifs_only_in_expanded_attachment_previews() {
+    fn animates_gifs_in_thumbnails_and_expanded_previews() {
         let bytes = gif(3, 2, 2);
         let thumbnail = AttachmentImage::Thumbnail.decode(&bytes).unwrap();
         let preview = AttachmentImage::Preview.decode(&bytes).unwrap();
-        assert_eq!(thumbnail.frame_count(), 1);
+        assert_eq!(thumbnail.frame_count(), 2);
         assert_eq!(preview.frame_count(), 2);
         assert_eq!(thumbnail.size(0), preview.size(0));
         assert_eq!(&thumbnail.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255]);
@@ -278,11 +324,24 @@ mod tests {
             ));
         }
         let many = gif(2, 2, MAX_GIF_FRAMES + 1);
-        assert!(AttachmentImage::Thumbnail.decode(&many).is_ok());
+        assert_eq!(
+            AttachmentImage::Thumbnail
+                .decode(&many)
+                .unwrap()
+                .frame_count(),
+            MAX_GIF_FRAMES
+        );
         assert!(matches!(
             AttachmentImage::Preview.decode(&many),
             Err(RasterImageError::TooLarge)
         ));
+        assert!(matches!(
+            validate_gif(&many),
+            Err(RasterImageError::TooLarge)
+        ));
+        let mut truncated = gif(8, 8, 2);
+        truncated.truncate(truncated.len() - 6);
+        assert!(validate_gif(&truncated).is_err());
         let dense = gif(1200, 1200, 6);
         assert!(matches!(
             AttachmentImage::Preview.decode(&dense),

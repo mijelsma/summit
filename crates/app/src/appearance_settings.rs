@@ -1,15 +1,20 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    Anchor, Context, IntoElement, Render, Subscription, Task, Window,
-    component::{
-        button::Button,
-        menu::{DropdownMenu as _, PopupMenuItem},
-    },
+    Context, FontWeight, IntoElement, Render, Role, Subscription, Task, TestSupportExt as _,
+    Window,
+    assets::IconName,
+    component::{ActiveTheme as _, Selectable as _, button::Button},
+    div,
+    prelude::*,
+    px, rgb,
 };
 use matrix_workspace_core::{AppearancePreference, AppearancePreferenceStore};
 
-use crate::design::{apply_appearance, observe_system_theme};
+use crate::design::{
+    apply_appearance, observe_system_theme,
+    tokens::{color, dimension, radius, space, typography},
+};
 
 pub(crate) struct AppearanceSettings {
     preference: AppearancePreference,
@@ -77,46 +82,75 @@ impl AppearanceSettings {
 
 impl Render for AppearanceSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = self.preference;
-        let pending = self.pending.is_some();
-        let settings = cx.weak_entity();
-        Button::new("workspace-appearance")
-            .compact()
-            .label(if self.save_failed {
-                format!("{} · Not saved", label(selected))
-            } else {
-                label(selected).to_owned()
-            })
-            .accessibility_label(if self.save_failed {
-                format!("Appearance: {}. Could not save preference", label(selected))
-            } else {
-                format!("Appearance: {}", label(selected))
-            })
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                AppearancePreference::OPTIONS.into_iter().fold(
-                    menu.accessibility_label("Appearance"),
-                    |menu, option| {
-                        let settings = settings.clone();
-                        menu.item(
-                            PopupMenuItem::new(label(option))
-                                .checked(option == selected)
-                                .disabled(pending)
-                                .on_click(move |_, window, cx| {
-                                    let _ = settings.update(cx, |settings, cx| {
-                                        settings.select(option, window, cx);
-                                    });
-                                }),
-                        )
-                    },
-                )
-            })
-    }
-}
-
-fn label(preference: AppearancePreference) -> &'static str {
-    match preference {
-        AppearancePreference::System => "System",
-        AppearancePreference::Light => "Light",
-        AppearancePreference::Dark => "Dark",
+        let palette = color::for_dark_mode(cx.theme().is_dark());
+        div()
+            .id("workspace-appearance")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap(px(space::SM))
+            .child(
+                div().grid().grid_cols(3).gap(px(space::SM)).children(
+                    [
+                        (
+                            AppearancePreference::Light,
+                            "appearance-light",
+                            "Light",
+                            IconName::Sun,
+                        ),
+                        (
+                            AppearancePreference::Dark,
+                            "appearance-dark",
+                            "Dark",
+                            IconName::Moon,
+                        ),
+                        (
+                            AppearancePreference::System,
+                            "appearance-system",
+                            "System",
+                            IconName::Laptop,
+                        ),
+                    ]
+                    .map(|(option, id, label, icon)| {
+                        let selected = self.preference == option;
+                        Button::new(id)
+                            .outline()
+                            .w_full()
+                            .min_w_0()
+                            .h(px(dimension::PREFERENCES_COLOR_MODE_HEIGHT))
+                            .rounded(px(radius::MD))
+                            .px(px(space::SM))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .bg(rgb(if selected {
+                                palette.surface_subtle
+                            } else {
+                                palette.surface
+                            }))
+                            .border_color(rgb(if selected {
+                                palette.accent
+                            } else {
+                                palette.control_border
+                            }))
+                            .text_color(rgb(palette.text))
+                            .when(selected, |button| button.border_2())
+                            .icon(icon)
+                            .label(label)
+                            .selected(selected)
+                            .toggled(selected)
+                            .on_click(cx.listener(move |settings, _, window, cx| {
+                                settings.select(option, window, cx);
+                            }))
+                    }),
+                ),
+            )
+            .children(self.save_failed.then(|| {
+                div()
+                    .id("appearance-save-failed")
+                    .test_support()
+                    .role(Role::Status)
+                    .text_size(px(typography::META))
+                    .text_color(rgb(palette.danger))
+                    .child("Could not save your appearance. Select a color mode to retry.")
+            }))
     }
 }
