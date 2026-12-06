@@ -24,6 +24,8 @@ mod native_preference_file;
 mod native_runtime;
 #[cfg(any(target_family = "wasm", target_os = "macos"))]
 mod notification_sound_assets;
+#[cfg(any(test, target_family = "wasm", target_os = "macos"))]
+mod pending_notification_pauses;
 mod workspace_assets;
 #[cfg_attr(target_family = "wasm", path = "browser_workspace_preferences.rs")]
 #[cfg_attr(not(target_family = "wasm"), path = "native_workspace_preferences.rs")]

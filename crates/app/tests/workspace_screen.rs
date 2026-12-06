@@ -46,20 +46,21 @@ use matrix_workspace_core::{
     MessageAlertScheduleField, MessageEdit, MessageMention, MessagePermalinkFuture,
     MessageReaction, NotificationDock, OutgoingAttachment, OutgoingMessageEdit,
     OutgoingMessageRedaction, OutgoingReaction, OutgoingText, PasswordAuthenticator,
-    PasswordSignInError, PasswordSignInFuture, PinChangeFuture, PinnedMessagesFuture, ProfileError,
-    ProfilePicture, ProfilePictureEdit, ReactionError, ReactionFuture, RedactMessageError,
-    RedactMessageFuture, RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture,
-    Room, RoomAccess, RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture,
-    RoomHistoryError, RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation,
-    RoomMentionTargets, RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture,
-    RoomNotificationMode, RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate,
-    RoomSyncBatch, RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate,
-    RoomTypingUpdate, SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture,
-    SavedAccountsFuture, SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture,
-    SessionRestoreError, SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt,
-    SignInCapabilities, SignInProvider, SignOutError, SignOutFuture, SignOutOutcome,
-    SsoAuthenticator, SsoSignInError, SsoSignInFuture, SsoSignInOutcome,
-    StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji, WorkspaceSnapshot,
+    PasswordSignInError, PasswordSignInFuture, PendingNotificationPause, PinChangeFuture,
+    PinnedMessagesFuture, ProfileError, ProfilePicture, ProfilePictureEdit, ReactionError,
+    ReactionFuture, RedactMessageError, RedactMessageFuture, RemoteSignOutStatus,
+    RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess, RoomDirectory,
+    RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError,
+    RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
+    RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
+    RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
+    RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate,
+    SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture, SavedAccountsFuture,
+    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, SessionRestoreError,
+    SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt, SignInCapabilities,
+    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInError,
+    SsoSignInFuture, SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture,
+    VerificationEmoji, WorkspaceSnapshot,
 };
 
 #[path = "workspace_screen/favorites.rs"]
@@ -7529,6 +7530,7 @@ struct FixtureMessageAlerts {
     permission: Rc<Cell<MessageAlertPermission>>,
     refreshed_permission: Cell<Option<MessageAlertPermission>>,
     preferences: RefCell<HashMap<AuthenticatedAccount, MessageAlertPreferences>>,
+    pending_pauses: RefCell<HashMap<AuthenticatedAccount, Vec<PendingNotificationPause>>>,
     damaged: RefCell<HashMap<AuthenticatedAccount, InvalidMessageAlertSchedule>>,
     deferred_pause_save: RefCell<Option<MessageAlertFuture<bool>>>,
     fail_next_save: Cell<bool>,
@@ -7577,6 +7579,43 @@ impl MessageAlertBackend for FixtureMessageAlerts {
         } else {
             self.read_preferences(account)
         }
+    }
+
+    fn record_pending_pause(
+        &self,
+        account: AuthenticatedAccount,
+        pause: PendingNotificationPause,
+    ) -> MessageAlertFuture<bool> {
+        let mut pending = self.pending_pauses.borrow_mut();
+        let for_account = pending.entry(account).or_default();
+        if !for_account.contains(&pause) {
+            for_account.push(pause);
+        }
+        Box::pin(async { true })
+    }
+
+    fn load_pending_pauses(
+        &self,
+        account: AuthenticatedAccount,
+    ) -> MessageAlertFuture<Result<Vec<PendingNotificationPause>, MessageAlertReadError>> {
+        let pending = self
+            .pending_pauses
+            .borrow()
+            .get(&account)
+            .cloned()
+            .unwrap_or_default();
+        Box::pin(async move { Ok(pending) })
+    }
+
+    fn clear_pending_pauses(
+        &self,
+        account: AuthenticatedAccount,
+        pauses: Vec<PendingNotificationPause>,
+    ) -> MessageAlertFuture<bool> {
+        if let Some(pending) = self.pending_pauses.borrow_mut().get_mut(&account) {
+            pending.retain(|pause| !pauses.contains(pause));
+        }
+        Box::pin(async { true })
     }
 
     fn repair_schedule(
@@ -7699,6 +7738,7 @@ impl FixtureMessageAlerts {
         Self {
             permission: Rc::new(Cell::new(permission)),
             refreshed_permission: Cell::new(None),
+            pending_pauses: RefCell::default(),
             preferences: RefCell::default(),
             damaged: RefCell::default(),
             deferred_pause_save: RefCell::default(),
@@ -8026,6 +8066,10 @@ fn interrupted_notification_pause_is_visible_after_switching_workspaces(cx: &mut
             Some("Discard unconfirmed pause")
         );
         window.click("toggle-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_ne!(
             window.find("toggle-message-alerts").label(),
@@ -8038,6 +8082,96 @@ fn interrupted_notification_pause_is_visible_after_switching_workspaces(cx: &mut
         Some(newer)
     );
     assert_eq!(backend.preferences.borrow()[&second], preferences);
+}
+
+#[gpui_kit::test]
+fn an_interrupted_pause_survives_recreating_the_workspace(cx: &mut TestAppContext) {
+    let account = authenticated_account();
+    let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    let original = MessageAlertPreferences {
+        enabled: true,
+        ..Default::default()
+    };
+    backend
+        .preferences
+        .borrow_mut()
+        .insert(account.clone(), original);
+    backend
+        .deferred_pause_save
+        .replace(Some(Box::pin(pending())));
+    let open = |cx: &mut TestAppContext| {
+        let rooms =
+            room_requests(
+                [Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture],
+            );
+        open_restored_workspace_with_services(cx, rooms, |services| {
+            services.with_message_alerts(backend.clone())
+        })
+    };
+    let first = open(cx);
+    cx.run_until_parked();
+    cx.update_window(first, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        choose_alert_menu("On", "30 minutes", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(backend.deferred_pause_save.borrow().is_none());
+    let original_request = backend.pending_pauses.borrow()[&account][0].clone();
+    assert_eq!(backend.preferences.borrow()[&account], original);
+    cx.update_window(first, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+
+    // Another writer may successfully store a different pause after the interruption.
+    let newer = original_request.deadline() + 1800;
+    backend
+        .preferences
+        .borrow_mut()
+        .get_mut(&account)
+        .unwrap()
+        .paused_until = Some(newer);
+    let restored = open(cx);
+    cx.run_until_parked();
+    cx.update_window(restored, |_, window, cx| {
+        window.render_frame(cx);
+        open_notification_preferences(window, cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("toggle-message-alerts").label(),
+            Some("Discard unconfirmed pause")
+        );
+        window.click("toggle-message-alerts", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(backend.pending_pauses.borrow()[&account].is_empty());
+    assert_eq!(
+        backend.preferences.borrow()[&account].paused_until,
+        Some(newer)
+    );
+
+    // An exact stored deadline is evidence of a committed pause after restart.
+    backend
+        .pending_pauses
+        .borrow_mut()
+        .insert(account.clone(), vec![original_request.clone()]);
+    backend
+        .preferences
+        .borrow_mut()
+        .get_mut(&account)
+        .unwrap()
+        .paused_until = Some(original_request.deadline());
+    let confirmed = open(cx);
+    cx.run_until_parked();
+    cx.update_window(confirmed, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        window.find_by_label("Notifications · Paused");
+    })
+    .unwrap();
+    assert!(backend.pending_pauses.borrow()[&account].is_empty());
 }
 
 #[gpui_kit::test]

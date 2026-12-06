@@ -12,7 +12,8 @@ use mac_usernotifications::{
 use matrix_workspace_core::{
     AuthenticatedAccount, CallRingtone, MessageAlert, MessageAlertBackend, MessageAlertChange,
     MessageAlertFuture, MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, MessageAlertSound, NotificationDock, RingtonePlayback, SummitSound,
+    MessageAlertScheduleField, MessageAlertSound, NotificationDock, PendingNotificationPause,
+    RingtonePlayback, SummitSound,
 };
 use matrix_workspace_matrix::account_storage_key;
 use objc2::{AnyThread as _, rc::Retained};
@@ -28,6 +29,7 @@ use crate::{
     message_alert_preferences,
     native_preference_file::{preferences_directory, write_value},
     notification_sound_assets::NotificationSoundAsset,
+    pending_notification_pauses,
 };
 
 pub(crate) struct MacMessageAlerts {
@@ -47,6 +49,13 @@ impl MacMessageAlerts {
             dock: MacNotificationDock::new(),
             local_sound: RefCell::default(),
         }
+    }
+
+    fn pending_pause_directory(&self, account: &AuthenticatedAccount) -> Option<PathBuf> {
+        let key = account_storage_key(account.homeserver(), account.user_id());
+        self.directory
+            .as_ref()
+            .map(|directory| directory.join(format!("{key}.pending-pauses")))
     }
 
     fn query(&self, request: bool) -> MessageAlertFuture<MessageAlertPermission> {
@@ -118,6 +127,76 @@ impl MessageAlertBackend for MacMessageAlerts {
                     return save();
                 }
                 with_preference_write(&directory, &key, save)
+            })
+        }))
+    }
+
+    fn record_pending_pause(
+        &self,
+        account: AuthenticatedAccount,
+        pause: PendingNotificationPause,
+    ) -> MessageAlertFuture<bool> {
+        let directory = self.pending_pause_directory(&account);
+        Box::pin(self.executor.spawn(async move {
+            directory.is_some_and(|directory| {
+                write_value(
+                    &directory.join(pause.id()),
+                    &pending_notification_pauses::encode(&pause),
+                )
+                .is_ok()
+            })
+        }))
+    }
+
+    fn load_pending_pauses(
+        &self,
+        account: AuthenticatedAccount,
+    ) -> MessageAlertFuture<Result<Vec<PendingNotificationPause>, MessageAlertReadError>> {
+        let directory = self.pending_pause_directory(&account);
+        Box::pin(self.executor.spawn(async move {
+            let directory = directory.ok_or(MessageAlertReadError::Unavailable)?;
+            let entries = match fs::read_dir(directory) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+                Err(_) => return Err(MessageAlertReadError::Unavailable),
+            };
+            let mut pauses = Vec::new();
+            for entry in entries {
+                let entry = entry.map_err(|_| MessageAlertReadError::Unavailable)?;
+                let name = entry.file_name();
+                let Some(id) = name.to_str().filter(|name| !name.starts_with('.')) else {
+                    continue;
+                };
+                if let Some(value) = crate::native_preference_file::read_bounded_value(
+                    &entry.path(),
+                    pending_notification_pauses::MAX_RECORD_BYTES,
+                )
+                .map_err(|_| MessageAlertReadError::Unavailable)?
+                {
+                    pauses.push(
+                        pending_notification_pauses::decode(id, &value)
+                            .ok_or(MessageAlertReadError::Unavailable)?,
+                    );
+                }
+            }
+            Ok(pauses)
+        }))
+    }
+
+    fn clear_pending_pauses(
+        &self,
+        account: AuthenticatedAccount,
+        pauses: Vec<PendingNotificationPause>,
+    ) -> MessageAlertFuture<bool> {
+        let directory = self.pending_pause_directory(&account);
+        Box::pin(self.executor.spawn(async move {
+            directory.is_some_and(|directory| {
+                pauses
+                    .into_iter()
+                    .all(|pause| match fs::remove_file(directory.join(pause.id())) {
+                        Ok(()) => true,
+                        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+                    })
             })
         }))
     }
@@ -325,6 +404,87 @@ mod tests {
             message_alert_preferences::load(read).unwrap().paused_until,
             Some(1_800_000_000)
         );
+    }
+
+    #[gpui_kit::test]
+    fn native_pause_intent_survives_a_lock_failure_and_a_new_backend(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let account =
+            AuthenticatedAccount::new("@local:example.org".into(), "https://example.org".into());
+        let change = MessageAlertChange::PauseUntil {
+            requested_at: 100,
+            deadline: 200,
+        };
+        let pause = PendingNotificationPause::from_change(change).unwrap();
+        let key = account_storage_key(account.homeserver(), account.user_id());
+        let lock = directory.path().join(format!("{key}.lock"));
+        fs::create_dir(lock).unwrap();
+        let stored_schedule = directory.path().join(format!("{key}.pause"));
+        write_value(&stored_schedule, "300").unwrap();
+        let completed = Rc::new(Cell::new(false));
+        cx.update(|cx| {
+            let backend = || MacMessageAlerts {
+                executor: cx.background_executor().clone(),
+                directory: Some(directory.path().to_path_buf()),
+                permission: Rc::new(Cell::new((0, MessageAlertPermission::Granted))),
+                dock: None,
+                local_sound: RefCell::default(),
+            };
+            let first = backend();
+            let restarted = backend();
+            let completed = completed.clone();
+            cx.spawn(async move |_| {
+                assert!(
+                    first
+                        .record_pending_pause(account.clone(), pause.clone())
+                        .await
+                );
+                assert!(!first.save_preference(account.clone(), change).await);
+                drop(first);
+
+                assert_eq!(
+                    restarted
+                        .load_pending_pauses(account.clone())
+                        .await
+                        .unwrap(),
+                    vec![pause.clone()]
+                );
+                assert_eq!(
+                    restarted
+                        .load_preferences(account.clone())
+                        .await
+                        .unwrap()
+                        .paused_until,
+                    Some(300)
+                );
+                assert!(
+                    restarted
+                        .clear_pending_pauses(account.clone(), vec![pause])
+                        .await
+                );
+                assert!(
+                    restarted
+                        .load_pending_pauses(account.clone())
+                        .await
+                        .unwrap()
+                        .is_empty()
+                );
+                assert_eq!(
+                    restarted
+                        .load_preferences(account)
+                        .await
+                        .unwrap()
+                        .paused_until,
+                    Some(300)
+                );
+                completed.set(true);
+            })
+            .detach();
+        });
+        cx.run_until_parked();
+        assert!(completed.get());
     }
 
     #[test]

@@ -7,7 +7,7 @@ use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
     MessageAlertFuture, MessageAlertKind, MessageAlertPermission, MessageAlertPreferences,
     MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField,
-    MessageAlertSound, NotificationSoundEvent,
+    MessageAlertSound, NotificationSoundEvent, PendingNotificationPause,
 };
 
 use super::WorkspaceConnection;
@@ -48,7 +48,13 @@ impl MessageAlertChangeFailure {
 
 struct MessageAlertOperation {
     _task: Task<()>,
-    pause: Option<MessageAlertChange>,
+    kind: MessageAlertOperationKind,
+}
+
+enum MessageAlertOperationKind {
+    SavePause(MessageAlertChange),
+    ResolveRecordedPauses,
+    Other,
 }
 
 enum MessageAlertWriteOutcome {
@@ -70,6 +76,7 @@ pub(super) struct MessageAlerts {
     operation: Option<MessageAlertOperation>,
     failure: Option<MessageAlertChangeFailure>,
     inactive_pauses: HashMap<AuthenticatedAccount, MessageAlertChangeFailure>,
+    pause_recovery: Result<Vec<PendingNotificationPause>, MessageAlertReadError>,
     example: Option<ExampleAlert>,
     sound_preview: Option<SoundPreview>,
     call_ringing: Option<CallRinging>,
@@ -85,6 +92,7 @@ impl MessageAlerts {
             operation: None,
             failure: None,
             inactive_pauses: HashMap::new(),
+            pause_recovery: Ok(Vec::new()),
             example: None,
             sound_preview: None,
             call_ringing: None,
@@ -93,15 +101,22 @@ impl MessageAlerts {
 
     fn switch_account(&mut self, account: Option<AuthenticatedAccount>) {
         let previous = self.account.take();
+        // A cancelled write may already have reached storage. A cancelled discard
+        // is recovered from the journal, which shows whether its record still exists.
+        let operation = self.operation.take().map(|operation| operation.kind);
         let previous_failure = self.failure.take().filter(|failure| {
-            matches!(
+            !matches!(
+                operation,
+                Some(MessageAlertOperationKind::ResolveRecordedPauses)
+            ) && matches!(
                 failure.change(),
                 Some(MessageAlertChange::PauseUntil { .. })
             )
         });
-        // Drop the former account's task. A write may already have reached
-        // storage, so its outcome must be checked when that account returns.
-        let interrupted = self.operation.take().and_then(|operation| operation.pause);
+        let interrupted = match operation {
+            Some(MessageAlertOperationKind::SavePause(change)) => Some(change),
+            _ => None,
+        };
         if account.is_some()
             && let Some(previous) = previous
             && let Some(failure) = interrupted
@@ -115,6 +130,7 @@ impl MessageAlerts {
             .and_then(|account| self.inactive_pauses.remove(account));
         self.account = account;
         self.preferences = Err(MessageAlertReadError::Unavailable);
+        self.pause_recovery = Ok(Vec::new());
         self.repair_status = None;
         self.example = None;
         self.sound_preview = None;
@@ -133,7 +149,20 @@ impl MessageAlerts {
         }
     }
 
+    fn recover_pending_pause(&mut self) {
+        if self.failed_change().is_none()
+            && let Some(pause) = self.pause_recovery.as_ref().ok().and_then(|pauses| {
+                pauses
+                    .iter()
+                    .max_by_key(|pause| (pause.requested_at(), pause.deadline()))
+            })
+        {
+            self.failure = Some(MessageAlertChangeFailure::InterruptedPause(pause.change()));
+        }
+    }
+
     fn current_read(&self) -> MessageAlertPreferencesRead {
+        self.pause_recovery.as_ref().map_err(|error| *error)?;
         let account = self
             .account
             .as_ref()
@@ -476,17 +505,53 @@ impl WorkspaceConnection {
         expected: MessageAlertChange,
         cx: &mut Context<Self>,
     ) {
-        if self.managed_account() == Some(account)
-            && let Some(alerts) = &mut self.message_alerts
-            && alerts.account.as_ref() == Some(account)
-            && alerts.operation.is_none()
-            && alerts
-                .discardable_pause()
-                .is_some_and(|(change, _)| change == expected)
-        {
+        if self.managed_account() != Some(account) {
+            return;
+        }
+        let Some(alerts) = self.message_alerts.as_mut().filter(|alerts| {
+            alerts.account.as_ref() == Some(account)
+                && alerts.operation.is_none()
+                && alerts
+                    .discardable_pause()
+                    .is_some_and(|(change, _)| change == expected)
+        }) else {
+            return;
+        };
+        let pauses = alerts.pause_recovery.as_ref().cloned().unwrap_or_default();
+        if pauses.is_empty() {
             alerts.failure = None;
             cx.notify();
+            return;
         }
+
+        let account = account.clone();
+        let clear = alerts.backend.clear_pending_pauses(account.clone(), pauses);
+        alerts.repair_status = None;
+        let task = cx.spawn(async move |connection, cx| {
+            let removed = clear.await;
+            let _ = connection.update(cx, |connection, cx| {
+                if let Some(alerts) = connection
+                    .message_alerts
+                    .as_mut()
+                    .filter(|alerts| alerts.account.as_ref() == Some(&account))
+                {
+                    alerts.operation = None;
+                    if removed {
+                        alerts.failure = None;
+                        alerts.pause_recovery = Ok(Vec::new());
+                    } else {
+                        alerts.repair_status =
+                            Some("Could not discard the unsaved pause. Try again.");
+                    }
+                    cx.notify();
+                }
+            });
+        });
+        alerts.operation = Some(MessageAlertOperation {
+            _task: task,
+            kind: MessageAlertOperationKind::ResolveRecordedPauses,
+        });
+        cx.notify();
     }
 
     pub(super) fn can_edit_working_hours(&self) -> bool {
@@ -529,11 +594,26 @@ impl WorkspaceConnection {
         let Some(account) = alerts.account.clone() else {
             return;
         };
-        let load = alerts.backend.load_preferences(account.clone());
-        let refresh_permission = alerts.backend.refresh_permission();
+        let backend = alerts.backend.clone();
+        let refresh_permission = backend.refresh_permission();
         alerts.repair_status = None;
         let task = cx.spawn(async move |connection, cx| {
-            let preferences = load.await;
+            let preferences = backend.load_preferences(account.clone()).await;
+            let mut pending = backend.load_pending_pauses(account.clone()).await;
+            if let (Ok(preferences), Ok(pauses)) = (preferences, &mut pending) {
+                let confirmed: Vec<_> = pauses
+                    .iter()
+                    .filter(|pause| pause.is_confirmed(preferences))
+                    .cloned()
+                    .collect();
+                if !confirmed.is_empty()
+                    && backend
+                        .clear_pending_pauses(account.clone(), confirmed.clone())
+                        .await
+                {
+                    pauses.retain(|pause| !confirmed.contains(pause));
+                }
+            }
             if let Some(permission) = refresh_permission {
                 permission.await;
             }
@@ -544,6 +624,8 @@ impl WorkspaceConnection {
                     .filter(|alerts| alerts.account.as_ref() == Some(&account))
                 {
                     alerts.apply_loaded_preferences(preferences);
+                    alerts.pause_recovery = pending;
+                    alerts.recover_pending_pause();
                     alerts.operation = None;
                     cx.notify();
                 }
@@ -551,7 +633,7 @@ impl WorkspaceConnection {
         });
         alerts.operation = Some(MessageAlertOperation {
             _task: task,
-            pause: None,
+            kind: MessageAlertOperationKind::Other,
         });
         cx.notify();
     }
@@ -624,6 +706,25 @@ impl WorkspaceConnection {
         let permission = matches!(change, MessageAlertChange::Enabled(true))
             .then(|| alerts.backend.request_permission());
         let account = account.clone();
+        let attempt = alerts
+            .pause_recovery
+            .as_ref()
+            .ok()
+            .and_then(|pauses| pauses.iter().find(|pause| pause.change() == change))
+            .cloned()
+            .or_else(|| PendingNotificationPause::from_change(change));
+        let confirmed_pauses = if is_opt_out {
+            alerts.pause_recovery.as_ref().cloned().unwrap_or_default()
+        } else {
+            attempt.iter().cloned().collect()
+        };
+        let kind = if attempt.is_some() {
+            MessageAlertOperationKind::SavePause(change)
+        } else if !confirmed_pauses.is_empty() {
+            MessageAlertOperationKind::ResolveRecordedPauses
+        } else {
+            MessageAlertOperationKind::Other
+        };
         alerts.repair_status = None;
         let task = cx.spawn(async move |connection, cx| {
             let permitted = match permission {
@@ -653,15 +754,33 @@ impl WorkspaceConnection {
                             return Some(Err(MessageAlertWriteOutcome::NotSaved(current)));
                         }
                     }
-                    let backend = alerts.backend.clone();
-                    let write = backend.save_preference(account.clone(), change);
-                    Some(Ok((write, backend)))
+                    Some(Ok(alerts.backend.clone()))
                 })
                 .ok()
                 .flatten();
+            let mut recorded_pause = None;
+            let mut cleared = Vec::new();
             let saved = match save {
-                Some(Ok((write, backend))) => {
-                    let written = write.await;
+                Some(Ok(backend)) => {
+                    let recorded = if let Some(pause) = attempt {
+                        let stored = backend
+                            .record_pending_pause(account.clone(), pause.clone())
+                            .await;
+                        recorded_pause = stored.then_some(pause);
+                        stored
+                    } else {
+                        true
+                    };
+                    let written =
+                        recorded && backend.save_preference(account.clone(), change).await;
+                    if written
+                        && !confirmed_pauses.is_empty()
+                        && backend
+                            .clear_pending_pauses(account.clone(), confirmed_pauses.clone())
+                            .await
+                    {
+                        cleared = confirmed_pauses;
+                    }
                     // The lock protects the persisted change against the latest records.
                     // Refresh the cache from those records, even if the change was refused.
                     let current = backend.load_preferences(account.clone()).await;
@@ -681,10 +800,21 @@ impl WorkspaceConnection {
                     .filter(|alerts| alerts.account.as_ref() == Some(&account))
                 {
                     alerts.operation = None;
+                    if let Ok(pauses) = &mut alerts.pause_recovery
+                        && let Some(pause) = recorded_pause
+                        && !cleared.contains(&pause)
+                        && !pauses.contains(&pause)
+                    {
+                        pauses.push(pause);
+                    }
                     match saved {
                         Some(MessageAlertWriteOutcome::Saved(preferences)) => {
                             alerts.preferences = preferences;
                             alerts.failure = None;
+                            if let Ok(pauses) = &mut alerts.pause_recovery {
+                                pauses.retain(|pause| !cleared.contains(pause));
+                            }
+                            alerts.recover_pending_pause();
                             if matches!(
                                 change,
                                 MessageAlertChange::DockBounce(false)
@@ -696,6 +826,7 @@ impl WorkspaceConnection {
                         Some(MessageAlertWriteOutcome::NotSaved(current)) => {
                             alerts.preferences = current;
                             alerts.failure = Some(alerts.write_failure(change, current));
+                            alerts.recover_pending_pause();
                         }
                         // A refused opt-in leaves the saved policy authoritative.
                         None if !permitted => alerts.failure = None,
@@ -705,10 +836,7 @@ impl WorkspaceConnection {
                 }
             });
         });
-        alerts.operation = Some(MessageAlertOperation {
-            _task: task,
-            pause: matches!(change, MessageAlertChange::PauseUntil { .. }).then_some(change),
-        });
+        alerts.operation = Some(MessageAlertOperation { _task: task, kind });
         cx.notify();
         true
     }
@@ -764,7 +892,7 @@ impl WorkspaceConnection {
         });
         alerts.operation = Some(MessageAlertOperation {
             _task: task,
-            pause: None,
+            kind: MessageAlertOperationKind::Other,
         });
         cx.notify();
     }
@@ -1095,7 +1223,7 @@ mod tests {
         alerts.apply_loaded_preferences(Ok(active));
         alerts.operation = Some(MessageAlertOperation {
             _task: Task::ready(()),
-            pause: Some(change),
+            kind: MessageAlertOperationKind::SavePause(change),
         });
         alerts.switch_account(Some(second.clone()));
         alerts.apply_loaded_preferences(Ok(active));
