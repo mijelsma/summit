@@ -243,6 +243,7 @@ impl WorkspaceScreen {
                                 .px(px(space::SM))
                                 .flex()
                                 .justify_start()
+                                .gap(px(space::SM))
                                 .rounded(px(radius::SM))
                                 .border_1()
                                 .border_color(rgb(palette.surface))
@@ -265,6 +266,7 @@ impl WorkspaceScreen {
                                         .flex()
                                         .flex_col()
                                         .items_start()
+                                        .gap(px(2.))
                                         .child(
                                             div()
                                                 .w_full()
