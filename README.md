@@ -123,9 +123,14 @@ cargo xtask web-package --base-path /summit/
 ```
 
 The archive and `SHA256SUMS` are written under `target/candidates/`. Extract
-the package into the matching path of a static HTTPS origin, with
-`application/wasm` for WASM. Omit `--base-path` to build for the origin root.
-The command does not publish or deploy the bundle.
+the package into the matching path of a static HTTPS origin. Serve WASM as
+`application/wasm` and the manifest as `application/manifest+json`. Omit
+`--base-path` to build for the origin root.
+
+On HTTPS, use the browser’s install command for Summit. Choose the window
+launch mode in the browser app settings when offered. Each deployment path
+has its own installation. Keep the path the same across updates to preserve
+the installed app’s identity.
 
 The workspace UI direction and delivery plan are tracked in GitHub.
 [Workspace UI](https://github.com/mijelsma/summit/issues/13)
