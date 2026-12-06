@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use chrono::{DateTime, Datelike as _, Local, Timelike as _};
 
@@ -28,9 +28,27 @@ const LOCAL_ALERTS_UNAVAILABLE: &str =
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MessageAlertChangeFailure {
     Storage(MessageAlertChange),
+    InterruptedPause(MessageAlertChange),
     ConflictingPause,
     ConflictedRetry(MessageAlertChange),
-    OptOutFailedWithConflictedPause(MessageAlertChange),
+    OptOutFailedWithUnresolvedPause(MessageAlertChange),
+}
+
+impl MessageAlertChangeFailure {
+    fn change(self) -> Option<MessageAlertChange> {
+        match self {
+            Self::Storage(change)
+            | Self::InterruptedPause(change)
+            | Self::ConflictedRetry(change)
+            | Self::OptOutFailedWithUnresolvedPause(change) => Some(change),
+            Self::ConflictingPause => None,
+        }
+    }
+}
+
+struct MessageAlertOperation {
+    _task: Task<()>,
+    pause: Option<MessageAlertChange>,
 }
 
 enum MessageAlertWriteOutcome {
@@ -49,8 +67,9 @@ pub(super) struct MessageAlerts {
     account: Option<AuthenticatedAccount>,
     preferences: MessageAlertPreferencesRead,
     repair_status: Option<&'static str>,
-    operation: Option<Task<()>>,
+    operation: Option<MessageAlertOperation>,
     failure: Option<MessageAlertChangeFailure>,
+    inactive_pauses: HashMap<AuthenticatedAccount, MessageAlertChangeFailure>,
     example: Option<ExampleAlert>,
     sound_preview: Option<SoundPreview>,
     call_ringing: Option<CallRinging>,
@@ -65,9 +84,52 @@ impl MessageAlerts {
             repair_status: None,
             operation: None,
             failure: None,
+            inactive_pauses: HashMap::new(),
             example: None,
             sound_preview: None,
             call_ringing: None,
+        }
+    }
+
+    fn switch_account(&mut self, account: Option<AuthenticatedAccount>) {
+        let previous = self.account.take();
+        let previous_failure = self.failure.take().filter(|failure| {
+            matches!(
+                failure.change(),
+                Some(MessageAlertChange::PauseUntil { .. })
+            )
+        });
+        // Drop the former account's task. A write may already have reached
+        // storage, so its outcome must be checked when that account returns.
+        let interrupted = self.operation.take().and_then(|operation| operation.pause);
+        if account.is_some()
+            && let Some(previous) = previous
+            && let Some(failure) = interrupted
+                .map(MessageAlertChangeFailure::InterruptedPause)
+                .or(previous_failure)
+        {
+            self.inactive_pauses.insert(previous, failure);
+        }
+        self.failure = account
+            .as_ref()
+            .and_then(|account| self.inactive_pauses.remove(account));
+        self.account = account;
+        self.preferences = Err(MessageAlertReadError::Unavailable);
+        self.repair_status = None;
+        self.example = None;
+        self.sound_preview = None;
+        self.call_ringing = None;
+    }
+
+    fn apply_loaded_preferences(&mut self, preferences: MessageAlertPreferencesRead) {
+        self.preferences = preferences;
+        if let Some(MessageAlertChangeFailure::InterruptedPause(MessageAlertChange::PauseUntil {
+            deadline,
+            ..
+        })) = self.failure
+            && preferences.is_ok_and(|settings| settings.paused_until == Some(deadline))
+        {
+            self.failure = None;
         }
     }
 
@@ -195,14 +257,7 @@ impl MessageAlerts {
     }
 
     fn failed_change(&self) -> Option<MessageAlertChange> {
-        match self.failure {
-            Some(
-                MessageAlertChangeFailure::Storage(change)
-                | MessageAlertChangeFailure::ConflictedRetry(change)
-                | MessageAlertChangeFailure::OptOutFailedWithConflictedPause(change),
-            ) => Some(change),
-            _ => None,
-        }
+        self.failure.and_then(MessageAlertChangeFailure::change)
     }
 
     fn failed_pause_expired(&self) -> bool {
@@ -244,10 +299,11 @@ impl MessageAlerts {
             (
                 MessageAlertChange::Enabled(false),
                 Some(
-                    MessageAlertChangeFailure::ConflictedRetry(pause)
-                    | MessageAlertChangeFailure::OptOutFailedWithConflictedPause(pause),
+                    MessageAlertChangeFailure::InterruptedPause(pause)
+                    | MessageAlertChangeFailure::ConflictedRetry(pause)
+                    | MessageAlertChangeFailure::OptOutFailedWithUnresolvedPause(pause),
                 ),
-            ) => MessageAlertChangeFailure::OptOutFailedWithConflictedPause(pause),
+            ) => MessageAlertChangeFailure::OptOutFailedWithUnresolvedPause(pause),
             _ => MessageAlertChangeFailure::Storage(change),
         }
     }
@@ -258,9 +314,14 @@ impl MessageAlerts {
             Some((change, "Discard expired pause"))
         } else if matches!(
             self.failure,
+            Some(MessageAlertChangeFailure::InterruptedPause(_))
+        ) {
+            Some((change, "Discard unconfirmed pause"))
+        } else if matches!(
+            self.failure,
             Some(
                 MessageAlertChangeFailure::ConflictedRetry(_)
-                    | MessageAlertChangeFailure::OptOutFailedWithConflictedPause(_)
+                    | MessageAlertChangeFailure::OptOutFailedWithUnresolvedPause(_)
             )
         ) {
             Some((change, "Discard unsaved pause"))
@@ -288,7 +349,18 @@ impl MessageAlerts {
             (_, true, _, _)
                 if matches!(
                     self.failure,
-                    Some(MessageAlertChangeFailure::OptOutFailedWithConflictedPause(
+                    Some(MessageAlertChangeFailure::InterruptedPause(_))
+                ) =>
+            {
+                (
+                    "Pause unconfirmed",
+                    "Couldn’t confirm the pause. Alerts stay quiet here until you discard the unconfirmed pause.",
+                )
+            }
+            (_, true, _, _)
+                if matches!(
+                    self.failure,
+                    Some(MessageAlertChangeFailure::OptOutFailedWithUnresolvedPause(
                         _
                     ))
                 ) =>
@@ -387,7 +459,7 @@ impl WorkspaceConnection {
                 Some(
                     MessageAlertChangeFailure::ConflictingPause
                         | MessageAlertChangeFailure::ConflictedRetry(_)
-                        | MessageAlertChangeFailure::OptOutFailedWithConflictedPause(_)
+                        | MessageAlertChangeFailure::OptOutFailedWithUnresolvedPause(_)
                 )
             )
         })
@@ -450,14 +522,7 @@ impl WorkspaceConnection {
             return;
         };
         alerts.stop_dock_bounce();
-        alerts.call_ringing = None;
-        alerts.account = account;
-        alerts.preferences = Err(MessageAlertReadError::Unavailable);
-        alerts.repair_status = None;
-        alerts.operation = None;
-        alerts.failure = None;
-        alerts.example = None;
-        alerts.sound_preview = None;
+        alerts.switch_account(account);
         self.load_message_alerts(cx);
     }
 
@@ -471,7 +536,7 @@ impl WorkspaceConnection {
         let load = alerts.backend.load_preferences(account.clone());
         let refresh_permission = alerts.backend.refresh_permission();
         alerts.repair_status = None;
-        alerts.operation = Some(cx.spawn(async move |connection, cx| {
+        let task = cx.spawn(async move |connection, cx| {
             let preferences = load.await;
             if let Some(permission) = refresh_permission {
                 permission.await;
@@ -482,12 +547,16 @@ impl WorkspaceConnection {
                     .as_mut()
                     .filter(|alerts| alerts.account.as_ref() == Some(&account))
                 {
-                    alerts.preferences = preferences;
+                    alerts.apply_loaded_preferences(preferences);
                     alerts.operation = None;
                     cx.notify();
                 }
             });
-        }));
+        });
+        alerts.operation = Some(MessageAlertOperation {
+            _task: task,
+            pause: None,
+        });
         cx.notify();
     }
 
@@ -560,7 +629,7 @@ impl WorkspaceConnection {
             .then(|| alerts.backend.request_permission());
         let account = account.clone();
         alerts.repair_status = None;
-        alerts.operation = Some(cx.spawn(async move |connection, cx| {
+        let task = cx.spawn(async move |connection, cx| {
             let permitted = match permission {
                 Some(permission) => permission.await == MessageAlertPermission::Granted,
                 None => true,
@@ -639,7 +708,11 @@ impl WorkspaceConnection {
                     cx.notify();
                 }
             });
-        }));
+        });
+        alerts.operation = Some(MessageAlertOperation {
+            _task: task,
+            pause: matches!(change, MessageAlertChange::PauseUntil { .. }).then_some(change),
+        });
         cx.notify();
         true
     }
@@ -665,7 +738,7 @@ impl WorkspaceConnection {
         alerts.repair_status = None;
         let backend = alerts.backend.clone();
         let account = account.clone();
-        alerts.operation = Some(cx.spawn(async move |connection, cx| {
+        let task = cx.spawn(async move |connection, cx| {
             let saved = backend.repair_schedule(account.clone(), field).await;
             let current = backend.load_preferences(account.clone()).await;
             let confirmed = saved
@@ -692,7 +765,11 @@ impl WorkspaceConnection {
                     cx.notify();
                 }
             });
-        }));
+        });
+        alerts.operation = Some(MessageAlertOperation {
+            _task: task,
+            pause: None,
+        });
         cx.notify();
     }
 
@@ -998,6 +1075,73 @@ mod tests {
         );
         assert_eq!(backend.bounce.get(), Some(DockBounce::Once));
         assert_eq!(backend.delivered.get(), 1);
+    }
+
+    #[test]
+    fn workspace_switch_checks_interrupted_pause_readback_and_preserves_known_failures() {
+        let now = Local.with_ymd_and_hms(2099, 1, 16, 11, 0, 0).unwrap();
+        let first =
+            AuthenticatedAccount::new("@sam:first.test".into(), "https://first.test".into());
+        let second =
+            AuthenticatedAccount::new("@sam:second.test".into(), "https://second.test".into());
+        let backend = Rc::new(RecordingAlerts::default());
+        let mut alerts = MessageAlerts::new(backend.clone());
+        let active = MessageAlertPreferences {
+            enabled: true,
+            ..Default::default()
+        };
+        let deadline = now.timestamp() + 1800;
+        let change = MessageAlertChange::PauseUntil {
+            requested_at: now.timestamp(),
+            deadline,
+        };
+        alerts.switch_account(Some(first.clone()));
+        alerts.apply_loaded_preferences(Ok(active));
+        alerts.operation = Some(MessageAlertOperation {
+            _task: Task::ready(()),
+            pause: Some(change),
+        });
+        alerts.switch_account(Some(second.clone()));
+        alerts.apply_loaded_preferences(Ok(active));
+        alerts.show_if_allowed(
+            &second,
+            now,
+            MessageAlertKind::MentionOrDirectMessage,
+            || None,
+        );
+        assert_eq!(backend.delivered.get(), 1);
+        assert_eq!(alerts.failed_change(), None);
+
+        alerts.switch_account(Some(first.clone()));
+        alerts.apply_loaded_preferences(Err(MessageAlertReadError::Unavailable));
+        assert_eq!(
+            alerts.discardable_pause(),
+            Some((change, "Discard unconfirmed pause"))
+        );
+        alerts.apply_loaded_preferences(Ok(active));
+        alerts.show_if_allowed(
+            &first,
+            now,
+            MessageAlertKind::MentionOrDirectMessage,
+            || None,
+        );
+        assert_eq!(backend.delivered.get(), 1);
+        assert!(!alerts.can_start_change(change));
+
+        alerts.apply_loaded_preferences(Ok(MessageAlertPreferences {
+            paused_until: Some(deadline),
+            ..active
+        }));
+        assert_eq!(alerts.failed_change(), None);
+        assert!(alerts.incoming_preferences(&first, now).is_none());
+
+        alerts.failure = Some(MessageAlertChangeFailure::Storage(change));
+        alerts.switch_account(Some(second));
+        assert_eq!(alerts.failed_change(), None);
+        alerts.switch_account(Some(first));
+        alerts.apply_loaded_preferences(Ok(active));
+        assert_eq!(alerts.failed_change(), Some(change));
+        assert!(alerts.can_start_change(change));
     }
 
     #[test]

@@ -231,7 +231,7 @@ impl WorkspaceConnection {
         });
         let retry_opt_out = matches!(
             alerts.failure,
-            Some(MessageAlertChangeFailure::OptOutFailedWithConflictedPause(
+            Some(MessageAlertChangeFailure::OptOutFailedWithUnresolvedPause(
                 _
             ))
         );
