@@ -2347,6 +2347,10 @@ fn advertises_and_cancels_sso_then_allows_a_fresh_attempt(cx: &mut TestAppContex
             };
             assert_eq!(window.find_all_by_label(label).len(), 1);
             assert_eq!(window.find_all("matrix-password").len(), 0);
+            assert_eq!(
+                window.find_all("matrix-choose-password").len(),
+                usize::from(from_switcher)
+            );
             window.click(("matrix-sso-sign-in", 0usize), cx);
             window.render_frame(cx);
             assert_eq!(
@@ -2487,6 +2491,31 @@ fn offers_an_advertised_password_after_browser_sign_in_fails(cx: &mut TestAppCon
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
+        assert!(window.try_find("matrix-password").is_none());
+        for _ in 0..15 {
+            if window.find("matrix-choose-password").focused() == Some(true) {
+                break;
+            }
+            window.press("tab", cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(window.find("matrix-choose-password").focused(), Some(true));
+        window.press("space", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Matrix username").focused(),
+            Some(true)
+        );
+        window.find("matrix-password");
+        window.find(("matrix-sso-sign-in", 0usize));
+        assert!(window.try_find("matrix-choose-password").is_none());
+        window.click("homeserver-check", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("matrix-choose-password");
         assert!(window.try_find("matrix-password").is_none());
         window.click(("matrix-sso-sign-in", 0usize), cx);
     })

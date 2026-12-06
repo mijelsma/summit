@@ -16,8 +16,8 @@ mod working_hours_control;
 use std::{future::Future, rc::Rc};
 
 use gpui_kit::{
-    Context, Entity, FocusHandle, IntoElement, Render, Subscription, Task, TestSupportExt as _,
-    Window,
+    Context, Entity, FocusHandle, Focusable, IntoElement, Render, Subscription, Task,
+    TestSupportExt as _, Window,
     component::{
         ActiveTheme as _, WindowExt as _,
         input::{InputEvent, InputState},
@@ -419,6 +419,7 @@ impl WorkspaceConnection {
             && matches!(
                 self.account_session_state,
                 AccountSessionState::Idle
+                    | AccountSessionState::PasswordSelected
                     | AccountSessionState::PasswordFailed(_)
                     | AccountSessionState::SsoFailed(_)
             )
@@ -461,13 +462,18 @@ impl WorkspaceConnection {
         let prefer_sso = self.sso_methods().is_some()
             && !matches!(
                 self.account_session_state,
-                AccountSessionState::SsoFailed(_)
+                AccountSessionState::PasswordSelected
+                    | AccountSessionState::SsoFailed(_)
                     | AccountSessionState::PasswordFailed(_)
                     | AccountSessionState::SigningIn
             );
         if prefer_sso {
             return None;
         }
+        self.discovered_password_homeserver()
+    }
+
+    fn discovered_password_homeserver(&self) -> Option<&str> {
         match &self.homeserver_state {
             HomeserverConnectionState::Available(result)
                 if result
@@ -478,6 +484,13 @@ impl WorkspaceConnection {
             }
             _ => None,
         }
+    }
+
+    fn can_choose_password(&self) -> bool {
+        self.adding_account()
+            && self.account_session_state == AccountSessionState::Idle
+            && self.sso_methods().is_some()
+            && self.discovered_password_homeserver().is_some()
     }
 
     fn sso_methods(&self) -> Option<(&str, &[SignInProvider])> {
@@ -516,6 +529,24 @@ impl Render for WorkspaceConnection {
             && (password_sign_in_available
                 || sso_methods.is_some()
                 || !matches!(self.account_session_state, AccountSessionState::Idle));
+        let entity = cx.entity();
+        let on_choose_password: Option<SubmitPasswordSignIn> =
+            self.can_choose_password().then(|| {
+                Rc::new(move |window: &mut Window, cx: &mut gpui_kit::App| {
+                    entity.update(cx, |connection, cx| {
+                        if connection.can_choose_password() {
+                            connection.account_session_state =
+                                AccountSessionState::PasswordSelected;
+                            connection
+                                .username_input
+                                .read(cx)
+                                .focus_handle(cx)
+                                .focus(window, cx);
+                            cx.notify();
+                        }
+                    });
+                }) as SubmitPasswordSignIn
+            });
         let entity = cx.entity();
         let on_sso_sign_in = Rc::new(
             move |provider_id, window: &mut Window, cx: &mut gpui_kit::App| {
@@ -620,6 +651,7 @@ impl Render for WorkspaceConnection {
                     },
                     AccountSessionActions {
                         submit_password: on_password_sign_in,
+                        choose_password: on_choose_password,
                         submit_sso: on_sso_sign_in,
                         cancel_sso: on_cancel_sso,
                         sign_out: on_sign_out,

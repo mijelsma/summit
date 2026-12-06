@@ -7,6 +7,7 @@ use matrix_workspace_core::{
 pub(crate) enum AccountSessionState {
     Idle,
     Restoring,
+    PasswordSelected,
     SigningIn,
     SigningInWithSso,
     SsoRedirectCancellationFailed,
