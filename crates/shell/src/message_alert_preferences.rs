@@ -90,9 +90,8 @@ pub(crate) fn load(
                         .find(|sound| sound.preference_key() == key)
                         .map_or(MessageAlertSound::Silent, MessageAlertSound::Custom),
                 },
-                // Missing settings preserve the legacy platform behavior.
-                Ok(None) if cfg!(target_family = "wasm") => MessageAlertSound::SystemDefault,
-                // Sound settings cannot make otherwise valid preferences unreadable.
+                Ok(None) => MessageAlertSound::default(),
+                // A failed read must not make an otherwise quiet device play sound.
                 _ => MessageAlertSound::Silent,
             },
         }),
@@ -335,6 +334,26 @@ mod tests {
         assert!(prefs.enabled);
         assert_eq!(records.borrow()[OPT_IN], "enabled");
         assert_eq!(records.borrow()[SCOPE], "mentions-and-dms");
+    }
+
+    #[test]
+    fn summit_is_the_default_sound_without_overriding_saved_choices() {
+        let defaults = load(|_| Ok(None)).unwrap();
+        assert_eq!(
+            defaults.sound,
+            MessageAlertSound::Custom(SummitSound::Beacon)
+        );
+        assert_eq!(SummitSound::Beacon.name(), "Summit");
+
+        for (saved, expected) in [
+            ("system", MessageAlertSound::SystemDefault),
+            ("silent", MessageAlertSound::Silent),
+            ("summit", MessageAlertSound::Custom(SummitSound::Signature)),
+            ("beacon", MessageAlertSound::Custom(SummitSound::Beacon)),
+        ] {
+            let prefs = load(|key| Ok((key == SOUND).then(|| saved.to_owned()))).unwrap();
+            assert_eq!(prefs.sound, expected);
+        }
     }
 
     #[test]

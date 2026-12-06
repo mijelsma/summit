@@ -944,11 +944,19 @@ fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_cho
         window.render_frame(cx);
         assert_eq!(window.find("notify-message-preview").checked(), Some(false));
         assert_eq!(window.find("notify-mute-sounds").checked(), Some(false));
+        assert_eq!(
+            window.find("notify-sound-message").label(),
+            Some("Sound for new messages: Summit")
+        );
         window.click("notify-test-banner", cx);
         assert_eq!(backend.delivered.get(), 1);
         assert_eq!(
             backend.last_delivery.borrow().as_ref(),
-            Some(&("New Matrix message", None, MessageAlertSound::Silent))
+            Some(&(
+                "New Matrix message",
+                None,
+                MessageAlertSound::Custom(SummitSound::Beacon)
+            ))
         );
         assert!(window.try_find("notification-example").is_none());
         select_preference_option("notify-sound-message", "Drift", window, cx);

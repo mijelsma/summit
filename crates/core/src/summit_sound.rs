@@ -12,10 +12,10 @@ impl SummitSound {
 
     pub const fn name(self) -> &'static str {
         match self {
-            Self::Signature => "Summit",
+            Self::Signature => "Rise",
             Self::Pebble => "Pebble",
             Self::Drift => "Drift",
-            Self::Beacon => "Beacon",
+            Self::Beacon => "Summit",
         }
     }
 

@@ -456,15 +456,15 @@ const SOUND_SELECTOR: AlertSelector = AlertSelector {
     icon: None,
     get: |prefs| MessageAlertChange::Sound(prefs.sound),
     choices: &[
+        AlertChoice::custom_sound(SummitSound::Beacon),
+        AlertChoice::custom_sound(SummitSound::Signature),
+        AlertChoice::custom_sound(SummitSound::Pebble),
+        AlertChoice::custom_sound(SummitSound::Drift),
         AlertChoice {
             change: MessageAlertChange::Sound(MessageAlertSound::SystemDefault),
             label: "System default",
             detail: None,
         },
-        AlertChoice::custom_sound(SummitSound::Signature),
-        AlertChoice::custom_sound(SummitSound::Pebble),
-        AlertChoice::custom_sound(SummitSound::Drift),
-        AlertChoice::custom_sound(SummitSound::Beacon),
         AlertChoice {
             change: MessageAlertChange::Sound(MessageAlertSound::Silent),
             label: "Silent",
