@@ -619,7 +619,12 @@ impl WorkspaceScreen {
                         range
                             .map(|row| {
                                 if is_live && row == 0 {
-                                    return screen.render_earlier_history(palette, cx);
+                                    return screen.render_earlier_history(
+                                        palette,
+                                        cx.weak_entity(),
+                                        None,
+                                        cx,
+                                    );
                                 }
                                 let index = row - usize::from(is_live);
                                 let message = &messages[index];
