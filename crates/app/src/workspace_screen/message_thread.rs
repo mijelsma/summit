@@ -33,8 +33,14 @@ struct MessageThread {
 }
 
 enum ThreadPhase {
-    Loading { _task: Task<()> },
-    Ready(MessageThreadPage),
+    Loading {
+        _task: Task<()>,
+    },
+    Ready {
+        replies: Vec<Message>,
+        older: Option<String>,
+        missing_keys: bool,
+    },
     Failed(MessageReferenceError),
     Closed,
 }
@@ -117,11 +123,20 @@ impl MessageThread {
                         return;
                     }
                     thread.phase = match result {
-                        Ok(mut page) => {
-                            if let Some(root) = page.root.take() {
+                        Ok(MessageThreadPage {
+                            root,
+                            replies,
+                            older,
+                            missing_keys,
+                        }) => {
+                            if let Some(root) = root {
                                 thread.root = Some(root);
                             }
-                            ThreadPhase::Ready(page)
+                            ThreadPhase::Ready {
+                                replies,
+                                older,
+                                missing_keys,
+                            }
                         }
                         Err(error) => ThreadPhase::Failed(error),
                     };
@@ -222,14 +237,18 @@ impl Render for MessageThread {
             ThreadPhase::Loading { .. } => {
                 replies = replies.child(thread_status("thread-status", "Loading thread…"));
             }
-            ThreadPhase::Ready(page) => {
-                if page.missing_keys {
+            ThreadPhase::Ready {
+                replies: page,
+                older,
+                missing_keys,
+            } => {
+                if *missing_keys {
                     replies = replies.child(thread_status(
                         "thread-status",
                         "Some replies could not be decrypted.",
                     ));
-                } else if page.replies.is_empty() {
-                    let text = if self.before.is_some() || page.older.is_some() {
+                } else if page.is_empty() {
+                    let text = if self.before.is_some() || older.is_some() {
                         "No visible replies on this page."
                     } else {
                         "No thread replies yet."
@@ -237,12 +256,11 @@ impl Render for MessageThread {
                     replies = replies.child(thread_status("thread-status", text));
                 }
                 replies = replies.children(
-                    page.replies
-                        .iter()
+                    page.iter()
                         .enumerate()
                         .map(|(index, message)| row(index + 1, message)),
                 );
-                if let Some(older) = &page.older {
+                if let Some(older) = older {
                     controls = controls.child(self.page_button(
                         "thread-older",
                         "Older replies",
@@ -256,7 +274,7 @@ impl Render for MessageThread {
                         MessageReferenceError::MissingKeys | MessageReferenceError::RequestFailed
                     ))
                 );
-                if page.missing_keys || retry_root {
+                if *missing_keys || retry_root {
                     controls = controls.child(self.page_button(
                         "thread-retry",
                         "Retry",
