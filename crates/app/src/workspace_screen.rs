@@ -55,6 +55,7 @@ use crate::{
     conversation_avatars::ConversationAvatars,
     demo::{demo_presentation, demo_spaces},
     design::{
+        WorkspaceChromeTransition,
         components::{
             AvatarStyle, ConversationView, MessageBodyFormat, MessageHeader, MessageRowAccessories,
             MessageRowStyle, SelectRoom, SidebarDestination, SidebarLayout, SidebarNavigation,
@@ -89,6 +90,7 @@ pub struct WorkspaceScreen {
     navigation_settings: Entity<NavigationSettings>,
     _navigation_preferences: Subscription,
     focus_mode_button: FocusHandle,
+    chrome_transition: WorkspaceChromeTransition,
     _focus_mode: Subscription,
     gif_settings: Option<Entity<GifSettings>>,
     gif_settings_subscription: Option<Subscription>,
@@ -309,6 +311,10 @@ impl WorkspaceScreen {
             navigation_settings,
             _navigation_preferences: navigation_preferences,
             focus_mode_button: cx.focus_handle().tab_stop(true),
+            chrome_transition: WorkspaceChromeTransition::new(
+                FocusMode::is_active(cx),
+                cx.background_executor().now(),
+            ),
             _focus_mode: focus_mode,
             gif_settings: None,
             gif_settings_subscription: None,
@@ -709,7 +715,9 @@ impl Render for WorkspaceScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = window.viewport_size().width;
         let focus_active = FocusMode::is_active(cx);
-        let palette = color::for_workspace(cx.theme().is_dark(), focus_active);
+        let palette =
+            self.chrome_transition
+                .palette(cx.theme().is_dark(), focus_active, window, cx);
         let nav_button = ButtonCustomVariant::new(cx)
             .foreground(rgb(palette.nav_text).into())
             .hover(rgb(palette.nav_hover).into())
