@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use crate::{MemberAvatar, Message, RoomFavorite, RoomKind, RoomReadState};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -9,6 +11,7 @@ pub struct Room {
     pub favorite: Option<RoomFavorite>,
     pub read_state: RoomReadState,
     pub messages: Vec<Message>,
+    pinned_event_ids: Vec<String>,
     direct_peer_avatar: Option<MemberAvatar>,
 }
 
@@ -31,6 +34,7 @@ impl Room {
                 marker: None,
             },
             messages,
+            pinned_event_ids: Vec::new(),
             direct_peer_avatar: None,
         }
     }
@@ -43,6 +47,25 @@ impl Room {
     pub fn with_direct_peer_avatar(mut self, avatar: Option<MemberAvatar>) -> Self {
         self.direct_peer_avatar = avatar;
         self
+    }
+
+    pub fn with_pinned_event_ids(mut self, event_ids: Vec<String>) -> Self {
+        self.set_pinned_event_ids(event_ids);
+        self
+    }
+
+    pub fn pinned_event_ids(&self) -> &[String] {
+        &self.pinned_event_ids
+    }
+
+    pub(crate) fn set_pinned_event_ids(&mut self, mut event_ids: Vec<String>) -> bool {
+        let mut seen = HashSet::new();
+        event_ids.retain(|id| seen.insert(id.clone()));
+        if self.pinned_event_ids == event_ids {
+            return false;
+        }
+        self.pinned_event_ids = event_ids;
+        true
     }
 
     pub fn direct_peer_avatar(&self) -> Option<&MemberAvatar> {

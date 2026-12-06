@@ -9,6 +9,7 @@ mod conversation_favorites;
 mod conversation_finder;
 mod conversation_message_search;
 mod conversation_notifications;
+mod conversation_pins;
 mod conversation_shared_items;
 mod direct_message_filter;
 mod draft_persistence;
@@ -111,6 +112,7 @@ pub struct WorkspaceScreen {
     sidebar_destination: SidebarDestination,
     direct_message_filter: DirectMessageFilter,
     conversation_view: ConversationView,
+    conversation_pins: conversation_pins::ConversationPins,
     shared_items: conversation_shared_items::SharedItemsView,
     new_message: Option<Entity<ConversationFinder>>,
     new_message_focus: FocusHandle,
@@ -340,6 +342,7 @@ impl WorkspaceScreen {
             sidebar_destination: SidebarDestination::Home,
             direct_message_filter: DirectMessageFilter::new(cx),
             conversation_view: ConversationView::Messages,
+            conversation_pins: Default::default(),
             shared_items: Default::default(),
             new_message: None,
             new_message_focus: cx.focus_handle(),
@@ -428,15 +431,19 @@ impl WorkspaceScreen {
             return;
         }
         self.conversation_view = view;
+        self.conversation_pins = Default::default();
         match view {
             ConversationView::Messages => self.schedule_read_to_bottom(window, cx),
-            ConversationView::Details | ConversationView::FilesAndLinks => {
+            ConversationView::Details
+            | ConversationView::FilesAndLinks
+            | ConversationView::Pins => {
                 self.stop_editor_typing();
                 if let Some(live) = &mut self.live_rooms {
                     live.mention_picker = None;
                 }
             }
         }
+        self.refresh_pinned_messages(cx);
         cx.notify();
     }
 
@@ -1109,6 +1116,14 @@ impl Render for WorkspaceScreen {
                                         cx,
                                     )
                                 }
+                                Some(room) if conversation_view == ConversationView::Pins => self
+                                    .render_pinned_messages(
+                                        &room,
+                                        is_narrow,
+                                        timeline_width,
+                                        palette,
+                                        cx,
+                                    ),
                                 Some(room) => {
                                     if let Some(reveal) = reveal {
                                         self.apply_message_reveal(reveal, cx);

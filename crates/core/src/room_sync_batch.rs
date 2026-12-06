@@ -8,6 +8,7 @@ use crate::{
 #[derive(Default)]
 pub struct RoomSyncBatch {
     pub directory: Option<RoomDirectory>,
+    pub pin_updates: BTreeMap<String, Vec<String>>,
     pub favorite_updates: BTreeMap<String, Option<RoomFavorite>>,
     pub timelines: Vec<RoomTimelineUpdate>,
     pub read_updates: Vec<RoomReadUpdate>,

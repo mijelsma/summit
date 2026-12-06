@@ -26,6 +26,7 @@ use crate::{
     },
     message_authors::{cached_member, member_avatar},
     room_favorites::project_favorite,
+    room_pins::project_pin_ids,
     session_refresh::session_was_rejected,
     space_directory::project_spaces,
 };
@@ -186,6 +187,7 @@ pub(crate) async fn project_joined_room(
         Vec::new(),
     )
     .with_kind(kind)
+    .with_pinned_event_ids(project_pin_ids(room))
     .with_direct_peer_avatar(avatar);
     if kind == RoomKind::Channel
         && let Ok(Some(tags)) = room.tags().await

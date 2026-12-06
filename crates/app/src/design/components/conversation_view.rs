@@ -16,6 +16,7 @@ pub(crate) enum ConversationView {
     #[default]
     Messages,
     FilesAndLinks,
+    Pins,
     Details,
 }
 
@@ -24,6 +25,7 @@ impl ConversationView {
         match self {
             Self::Messages => "Messages",
             Self::FilesAndLinks => "Files and links",
+            Self::Pins => "Pins",
             Self::Details => "Details",
         }
     }
@@ -53,7 +55,12 @@ impl ConversationView {
                 "Bookmarks",
                 IconName::Bookmark,
             ),
-            (None, "conversation-pins-tab", "Pins", IconName::Pin),
+            (
+                Some(Self::Pins),
+                "conversation-pins-tab",
+                "Pins",
+                IconName::Pin,
+            ),
             (
                 Some(Self::Details),
                 "conversation-details-tab",

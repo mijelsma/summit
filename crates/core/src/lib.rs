@@ -100,6 +100,7 @@ mod outgoing_text;
 mod password_authenticator;
 mod password_sign_in_error;
 mod password_sign_in_request;
+mod pinned_message_error;
 mod presence_availability;
 mod presence_error;
 mod presence_snapshot;
@@ -257,6 +258,7 @@ pub use outgoing_text::OutgoingText;
 pub use password_authenticator::{PasswordAuthenticator, PasswordSignInFuture};
 pub use password_sign_in_error::PasswordSignInError;
 pub use password_sign_in_request::PasswordSignInRequest;
+pub use pinned_message_error::PinnedMessageError;
 pub use presence_availability::PresenceAvailability;
 pub use presence_error::PresenceError;
 pub use presence_snapshot::PresenceSnapshot;
@@ -273,10 +275,10 @@ pub use retained_matrix_account::RetainedMatrixAccount;
 pub use room::Room;
 pub use room_access::{
     ChannelCreationFuture, ChannelJoinFuture, DirectChatFuture, DownloadAttachmentFuture,
-    EditMessageFuture, GroupCreationFuture, InvitationFuture, MarkRoomReadFuture, ReactionFuture,
-    RedactMessageFuture, RoomAccess, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryFuture,
-    RoomMentionTargetsFuture, RoomSyncFuture, SendAttachmentFuture, SendTextFuture,
-    TypingNoticeFuture,
+    EditMessageFuture, GroupCreationFuture, InvitationFuture, MarkRoomReadFuture, PinnedMessages,
+    PinnedMessagesFuture, ReactionFuture, RedactMessageFuture, RoomAccess, RoomDirectoryFuture,
+    RoomFavoriteFuture, RoomHistoryFuture, RoomMentionTargetsFuture, RoomSyncFuture,
+    SendAttachmentFuture, SendTextFuture, TypingNoticeFuture,
 };
 pub use room_directory::RoomDirectory;
 pub use room_directory_error::RoomDirectoryError;

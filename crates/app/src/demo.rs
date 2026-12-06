@@ -54,7 +54,9 @@ pub(crate) fn demo_workspace_preview() -> WorkspacePresentation {
                 "The research notes are at https://example.test/research-notes",
             ),
         ]);
-        presentation.workspace.upsert_room(room);
+        presentation.workspace.upsert_room(
+            room.with_pinned_event_ids(vec!["$welcome".into(), "$review-followup".into()]),
+        );
     }
     presentation
 }

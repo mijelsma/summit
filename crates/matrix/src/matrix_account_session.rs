@@ -800,6 +800,137 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pinned_messages_project_room_state_and_fetch_only_current_pins() {
+        use matrix_workspace_core::PinnedMessageError;
+        use serde_json::json;
+        use wiremock::matchers::path_regex;
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let local = TempDir::new().unwrap();
+        let session = MatrixAccountSession::with_native_persistence(NativeSessionPersistence::new(
+            local.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        ));
+        let account = session
+            .authenticate(
+                PasswordSignInRequest::new(
+                    server.uri(),
+                    "alice".into(),
+                    "synthetic-password".into(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let room_id = "!pins:example.org";
+        let pin_state = |event_id, pinned| {
+            json!({
+                "type":"m.room.pinned_events", "state_key":"", "sender":"@alice:example.org",
+                "origin_server_ts":0, "event_id":event_id, "content":{"pinned":pinned}
+            })
+        };
+        let sync = |batch, state| {
+            json!({
+                "next_batch":batch, "rooms":{"join":{(room_id):{"state":{"events":state}}}}
+            })
+        };
+        for (batch, state) in [
+            (
+                "pins-start",
+                vec![
+                    json!({"type":"m.room.name","state_key":"","sender":"@alice:example.org","origin_server_ts":0,"event_id":"$pins-name","content":{"name":"Pins"}}),
+                    pin_state("$pins-first", vec!["$older", "$forbidden", "$deleted"]),
+                ],
+            ),
+            (
+                "pins-updated",
+                vec![pin_state("$pins-second", vec!["$forbidden"])],
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path("/_matrix/client/v3/sync"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(sync(batch, state)))
+                .up_to_n_times(1)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let directory = session.load_room_directory(account.clone()).await.unwrap();
+        assert_eq!(
+            directory.joined[0].pinned_event_ids(),
+            ["$older", "$forbidden", "$deleted"]
+        );
+        let event_json = |id, content: serde_json::Value| {
+            json!({
+                "type":"m.room.message", "sender":"@alice:example.org", "origin_server_ts":0,
+                "event_id":id, "room_id":room_id, "content":content,
+            })
+        };
+        let mut removed = event_json("$deleted", json!({}));
+        removed["unsigned"]["redacted_because"] = json!({
+            "type":"m.room.redaction", "event_id":"$remove", "sender":"@alice:example.org",
+            "origin_server_ts":1, "room_id":room_id, "redacts":"$deleted", "content":{}
+        });
+        for (id, response) in [
+            (
+                "older",
+                ResponseTemplate::new(200).set_body_json(event_json(
+                    "$older",
+                    json!({"msgtype":"m.text","body":"Older synthetic pin"}),
+                )),
+            ),
+            ("deleted", ResponseTemplate::new(200).set_body_json(removed)),
+            (
+                "forbidden",
+                ResponseTemplate::new(403)
+                    .set_body_json(json!({"errcode":"M_FORBIDDEN","error":"redacted test error"})),
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path_regex(format!(
+                    r"/_matrix/client/v3/rooms/[^/]+/event/(%24|\$){id}$"
+                )))
+                .respond_with(response)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let pins = session
+            .load_pinned_messages(
+                account.clone(),
+                room_id.into(),
+                ["$older", "$forbidden", "$deleted", "$not-pinned"]
+                    .map(str::to_owned)
+                    .into(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            pins["$older"].as_ref().unwrap().body(),
+            "Older synthetic pin"
+        );
+        assert_eq!(pins["$forbidden"], Err(PinnedMessageError::Unavailable));
+        assert_eq!(pins["$deleted"], Err(PinnedMessageError::Deleted));
+        assert_eq!(pins["$not-pinned"], Err(PinnedMessageError::Unavailable));
+        let sync = session.sync_room_updates(account.clone()).await.unwrap();
+        assert_eq!(sync.pin_updates[room_id], ["$forbidden"]);
+        let now_unpinned = session
+            .load_pinned_messages(account, room_id.into(), vec!["$older".into()])
+            .await
+            .unwrap();
+        assert_eq!(now_unpinned["$older"], Err(PinnedMessageError::Unavailable));
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| request.url.path().contains("/event/"))
+                .count(),
+            3
+        );
+    }
+
+    #[tokio::test]
     async fn updates_room_notification_rules_without_losing_a_previous_write_before_sync() {
         use wiremock::matchers::{path_regex, query_param};
 
