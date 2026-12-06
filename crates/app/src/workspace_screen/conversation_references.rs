@@ -138,6 +138,29 @@ impl WorkspaceScreen {
         }));
     }
 
+    pub(super) fn has_available_reference(&self, event_id: &str, cx: &gpui_kit::App) -> bool {
+        let (Some(source), Some(room), Some(live)) = (
+            self.conversation_view.reference_source(),
+            self.workspace.selected_room(),
+            self.current_live_rooms(cx),
+        ) else {
+            return false;
+        };
+        self.reference_ids(room, source)
+            .iter()
+            .take(self.conversation_references.limit)
+            .any(|id| id == event_id)
+            && !live
+                .history
+                .timeline()
+                .is_some_and(|timeline| timeline.is_event_redacted(event_id))
+            && self
+                .conversation_references
+                .results
+                .get(event_id)
+                .is_some_and(|result| result.as_ref().is_ok_and(|message| !message.is_redacted()))
+    }
+
     pub(super) fn render_message_references(
         &self,
         room: &Room,
@@ -204,6 +227,23 @@ impl WorkspaceScreen {
                     }
                 });
                 if let Some(message) = message {
+                    let copy = account
+                        .as_ref()
+                        .filter(|_| id.starts_with('$') && !message.is_redacted())
+                        .map(|account| {
+                            let target = MessageActionTarget {
+                                account: account.clone(),
+                                room_id: room_id.clone(),
+                                message_id: id.clone(),
+                            };
+                            Button::new(format!("copy-referenced-message-link:{id}"))
+                                .ghost()
+                                .compact()
+                                .label("Copy message link")
+                                .on_click(cx.listener(move |screen, _, _, cx| {
+                                    screen.copy_message_link(target.clone(), cx)
+                                }))
+                        });
                     row = row.child(message_row(
                         index,
                         message,
@@ -238,15 +278,17 @@ impl WorkspaceScreen {
                                         }
                                     }))
                             });
-                    if reveal.is_some() || remove.is_some() {
+                    if reveal.is_some() || copy.is_some() || remove.is_some() {
                         row = row.child(
                             div()
                                 .flex()
                                 .items_center()
+                                .flex_wrap()
                                 .gap(px(space::SM))
                                 .px(px(space::LG))
                                 .pb(px(space::SM))
                                 .children(reveal)
+                                .children(copy)
                                 .children(remove),
                         );
                     }

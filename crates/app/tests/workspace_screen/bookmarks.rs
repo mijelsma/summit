@@ -144,7 +144,9 @@ fn bookmarks_retry_restore_and_remove_unavailable_messages(cx: &mut TestAppConte
     cx.simulate_window_resize(window, size(px(620.), px(700.)));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.find("bookmarked-message:$recent");
+        window
+            .within("bookmarked-message:$recent")
+            .find_by_label("Copy message link");
         window.find_by_label("This bookmark needs encryption keys");
         window.click("remove-bookmark:$locked", cx);
     })
