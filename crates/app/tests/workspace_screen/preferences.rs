@@ -378,7 +378,17 @@ fn preferences_keep_navigation_visible_while_the_page_scrolls(cx: &mut TestAppCo
             let option = window.find(id);
             assert_eq!(option.label(), Some(label));
             assert_eq!(option.disabled(), Some(true));
+            let icon = window.within(id).find("preference-option-icon");
+            assert!(icon.visible());
+            assert!(icon.bounds().size.width > px(0.));
         }
+        let home_icon = window
+            .within("home-unread-dot")
+            .find("preference-option-icon")
+            .bounds();
+        let activity_dot = window.find("home-activity-dot").bounds();
+        assert_eq!(activity_dot.top(), home_icon.top());
+        assert_eq!(activity_dot.right(), home_icon.right());
         let nav = window.find("preferences-navigation").bounds();
         window.scroll(
             "preferences-page-scroll",

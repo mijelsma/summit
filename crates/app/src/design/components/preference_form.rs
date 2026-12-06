@@ -1,5 +1,5 @@
 use gpui_kit::{
-    Div, ElementId, FontWeight, Pixels, SharedString,
+    Div, ElementId, FontWeight, IntoElement, Pixels, SharedString, TestSupportExt as _,
     assets::IconName,
     component::{
         Disableable as _, Icon, Sizable as _, button::Button, checkbox::Checkbox, radio::Radio,
@@ -53,7 +53,7 @@ pub(crate) fn check(id: &'static str, label: &'static str, checked: bool) -> Che
 pub(crate) fn icon_checkbox(
     id: impl Into<ElementId>,
     label: &'static str,
-    icon: IconName,
+    icon: impl IntoElement,
 ) -> Checkbox {
     Checkbox::new(id).small().accessibility_label(label).child(
         div()
@@ -61,7 +61,18 @@ pub(crate) fn icon_checkbox(
             .min_w_0()
             .items_start()
             .gap(px(space::XS))
-            .child(Icon::new(icon).small().flex_shrink_0())
+            .child(
+                div()
+                    .id("preference-option-icon")
+                    .test_support()
+                    .size(px(dimension::PREFERENCES_NAV_ICON))
+                    .text_size(px(dimension::PREFERENCES_NAV_ICON))
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon),
+            )
             .child(div().min_w_0().child(label)),
     )
 }

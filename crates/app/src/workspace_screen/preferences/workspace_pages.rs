@@ -1,10 +1,10 @@
 use gpui_kit::{
-    AnyElement, Div,
+    AnyElement, Div, IntoElement, TestSupportExt as _,
     assets::IconName,
     component::{Disableable as _, Icon, Sizable as _, checkbox::Checkbox},
     div,
     prelude::*,
-    px,
+    px, rgb,
 };
 
 use crate::design::{
@@ -100,7 +100,7 @@ pub(super) fn home(palette: Palette) -> Div {
                 icon_checkbox(
                     "home-unread-dot",
                     "Show a dot on Home for unread activity",
-                    IconName::House,
+                    unread_home_icon(palette),
                 )
                 .disabled(true),
             ),
@@ -154,6 +154,26 @@ pub(super) fn home(palette: Palette) -> Div {
         )
         .child(divider(palette))
         .child(sidebar_organization(palette))
+}
+
+fn unread_home_icon(palette: Palette) -> impl IntoElement {
+    div()
+        .relative()
+        .size(px(dimension::PREFERENCES_NAV_ICON))
+        .flex()
+        .items_end()
+        .child(Icon::new(IconName::House).small())
+        .child(
+            div()
+                .id("home-activity-dot")
+                .test_support()
+                .absolute()
+                .top_0()
+                .right_0()
+                .size(px(space::XS))
+                .rounded_full()
+                .bg(rgb(palette.text)),
+        )
 }
 
 fn sidebar_organization(palette: Palette) -> Div {
