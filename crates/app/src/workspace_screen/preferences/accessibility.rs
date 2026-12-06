@@ -1,7 +1,7 @@
 use gpui_kit::{Div, FontWeight, div, prelude::*, px};
 
 use crate::design::components::preference_form::{
-    check, checks, description, divider, hint, radio_choices, section, unavailable_button,
+    check, checks, divider, hint, radio_choices, section,
 };
 use crate::design::tokens::{color::Palette, space, typography};
 
@@ -27,18 +27,6 @@ pub(super) fn accessibility(reduce_motion: bool, palette: Palette) -> Div {
                 .text_size(px(typography::TITLE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Display"),
-        )
-        .child(
-            section("Simplified layout")
-                .child(description(
-                    "A compact layout with fewer regions on screen.",
-                    palette,
-                ))
-                .child(unavailable_button(
-                    "accessibility-simplify",
-                    "Turn on",
-                    palette,
-                )),
         )
         .child(
             section("Zoom")
