@@ -925,8 +925,18 @@ fn notification_sound_categories_save_independently_and_can_play(cx: &mut TestAp
         ] {
             assert_eq!(window.find(id).label(), Some(label));
         }
+        assert_eq!(
+            window.find("preview-call-sound").label(),
+            Some("Play Switchboard")
+        );
+        window.click("preview-call-sound", cx);
     })
     .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.previewed_sound.get(),
+        Some(SummitSound::Ringtone(CallRingtone::Switchboard))
+    );
 
     for (select, play, event, sound) in [
         (

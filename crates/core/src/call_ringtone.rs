@@ -14,7 +14,7 @@ pub enum CallRingtone {
 }
 
 impl CallRingtone {
-    pub const DEFAULT: Self = Self::Summit;
+    pub const DEFAULT: Self = Self::Switchboard;
 
     pub const ALL: [Self; 10] = [
         Self::Summit,

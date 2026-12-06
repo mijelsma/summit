@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(defaults.call_sound, MessageAlertSound::SystemDefault);
         assert_eq!(
             defaults.call_sound.call_ringtone(),
-            Some(CallRingtone::Summit)
+            Some(CallRingtone::Switchboard)
         );
 
         for tone in CallRingtone::ALL {

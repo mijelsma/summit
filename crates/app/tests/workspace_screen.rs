@@ -7445,7 +7445,7 @@ fn incoming_call_ringtone_stops_on_silence_expiry_and_a_later_decline(cx: &mut T
     };
     cx.run_until_parked();
     deliver(cx);
-    assert_eq!(backend.ringing.get(), Some(CallRingtone::Summit));
+    assert_eq!(backend.ringing.get(), Some(CallRingtone::Switchboard));
     assert_eq!(
         backend.last_delivery.borrow().as_ref(),
         Some(&("Incoming Matrix call", None, MessageAlertSound::Silent))
@@ -7464,12 +7464,12 @@ fn incoming_call_ringtone_stops_on_silence_expiry_and_a_later_decline(cx: &mut T
     assert_eq!(backend.ringing.get(), None);
     assert_eq!(backend.delivered.get(), 1);
     deliver(cx);
-    assert_eq!(backend.ringing.get(), Some(CallRingtone::Summit));
+    assert_eq!(backend.ringing.get(), Some(CallRingtone::Switchboard));
     cx.executor().advance_clock(Duration::from_secs(16));
     cx.run_until_parked();
     assert_eq!(backend.ringing.get(), None);
     deliver(cx);
-    assert_eq!(backend.ringing.get(), Some(CallRingtone::Summit));
+    assert_eq!(backend.ringing.get(), Some(CallRingtone::Switchboard));
     deliver(cx);
     assert_eq!(backend.ringing.get(), None);
     assert_eq!(backend.delivered.get(), 3);
