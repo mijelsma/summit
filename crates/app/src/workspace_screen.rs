@@ -5,10 +5,12 @@ mod attachment_thumbnail;
 mod composer_emoji;
 mod composer_mentions;
 mod conversation_dialog;
+mod conversation_favorites;
 mod conversation_finder;
 mod conversation_message_search;
 mod conversation_notifications;
 mod conversation_pins;
+mod conversation_shared_items;
 mod direct_message_filter;
 mod draft_persistence;
 mod gif_picker;
@@ -111,6 +113,7 @@ pub struct WorkspaceScreen {
     direct_message_filter: DirectMessageFilter,
     conversation_view: ConversationView,
     conversation_pins: conversation_pins::ConversationPins,
+    shared_items: conversation_shared_items::SharedItemsView,
     new_message: Option<Entity<ConversationFinder>>,
     new_message_focus: FocusHandle,
     space_navigation: SpaceNavigation,
@@ -340,6 +343,7 @@ impl WorkspaceScreen {
             direct_message_filter: DirectMessageFilter::new(cx),
             conversation_view: ConversationView::Messages,
             conversation_pins: Default::default(),
+            shared_items: Default::default(),
             new_message: None,
             new_message_focus: cx.focus_handle(),
             space_navigation: SpaceNavigation::default(),
@@ -366,6 +370,7 @@ impl WorkspaceScreen {
             return;
         }
         self.new_message = None;
+        self.shared_items = Default::default();
         self.set_conversation_view(ConversationView::Messages, window, cx);
         self.update_notification_scope(false, cx);
         if let Some(room) = self.workspace.selected_room() {
@@ -429,7 +434,9 @@ impl WorkspaceScreen {
         self.conversation_pins = Default::default();
         match view {
             ConversationView::Messages => self.schedule_read_to_bottom(window, cx),
-            ConversationView::Details | ConversationView::Pins => {
+            ConversationView::Details
+            | ConversationView::FilesAndLinks
+            | ConversationView::Pins => {
                 self.stop_editor_typing();
                 if let Some(live) = &mut self.live_rooms {
                     live.mention_picker = None;
@@ -692,17 +699,16 @@ impl WorkspaceScreen {
             return;
         }
         let mut offset = self.timeline_scroll.offset();
-        let visible_height = self.timeline_scroll.bounds().size.height;
         let oldest_row = offset.y >= -px(2.);
-        match event.keystroke.key.as_str() {
-            "home" => offset.y = px(0.),
-            "end" => offset.y = -self.timeline_scroll.max_offset().y,
-            "pageup" => offset.y = (offset.y + visible_height).min(px(0.)),
-            "pagedown" => {
-                offset.y = (offset.y - visible_height).max(-self.timeline_scroll.max_offset().y)
-            }
-            _ => return,
-        }
+        let Some(y) = page_offset(
+            &event.keystroke.key,
+            offset.y,
+            self.timeline_scroll.bounds().size.height,
+            self.timeline_scroll.max_offset().y,
+        ) else {
+            return;
+        };
+        offset.y = y;
         self.timeline_scroll.set_offset(offset);
         if oldest_row && matches!(event.keystroke.key.as_str(), "home" | "pageup") {
             self.load_earlier_history(true, window, cx);
@@ -713,6 +719,16 @@ impl WorkspaceScreen {
         window.prevent_default();
         cx.stop_propagation();
         cx.notify();
+    }
+}
+
+fn page_offset(key: &str, y: Pixels, viewport: Pixels, limit: Pixels) -> Option<Pixels> {
+    match key {
+        "home" => Some(px(0.)),
+        "end" => Some(-limit),
+        "pageup" => Some((y + viewport).min(px(0.))),
+        "pagedown" => Some((y - viewport).max(-limit)),
+        _ => None,
     }
 }
 
@@ -1021,6 +1037,9 @@ impl Render for WorkspaceScreen {
                         heading,
                         is_narrow,
                         navigation_control,
+                        selected_room
+                            .as_ref()
+                            .and_then(|room| self.room_favorite_control(room, palette, cx)),
                         [
                             self.conversation_notifications
                                 .as_ref()
@@ -1037,6 +1056,11 @@ impl Render for WorkspaceScreen {
                         palette,
                     ))
                     .children(conversation_tabs)
+                    .children(
+                        selected_room
+                            .as_ref()
+                            .and_then(|room| self.room_favorite_notice(room, palette, cx)),
+                    )
                     .children(
                         self.conversation_notifications
                             .as_ref()
@@ -1079,6 +1103,18 @@ impl Render for WorkspaceScreen {
                                         palette,
                                     )
                                     .into_any_element()
+                                }
+                                Some(room)
+                                    if conversation_view == ConversationView::FilesAndLinks =>
+                                {
+                                    self.render_shared_items(
+                                        &room,
+                                        is_narrow,
+                                        timeline_width,
+                                        palette,
+                                        window,
+                                        cx,
+                                    )
                                 }
                                 Some(room) if conversation_view == ConversationView::Pins => self
                                     .render_pinned_messages(

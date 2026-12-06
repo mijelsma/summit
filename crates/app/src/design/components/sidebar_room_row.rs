@@ -27,6 +27,8 @@ use crate::{
     presentation::conversation_label,
 };
 
+pub(super) const STARRED_ROOM_SCOPE: &str = "starred";
+
 #[derive(IntoElement)]
 pub(super) struct SidebarRoomRow {
     pub(super) index: usize,
@@ -100,7 +102,12 @@ impl RenderOnce for SidebarRoomRow {
                 .text_color(rgb(symbol_color))
                 .into_any_element(),
         };
-        Button::new(("room", index))
+        let row_id = if focus_scope == STARRED_ROOM_SCOPE {
+            ("starred-room", index)
+        } else {
+            ("room", index)
+        };
+        Button::new(row_id)
             .track_focus(&focus)
             .accessibility_label(accessible_name)
             .mx(px(space::SM))

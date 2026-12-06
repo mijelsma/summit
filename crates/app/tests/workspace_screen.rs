@@ -49,17 +49,24 @@ use matrix_workspace_core::{
     PinnedMessagesFuture, ProfileError, ProfilePicture, ProfilePictureEdit, ReactionError,
     ReactionFuture, RedactMessageError, RedactMessageFuture, RemoteSignOutStatus,
     RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess, RoomDirectory,
-    RoomDirectoryError, RoomDirectoryFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryPage,
-    RoomHistoryRequest, RoomInvitation, RoomMentionTargets, RoomMentionTargetsFuture,
-    RoomNotificationError, RoomNotificationFuture, RoomNotificationMode, RoomNotificationRules,
-    RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch, RoomSyncError, RoomSyncFuture,
-    RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate, SaveDisplayNameFuture, SaveDraftFuture,
-    SaveProfilePictureFuture, SavedAccountsFuture, SendAttachmentError, SendAttachmentFuture,
-    SendTextError, SendTextFuture, SessionRestoreError, SessionRestoreFuture, SessionRestorer,
-    SessionSignOut, SignInAttempt, SignInCapabilities, SignInProvider, SignOutError, SignOutFuture,
-    SignOutOutcome, SsoAuthenticator, SsoSignInError, SsoSignInFuture, SsoSignInOutcome,
-    StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji, WorkspaceSnapshot,
+    RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError,
+    RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
+    RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
+    RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
+    RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate,
+    SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture, SavedAccountsFuture,
+    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, SessionRestoreError,
+    SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt, SignInCapabilities,
+    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInError,
+    SsoSignInFuture, SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture,
+    VerificationEmoji, WorkspaceSnapshot,
 };
+
+#[path = "workspace_screen/favorites.rs"]
+mod favorites;
+
+#[path = "workspace_screen/shared_items.rs"]
+mod shared_items;
 
 #[path = "workspace_screen/pins.rs"]
 mod pins;
@@ -1054,6 +1061,9 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
         window.within("message-composer").click(input, cx);
         window.input(draft, cx);
         window.click("conversation-messages-tab", cx);
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("conversation-files-tab").focused(), Some(true));
         window.press("right", cx);
         window.render_frame(cx);
         assert_eq!(window.find("conversation-pins-tab").focused(), Some(true));
@@ -11644,6 +11654,7 @@ struct RoomRequests {
     sent: RefCell<Vec<OutgoingText>>,
     updates: RefCell<VecDeque<RoomSyncFuture>>,
     pin_requests: RefCell<VecDeque<(Vec<String>, PinnedMessagesFuture)>>,
+    favorites: RefCell<VecDeque<(&'static str, bool, RoomFavoriteFuture)>>,
     read_receipts: RefCell<VecDeque<MarkRoomReadFuture>>,
     marked_read: RefCell<Vec<(String, String)>>,
     typing_notices: RefCell<Vec<(String, bool)>>,
@@ -11677,6 +11688,23 @@ impl RoomAccess for RoomRequests {
             .pop_front()
             .expect("expected a pinned message request");
         assert_eq!(event_ids, expected_ids);
+        result
+    }
+
+    fn set_room_favorite(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        favorite: bool,
+    ) -> RoomFavoriteFuture {
+        assert!(self.expected_accounts.borrow().contains(&account));
+        let (expected_room, expected_favorite, result) = self
+            .favorites
+            .borrow_mut()
+            .pop_front()
+            .expect("expected favorite request");
+        assert_eq!(room_id, expected_room);
+        assert_eq!(favorite, expected_favorite);
         result
     }
 
@@ -11917,6 +11945,7 @@ fn room_requests(requests: impl IntoIterator<Item = FixtureRoomListFuture>) -> R
         sent: RefCell::default(),
         updates: RefCell::default(),
         pin_requests: RefCell::default(),
+        favorites: RefCell::default(),
         read_receipts: RefCell::default(),
         marked_read: RefCell::default(),
         typing_notices: RefCell::default(),

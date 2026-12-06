@@ -118,6 +118,8 @@ mod room;
 mod room_access;
 mod room_directory;
 mod room_directory_error;
+mod room_favorite;
+mod room_favorite_error;
 mod room_history_error;
 mod room_history_page;
 mod room_history_request;
@@ -275,11 +277,13 @@ pub use room_access::{
     ChannelCreationFuture, ChannelJoinFuture, DirectChatFuture, DownloadAttachmentFuture,
     EditMessageFuture, GroupCreationFuture, InvitationFuture, MarkRoomReadFuture, PinnedMessages,
     PinnedMessagesFuture, ReactionFuture, RedactMessageFuture, RoomAccess, RoomDirectoryFuture,
-    RoomHistoryFuture, RoomMentionTargetsFuture, RoomSyncFuture, SendAttachmentFuture,
-    SendTextFuture, TypingNoticeFuture,
+    RoomFavoriteFuture, RoomHistoryFuture, RoomMentionTargetsFuture, RoomSyncFuture,
+    SendAttachmentFuture, SendTextFuture, TypingNoticeFuture,
 };
 pub use room_directory::RoomDirectory;
 pub use room_directory_error::RoomDirectoryError;
+pub use room_favorite::RoomFavorite;
+pub use room_favorite_error::RoomFavoriteError;
 pub use room_history_error::RoomHistoryError;
 pub use room_history_page::RoomHistoryPage;
 pub use room_history_request::RoomHistoryRequest;

@@ -38,6 +38,7 @@ mod recover_backup_key;
 mod redact_message;
 mod retained_store_locator;
 mod room_directory;
+mod room_favorites;
 mod room_history;
 mod room_invitations;
 mod room_mention_targets;
