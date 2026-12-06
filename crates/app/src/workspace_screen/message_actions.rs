@@ -184,6 +184,12 @@ impl WorkspaceScreen {
         cx: &Context<Self>,
     ) -> AnyElement {
         let editable = message.attachment().is_none();
+        let current_pin = self
+            .workspace
+            .selected_room()
+            .filter(|room| room.can_manage_pins() && message.id.starts_with('$'))
+            .map(|room| room.pinned_event_ids().contains(&message.id));
+        let pin_pending = self.pin_change_pending();
         let screen = cx.weak_entity();
         let label = "Message actions";
         action_button(
@@ -231,6 +237,22 @@ impl WorkspaceScreen {
                     move |_, _, cx| {
                         let _ = screen.update(cx, |screen, cx| {
                             screen.copy_message_link(target.clone(), cx)
+                        });
+                    },
+                ));
+            }
+            if let Some(pinned) = current_pin {
+                let target = target.clone();
+                let screen = screen.clone();
+                let label = if pinned {
+                    "Unpin message"
+                } else {
+                    "Pin message"
+                };
+                menu = menu.item(PopupMenuItem::new(label).disabled(pin_pending).on_click(
+                    move |_, _, cx| {
+                        let _ = screen.update(cx, |screen, cx| {
+                            screen.set_message_pinned(target.clone(), !pinned, cx)
                         });
                     },
                 ));

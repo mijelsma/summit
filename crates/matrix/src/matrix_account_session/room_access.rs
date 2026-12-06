@@ -7,10 +7,10 @@ use matrix_workspace_core::{
     DownloadAttachmentFuture, EditMessageError, EditMessageFuture, GroupCreationError,
     GroupCreationFuture, InvitationError, InvitationFuture, InvitationResponse, MarkRoomReadError,
     MarkRoomReadFuture, MessagePermalinkError, MessagePermalinkFuture, OutgoingAttachment,
-    OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction, OutgoingText,
-    PinnedMessageError, PinnedMessagesFuture, ReactionError, ReactionFuture, RedactMessageError,
-    RedactMessageFuture, RoomAccess, RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteError,
-    RoomFavoriteFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryRequest,
+    OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction, OutgoingText, PinChangeError,
+    PinChangeFuture, PinnedMessageError, PinnedMessagesFuture, ReactionError, ReactionFuture,
+    RedactMessageError, RedactMessageFuture, RoomAccess, RoomDirectoryError, RoomDirectoryFuture,
+    RoomFavoriteError, RoomFavoriteFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryRequest,
     RoomMentionTargetsError, RoomMentionTargetsFuture, RoomSyncError, RoomSyncFuture,
     SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, TypingNoticeError,
     TypingNoticeFuture,
@@ -18,15 +18,27 @@ use matrix_workspace_core::{
 
 use super::{MatrixAccountSession, active_client};
 use crate::{
-    create_channel::create_channel, create_group::create_group, direct_chat::open_direct_chat,
-    download_attachment::download_attachment, edit_message::edit_message,
-    join_channel::join_channel, message_permalink::message_permalink,
-    redact_message::redact_message, room_directory::load_room_directory,
-    room_favorites::set_room_favorite, room_history::load_room_history,
-    room_invitations::respond_to_invitation, room_mention_targets::load_room_mention_targets,
-    room_pins::load_pinned_messages, room_read::mark_room_read, room_sync::sync_room_updates,
-    room_typing::set_typing, sdk_operation::run_sdk_operation, send_attachment::send_attachment,
-    send_reaction::send_reaction, send_text::send_text,
+    create_channel::create_channel,
+    create_group::create_group,
+    direct_chat::open_direct_chat,
+    download_attachment::download_attachment,
+    edit_message::edit_message,
+    join_channel::join_channel,
+    message_permalink::message_permalink,
+    redact_message::redact_message,
+    room_directory::load_room_directory,
+    room_favorites::set_room_favorite,
+    room_history::load_room_history,
+    room_invitations::respond_to_invitation,
+    room_mention_targets::load_room_mention_targets,
+    room_pins::{load_pinned_messages, set_message_pinned},
+    room_read::mark_room_read,
+    room_sync::sync_room_updates,
+    room_typing::set_typing,
+    sdk_operation::run_sdk_operation,
+    send_attachment::send_attachment,
+    send_reaction::send_reaction,
+    send_text::send_text,
 };
 
 impl RoomAccess for MatrixAccountSession {
@@ -78,6 +90,26 @@ impl RoomAccess for MatrixAccountSession {
             MessagePermalinkError::SessionChanged,
             MessagePermalinkError::Unavailable,
             move |client, _| message_permalink(client, room_id, event_id),
+        )
+    }
+
+    fn set_message_pinned(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        event_id: String,
+        pinned: bool,
+    ) -> PinChangeFuture {
+        let session = self.clone();
+        run_sdk_operation(
+            async move {
+                // Serialize read-modify-write pairs and resolve the account after waiting.
+                let _guard = session.pin_writes.lock().await;
+                let client = active_client(&session.authenticated_client, &account)
+                    .ok_or(PinChangeError::Unavailable)?;
+                set_message_pinned(client, &room_id, &event_id, pinned).await
+            },
+            PinChangeError::RequestFailed,
         )
     }
 

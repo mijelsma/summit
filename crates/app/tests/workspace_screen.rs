@@ -46,20 +46,20 @@ use matrix_workspace_core::{
     MessageAlertScheduleField, MessageEdit, MessageMention, MessagePermalinkFuture,
     MessageReaction, NotificationDock, OutgoingAttachment, OutgoingMessageEdit,
     OutgoingMessageRedaction, OutgoingReaction, OutgoingText, PasswordAuthenticator,
-    PasswordSignInError, PasswordSignInFuture, PinnedMessagesFuture, ProfileError, ProfilePicture,
-    ProfilePictureEdit, ReactionError, ReactionFuture, RedactMessageError, RedactMessageFuture,
-    RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess,
-    RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError,
-    RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
-    RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
-    RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
-    RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate,
-    SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture, SavedAccountsFuture,
-    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, SessionRestoreError,
-    SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt, SignInCapabilities,
-    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInError,
-    SsoSignInFuture, SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture,
-    VerificationEmoji, WorkspaceSnapshot,
+    PasswordSignInError, PasswordSignInFuture, PinChangeFuture, PinnedMessagesFuture, ProfileError,
+    ProfilePicture, ProfilePictureEdit, ReactionError, ReactionFuture, RedactMessageError,
+    RedactMessageFuture, RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture,
+    Room, RoomAccess, RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture,
+    RoomHistoryError, RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation,
+    RoomMentionTargets, RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture,
+    RoomNotificationMode, RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate,
+    RoomSyncBatch, RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate,
+    RoomTypingUpdate, SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture,
+    SavedAccountsFuture, SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture,
+    SessionRestoreError, SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt,
+    SignInCapabilities, SignInProvider, SignOutError, SignOutFuture, SignOutOutcome,
+    SsoAuthenticator, SsoSignInError, SsoSignInFuture, SsoSignInOutcome,
+    StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji, WorkspaceSnapshot,
 };
 
 #[path = "workspace_screen/favorites.rs"]
@@ -12093,6 +12093,7 @@ struct RoomRequests {
     message_permalink_requests:
         RefCell<VecDeque<(&'static str, &'static str, MessagePermalinkFuture)>>,
     pin_requests: RefCell<VecDeque<(Vec<String>, PinnedMessagesFuture)>>,
+    pin_changes: RefCell<VecDeque<(&'static str, bool, PinChangeFuture)>>,
     favorites: RefCell<VecDeque<(&'static str, bool, RoomFavoriteFuture)>>,
     read_receipts: RefCell<VecDeque<MarkRoomReadFuture>>,
     marked_read: RefCell<Vec<(String, String)>>,
@@ -12127,6 +12128,25 @@ impl RoomAccess for RoomRequests {
             .expect("expected a message permalink request");
         assert_eq!(room_id, expected_room);
         assert_eq!(event_id, expected_event);
+        result
+    }
+
+    fn set_message_pinned(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        event_id: String,
+        pinned: bool,
+    ) -> PinChangeFuture {
+        assert!(self.expected_accounts.borrow().contains(&account));
+        assert_eq!(room_id, "!studio:example.org");
+        let (expected_id, expected_pinned, result) = self
+            .pin_changes
+            .borrow_mut()
+            .pop_front()
+            .expect("expected a pin change");
+        assert_eq!(event_id, expected_id);
+        assert_eq!(pinned, expected_pinned);
         result
     }
 
@@ -12402,6 +12422,7 @@ fn room_requests(requests: impl IntoIterator<Item = FixtureRoomListFuture>) -> R
         updates: RefCell::default(),
         message_permalink_requests: RefCell::default(),
         pin_requests: RefCell::default(),
+        pin_changes: RefCell::default(),
         favorites: RefCell::default(),
         read_receipts: RefCell::default(),
         marked_read: RefCell::default(),

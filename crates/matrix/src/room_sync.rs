@@ -231,6 +231,7 @@ fn updates_room_metadata<T>(event: &Raw<T>, direct: bool) -> bool {
                 | "m.room.name"
                 | "m.room.canonical_alias"
                 | "m.room.topic"
+                | "m.room.power_levels"
                 | "m.room.redaction"
                 | "m.space.child"
         )

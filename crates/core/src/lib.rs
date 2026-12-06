@@ -109,6 +109,7 @@ mod outgoing_text;
 mod password_authenticator;
 mod password_sign_in_error;
 mod password_sign_in_request;
+mod pin_change_error;
 mod pinned_message_error;
 mod presence_availability;
 mod presence_error;
@@ -270,6 +271,7 @@ pub use outgoing_text::OutgoingText;
 pub use password_authenticator::{PasswordAuthenticator, PasswordSignInFuture};
 pub use password_sign_in_error::PasswordSignInError;
 pub use password_sign_in_request::PasswordSignInRequest;
+pub use pin_change_error::PinChangeError;
 pub use pinned_message_error::PinnedMessageError;
 pub use presence_availability::PresenceAvailability;
 pub use presence_error::PresenceError;
@@ -289,7 +291,7 @@ pub use room::Room;
 pub use room_access::{
     ChannelCreationFuture, ChannelJoinFuture, DirectChatFuture, DownloadAttachmentFuture,
     EditMessageFuture, GroupCreationFuture, InvitationFuture, MarkRoomReadFuture,
-    MessagePermalinkFuture, PinnedMessages, PinnedMessagesFuture, ReactionFuture,
+    MessagePermalinkFuture, PinChangeFuture, PinnedMessages, PinnedMessagesFuture, ReactionFuture,
     RedactMessageFuture, RoomAccess, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryFuture,
     RoomMentionTargetsFuture, RoomSyncFuture, SendAttachmentFuture, SendTextFuture,
     TypingNoticeFuture,
