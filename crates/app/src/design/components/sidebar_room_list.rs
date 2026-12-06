@@ -11,8 +11,11 @@ use gpui_kit::{
 use matrix_workspace_core::{Room, RoomKind};
 
 use super::{
-    SidebarChannelRow, SidebarDestination, SidebarSpaces, UnreadDmSidebar, avatar::sidebar_avatar,
-    sidebar::SelectRoom, sidebar_room_row::SidebarRoomRow, sidebar_space_row::SidebarSpaceRow,
+    SidebarChannelRow, SidebarDestination, SidebarSpaces, UnreadDmSidebar,
+    avatar::sidebar_avatar,
+    sidebar::SelectRoom,
+    sidebar_room_row::{STARRED_ROOM_SCOPE, SidebarRoomRow},
+    sidebar_space_row::SidebarSpaceRow,
 };
 use crate::{
     DirectMessageItem,
@@ -95,6 +98,22 @@ impl SidebarRoomList {
                 let (channels, conversations): (Vec<_>, Vec<_>) = rooms
                     .into_iter()
                     .partition(|room| room.kind == RoomKind::Channel);
+                let mut favorites = Vec::new();
+                if show_channels {
+                    favorites.extend(
+                        channels
+                            .iter()
+                            .filter_map(|room| Some((room.favorite?, room.clone()))),
+                    );
+                    favorites.sort_by(|(left_tag, left), (right_tag, right)| {
+                        left_tag
+                            .compare_positions(*right_tag)
+                            .then_with(|| left.name.cmp(&right.name))
+                            .then_with(|| left.id.cmp(&right.id))
+                    });
+                }
+                let favorite_count = favorites.len();
+                let favorite_row_count = favorite_count + usize::from(favorite_count > 0);
                 let (direct_rooms, groups): (Vec<_>, Vec<_>) = conversations
                     .into_iter()
                     .partition(|room| room.kind == RoomKind::Direct);
@@ -110,7 +129,7 @@ impl SidebarRoomList {
                     None => (Vec::new(), None),
                 };
                 let channel_header_count = usize::from(show_channels);
-                let channel_row_count = channel_header_count + channels.len();
+                let channel_row_count = favorite_row_count + channel_header_count + channels.len();
                 let channel_count = channels
                     .iter()
                     .filter(|row| matches!(row, SidebarChannelRow::Channel { .. }))
@@ -129,7 +148,22 @@ impl SidebarRoomList {
                     + direct_rooms.len()
                     + direct_messages.len()
                     + 1;
-                list.when(show_channels, |list| {
+                list.when(favorite_count > 0, |list| {
+                    list.child(
+                        conversation_section_heading(
+                            "starred-section",
+                            "Starred",
+                            IconName::Star,
+                            palette,
+                            None,
+                        )
+                        .mt(px(space::MD)),
+                    )
+                    .children(favorites.into_iter().enumerate().map(|(index, (_, room))| {
+                        self.row(index, index + 1, room, 0, STARRED_ROOM_SCOPE.into())
+                    }))
+                })
+                .when(show_channels, |list| {
                     list.child(
                         conversation_section_heading(
                             "channels-section",
@@ -147,7 +181,7 @@ impl SidebarRoomList {
                         .into_iter()
                         .enumerate()
                         .filter_map(|(index, item)| {
-                            let index = index + channel_header_count;
+                            let index = index + favorite_row_count + channel_header_count;
                             match item {
                                 SidebarChannelRow::Channel {
                                     room,

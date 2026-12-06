@@ -1,8 +1,11 @@
 use gpui_kit::{
-    App, Context, Subscription, Window, WindowAppearance,
+    App, Context, Hsla, Subscription, Window, WindowAppearance,
     component::{ActiveTheme as _, Theme, ThemeMode},
+    rgba,
 };
 use matrix_workspace_core::AppearancePreference;
+
+use super::tokens::color;
 
 /// Keeps GPUI Kit's single theme owner aligned with the window appearance.
 ///
@@ -35,6 +38,12 @@ pub(crate) fn apply_appearance(
     let mode = theme_mode(preference, window.appearance());
     if cx.theme().mode != mode {
         Theme::change(mode, Some(window), cx);
+    }
+
+    // GPUI Kit reloads the registered colors when the mode changes.
+    let backdrop: Hsla = rgba(color::MODAL_BACKDROP).into();
+    if cx.theme().overlay != backdrop {
+        Theme::update(cx, |theme| theme.overlay = backdrop);
     }
 }
 

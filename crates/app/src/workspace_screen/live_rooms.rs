@@ -13,10 +13,10 @@ use matrix_workspace_core::{
 use super::{
     WorkspaceScreen, attachment_delivery::AttachmentDelivery,
     attachment_download::AttachmentDownload, composer_mentions::ComposerMentionPicker,
-    draft_persistence::PersistentDrafts, message_alert_history::MessageAlertHistory,
-    message_delivery::MessageDelivery, message_reactions::MessageReactions,
-    read_progress::ReadProgress, room_history::RoomHistory, room_invitations::RoomInvitations,
-    typing_presence::TypingPresence,
+    conversation_favorites::FavoriteChanges, draft_persistence::PersistentDrafts,
+    message_alert_history::MessageAlertHistory, message_delivery::MessageDelivery,
+    message_reactions::MessageReactions, read_progress::ReadProgress, room_history::RoomHistory,
+    room_invitations::RoomInvitations, typing_presence::TypingPresence,
 };
 use crate::{
     WorkspaceStatus,
@@ -31,6 +31,7 @@ pub(super) struct LiveRooms {
     pub(super) member_avatars: Option<Rc<dyn MemberAvatars>>,
     pub(super) persistent_drafts: Option<PersistentDrafts>,
     pub(super) mention_picker: Option<Entity<ComposerMentionPicker>>,
+    pub(super) favorites: FavoriteChanges,
     pub(super) history: RoomHistory,
     pub(super) delivery: MessageDelivery,
     pub(super) attachments: AttachmentDelivery,
@@ -87,6 +88,7 @@ impl LiveRooms {
             cx.observe_in(connection, window, |screen, connection, window, cx| {
                 let account = connection.read(cx).authenticated_account().cloned();
                 screen.reconcile_live_account(account, window, cx);
+                screen.update_dock_badge(cx);
             });
         Self {
             source,
@@ -94,6 +96,7 @@ impl LiveRooms {
             member_avatars,
             persistent_drafts: draft_store.map(PersistentDrafts::new),
             mention_picker: None,
+            favorites: FavoriteChanges::default(),
             history: RoomHistory::default(),
             delivery: MessageDelivery::default(),
             attachments: AttachmentDelivery::Idle,
@@ -144,6 +147,19 @@ impl WorkspaceScreen {
     pub(super) fn can_show_conversations(&self, cx: &App) -> bool {
         // A frame can render before the account observer clears the old projection.
         self.live_rooms.is_none() || self.current_live_rooms(cx).is_some()
+    }
+
+    pub(super) fn update_dock_badge(&self, cx: &App) {
+        if let Some(connection) = &self.connection {
+            connection.read(cx).update_dock_badge(cx, || {
+                self.current_live_rooms(cx).is_some()
+                    && self
+                        .workspace
+                        .rooms()
+                        .iter()
+                        .any(|room| room.read_state.unread_count > 0)
+            });
+        }
     }
 
     fn reconcile_live_account(
@@ -198,6 +214,7 @@ impl WorkspaceScreen {
         live.sync_status = None;
         live.message_alerts = MessageAlertHistory::default();
         live.history.clear();
+        live.favorites = FavoriteChanges::default();
         live.delivery = MessageDelivery::default();
         live.clear_attachment_transfers();
         live.read_progress = ReadProgress::Idle;
@@ -209,6 +226,8 @@ impl WorkspaceScreen {
         self.workspace.replace_rooms(Vec::new());
         self.new_message = None;
         self.conversation_view = Default::default();
+        self.conversation_pins = Default::default();
+        self.shared_items = Default::default();
         self.composer_reply_to = None;
         self.drafts = ConversationDrafts::default();
         if let Some(resume) = resume {
@@ -270,6 +289,7 @@ impl WorkspaceScreen {
                     }
                     screen.start_room_updates(account, request_id, window, cx);
                 }
+                screen.update_dock_badge(cx);
                 cx.notify();
             });
         });
@@ -347,12 +367,15 @@ impl WorkspaceScreen {
         }
         let RoomSyncBatch {
             directory,
+            pin_updates,
+            favorite_updates,
             timelines,
             read_updates,
             typing_updates,
             message_alerts,
             notification_rules_changed,
         } = updates.unwrap_or_default();
+        let directory_changed = directory.is_some();
         if let Some(directory) = directory {
             let previous_prompt = self.workspace.selected_room().map(message_prompt);
             let removed_selection = self.workspace.reconcile_rooms(directory.joined);
@@ -360,6 +383,7 @@ impl WorkspaceScreen {
             self.space_navigation.reconcile(directory.spaces);
             if let Some(room_id) = removed_selection {
                 self.conversation_view = Default::default();
+                self.conversation_pins = Default::default();
                 live.history.clear();
                 live.mention_picker = None;
                 live.clear_attachment_transfers();
@@ -382,19 +406,28 @@ impl WorkspaceScreen {
             }
             changed = true;
         }
-        changed |= self.workspace.update_room_read_states(read_updates);
+        let pins_changed = self.workspace.update_room_pins(pin_updates);
+        changed |= pins_changed;
+        if directory_changed || !favorite_updates.is_empty() {
+            changed |= self.workspace.update_room_favorites(favorite_updates);
+            changed |= live.favorites.reconcile(self.workspace.rooms());
+        }
+        let unread_changed = self.workspace.update_room_read_states(read_updates);
+        changed |= unread_changed;
         let visible_room = if messages_visible {
             self.workspace.selected_room().map(|room| room.id.as_str())
         } else {
             None
         };
-        if live.message_alerts.should_alert(
+        if let Some(alert) = live.message_alerts.consume(
             message_alerts,
             visible_room,
             status.is_none() && !reconnecting,
         ) && let Some(connection) = &self.connection
         {
-            connection.read(cx).show_message_alert(account);
+            connection
+                .read(cx)
+                .show_message_alert(account, alert.kind, cx, || alert.preview_from(&timelines));
         }
         if let Some(room) = self.workspace.selected_room()
             && let Some(update) = typing_updates
@@ -403,6 +436,16 @@ impl WorkspaceScreen {
         {
             changed |= live.typing.update_peers(update, account, window, cx);
         }
+        let pin_messages_changed = self.conversation_view
+            == crate::design::components::ConversationView::Pins
+            && self.workspace.selected_room().is_some_and(|room| {
+                timelines.iter().any(|update| {
+                    update.room_id == room.id
+                        && (!update.timeline.edits.is_empty()
+                            || !update.timeline.redactions.is_empty())
+                })
+            });
+        changed |= pin_messages_changed;
         if let Some(room) = self.workspace.selected_room()
             && let Some(update) = timelines
                 .into_iter()
@@ -420,8 +463,14 @@ impl WorkspaceScreen {
             }
             changed = true;
         }
+        if directory_changed || pins_changed || pin_messages_changed {
+            self.refresh_pinned_messages(cx);
+        }
         if changed {
             cx.notify();
+        }
+        if directory_changed || unread_changed {
+            self.update_dock_badge(cx);
         }
         self.update_notification_scope(notification_rules_changed || reconnecting, cx);
         if reconnecting

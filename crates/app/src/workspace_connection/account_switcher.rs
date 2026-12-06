@@ -24,6 +24,7 @@ use crate::{
         components::{AvatarStyle, avatar},
         tokens::{breakpoint, color, dimension, radius, space, typography},
     },
+    focus_mode::FocusMode,
     homeserver_connection_state::HomeserverConnectionState,
     workspace_screen::OpenPreferences,
 };
@@ -402,10 +403,29 @@ impl WorkspaceConnection {
                         Self::open_profile_picture,
                     ));
             }
-            menu = menu
-                .item(PopupMenuItem::new("Preferences").action(Box::new(OpenPreferences)))
-                .separator()
-                .label("Account");
+            menu = menu.item(PopupMenuItem::new("Preferences").action(Box::new(OpenPreferences)));
+        }
+        let focus_active = FocusMode::is_active(cx);
+        menu = menu
+            .item(
+                PopupMenuItem::new(if focus_active {
+                    "Turn off Focus mode"
+                } else {
+                    "Focus mode"
+                })
+                .icon(IconName::Moon)
+                .checked(focus_active)
+                .on_click(|_, _, cx| {
+                    if FocusMode::is_active(cx) {
+                        FocusMode::stop(cx);
+                    } else {
+                        FocusMode::start(cx);
+                    }
+                }),
+            )
+            .separator();
+        if let Some(account) = managed.as_ref() {
+            menu = menu.label("Account");
             if has_devices {
                 menu = menu.item(account_dialog_item(
                     "Devices",
@@ -583,13 +603,16 @@ pub(super) fn account_dialog_item(
     label: &'static str,
     connection: &Entity<WorkspaceConnection>,
     account: Option<&AuthenticatedAccount>,
-    open: fn(&WorkspaceConnection, &mut Window, &mut Context<WorkspaceConnection>),
+    open: impl Fn(&WorkspaceConnection, &mut Window, &mut Context<WorkspaceConnection>)
+    + Clone
+    + 'static,
 ) -> PopupMenuItem {
     let connection = connection.clone();
     let account = account.cloned();
     PopupMenuItem::new(label).on_click(move |_, window: &mut Window, cx: &mut App| {
         let connection = connection.clone();
         let account = account.clone();
+        let open = open.clone();
         // The menu restores its own focus on dismissal before the dialog takes focus.
         window.defer(cx, move |window, cx| {
             connection.update(cx, |view, cx| {

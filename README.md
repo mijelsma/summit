@@ -11,7 +11,10 @@ and matrix-rust-sdk.
   attachments.
 - Encrypted Matrix SDK stores with native credential storage and same-origin
   browser session restoration.
-- Local message alerts with per-account pause and working-hours controls.
+- Local message alerts with per-account working hours, sound, and preview
+  preferences. Preferences can send a test notification. Message text previews
+  are opt-in and limited to unencrypted rooms. On macOS, the Dock can show
+  unread activity and bounce for incoming alerts.
 
 Ordinary sign-out retains the encrypted Matrix store on this device. The account
 menu has a separate, confirmed action for removing retained data for a
@@ -66,9 +69,24 @@ workspace** opens the sign-in dialog for another account.
 Select your avatar to open **Profile and account**, edit your display name or
 profile picture, and manage your Matrix account. **Edit status** lets you change
 availability or set and clear a status message on homeservers that support it.
-In **Notifications** you can
-pause alerts, resume them, and edit your daily working hours. Settings apply
-locally per account.
+Open **Preferences** from your
+avatar, the workspace header, or with Command+, on macOS and Ctrl+, on other
+platforms. **Availability** lets you choose notification days and hours for the
+active account on this device. **Notifications**
+contains this device’s alert controls and the current conversation’s Matrix
+notification rule. Use the avatar’s Notifications menu to pause or resume
+alerts. **Appearance** saves Light, Dark or System on this device. Controls for
+upcoming features are disabled.
+
+To search for animated GIFs, open **Preferences → Messages & media**, enable
+online GIF search, and save your own [GIPHY API key](https://developers.giphy.com/).
+Summit ships without a key and starts with online GIF search disabled. The
+preference is local to your desktop installation or browser origin. Open **GIF**
+in the composer and type a search. Results appear one second after you stop
+typing. Press Enter to search immediately. Scroll down for another page, or scroll back up
+through the same results. Choose a tile and select **Attach GIF**. Send the staged
+file as a Matrix image. Recipients use their Matrix client to open it and need
+no GIPHY key.
 
 Use the development views to inspect the synthetic workspace and shared components.
 

@@ -1,6 +1,8 @@
 //! Shared baseline tokens for the 0.1.0 workspace interface.
 
 pub mod color {
+    use gpui_kit::{Interpolate, Rgba, rgb};
+
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub struct Palette {
         pub nav_rail: u32,
@@ -18,6 +20,7 @@ pub mod color {
         pub surface_hover: u32,
         pub border: u32,
         pub border_strong: u32,
+        pub control_border: u32,
         pub text: u32,
         pub text_muted: u32,
         pub accent: u32,
@@ -55,6 +58,7 @@ pub mod color {
         surface_hover: 0xf4f1f5,
         border: 0xe7e3e8,
         border_strong: 0xc9c3cb,
+        control_border: 0x827c85,
         text: 0x1d1c1d,
         text_muted: 0x6f6871,
         accent: 0x5b4ab3,
@@ -92,6 +96,7 @@ pub mod color {
         surface_hover: 0x2b2e33,
         border: 0x35383d,
         border_strong: 0x565960,
+        control_border: 0x777a81,
         text: 0xe8e8e8,
         text_muted: 0xababad,
         accent: 0xa89cf0,
@@ -113,8 +118,96 @@ pub mod color {
         avatar_lilac_text: 0xd5c4ff,
     };
 
+    pub(crate) const MODAL_BACKDROP: u32 = 0x00000085;
+
+    pub(crate) type ThemeSwatch = (&'static str, [u32; 2]);
+
+    pub(crate) const THEME_SWATCHES: [(&str, &[ThemeSwatch]); 4] = [
+        (
+            "Single color",
+            &[
+                ("Summit Plum", [0x6a3771, 0x36264e]),
+                ("Ember", [0xe47c46, 0x8c321c]),
+                ("Amber", [0xffe894, 0xc98a16]),
+                ("Evergreen", [0x39a77b, 0x175844]),
+                ("Glacier", [0x398fb4, 0x123b5a]),
+                ("Mulberry", [0xcc7099, 0x71304e]),
+                ("Graphite", [0x9b9faa, 0x41444e]),
+                ("Indigo", [0x756fcb, 0x252758]),
+            ],
+        ),
+        (
+            "Contrast",
+            &[
+                ("Midnight", [0x57616b, 0x0d1015]),
+                ("Iris", [0xa97aaa, 0x3e2150]),
+            ],
+        ),
+        (
+            "Color blends",
+            &[
+                ("Wildflower", [0xcfa0eb, 0xd15888]),
+                ("Deep Current", [0x515e72, 0x3441b1]),
+                ("Mango Sorbet", [0xffd0c8, 0xe7a920]),
+                ("Alpine Meadow", [0xbbe48d, 0x6a9cdb]),
+                ("Fig & Oat", [0xe0c7ae, 0xc978a1]),
+                ("Tide Pool", [0x41ae88, 0x12596b]),
+                ("Cedar", [0x84934a, 0x5c392c]),
+                ("Skyline", [0xf1a9c0, 0x37a9d8]),
+                ("Sea Glass", [0x87e3d8, 0xa584d8]),
+                ("Citrus Grove", [0xe7b91b, 0x2d7647]),
+                ("Copperleaf", [0xb87b51, 0x78652d]),
+                ("First Light", [0xffdfbf, 0xe981a7]),
+            ],
+        ),
+        (
+            "Summit classics",
+            &[
+                ("Juniper", [0x927c54, 0x255e54]),
+                ("Festival", [0x70cde8, 0xd86f9e]),
+                ("Dusk", [0x2d7496, 0x53523c]),
+                ("Snowfield", [0xf2f9fb, 0x84d0e7]),
+                ("Harbor", [0x3877bc, 0x133e6b]),
+                ("Peach Bloom", [0xfad5d4, 0xe68269]),
+            ],
+        ),
+    ];
+
     pub fn for_dark_mode(dark: bool) -> Palette {
         if dark { DARK } else { LIGHT }
+    }
+
+    pub(crate) fn for_workspace(dark: bool, focused: bool, progress: f32) -> Palette {
+        let palette = for_dark_mode(dark);
+        // Keep selected text, fill and focus ring together. On the dark theme
+        // their contrast would disappear mid-transition if both colors faded.
+        let (nav_active, nav_active_text, nav_active_focus) = if focused {
+            (0xecedf0, 0x23252a, 0x344055)
+        } else {
+            (
+                palette.nav_active,
+                palette.nav_active_text,
+                palette.nav_active_focus,
+            )
+        };
+        let blend = |from, to| match progress {
+            0. => from,
+            1. => to,
+            _ => u32::from(Rgba::interpolate(rgb(from), rgb(to), progress)) >> 8,
+        };
+        Palette {
+            nav_rail: blend(palette.nav_rail, 0x23252a),
+            nav_sidebar: blend(palette.nav_sidebar, 0x383a40),
+            nav_hover: blend(palette.nav_hover, 0x494c53),
+            nav_border: blend(palette.nav_border, 0x555861),
+            nav_search: blend(palette.nav_search, 0x41444b),
+            nav_active,
+            nav_active_text,
+            nav_active_focus,
+            nav_text: blend(palette.nav_text, 0xf3f4f6),
+            nav_muted: blend(palette.nav_muted, 0xcdd0d6),
+            ..palette
+        }
     }
 }
 
@@ -140,14 +233,42 @@ pub mod dimension {
     pub(crate) const MESSAGE_CONTINUATION_MIN: f32 = 29.;
     pub(crate) const READ_STATUS_HEIGHT: f32 = 34.;
     pub const WORKSPACE_RAIL: f32 = 64.;
+    pub(crate) const FOCUS_PANEL_WIDTH: f32 = 320.;
     pub(crate) const WORKSPACE_MARK: f32 = 42.;
+    pub(crate) const WORKSPACE_UNREAD_BADGE: f32 = 17.;
     pub(crate) const WORKSPACE_PICKER_WIDTH: f32 = 304.;
     pub(crate) const WORKSPACE_SEARCH_MAX_WIDTH: f32 = 560.;
     pub(crate) const WORKSPACE_TOP_BAR: f32 = 42.;
     pub(crate) const WORKSPACE_TOP_BAR_ACTION: f32 = 32.;
     pub(crate) const CONVERSATION_TAB_LABELS_WIDTH: f32 = 520.;
-    pub(crate) const PREFERENCES_WIDTH: f32 = 680.;
-    pub(crate) const PREFERENCES_NAV_WIDTH: f32 = 168.;
+    pub(crate) const PREFERENCES_WIDTH: f32 = 800.;
+    pub(crate) const PREFERENCES_NAV_WIDTH: f32 = 212.;
+    pub(crate) const PREFERENCES_HEIGHT: f32 = 616.;
+    pub(crate) const PREFERENCES_NAV_ROW: f32 = 30.;
+    pub(crate) const PREFERENCES_NAV_ICON: f32 = 16.;
+    pub(crate) const PREFERENCES_NAV_CHOICE_WIDTH: f32 = 200.;
+    pub(crate) const PREFERENCES_NAV_PREVIEW_HEIGHT: f32 = 66.;
+    pub(crate) const THEME_SWATCH: f32 = 38.;
+    pub(crate) const THEME_PRESET_HEIGHT: f32 = 58.;
+    pub(crate) const THEME_COLOR_POPOVER_WIDTH: f32 = 296.;
+    pub(crate) const THEME_COLOR_PLANE_SIZE: f32 = 126.;
+    pub(crate) const THEME_HUE_TRACK_HEIGHT: f32 = 10.;
+    pub(crate) const PREFERENCES_SELECT_WIDTH: f32 = 284.;
+    pub(crate) const PREFERENCES_ICON_SELECT_WIDTH: f32 = 300.;
+    pub(crate) const PREFERENCES_SELECT_ICON: f32 = 18.;
+    pub(crate) const WORKING_DAY_LABEL_WIDTH: f32 = 106.;
+    pub(crate) const WORKING_DAYS_WIDTH: f32 = 160.;
+    pub(crate) const WORKING_TIME_WIDTH: f32 = 130.;
+    pub(crate) const PREFERENCES_FIELD_HEIGHT: f32 = 36.;
+    pub(crate) const PREFERENCES_RADIO_SIZE: f32 = 14.;
+    pub(crate) const PREFERENCES_RADIO_DOT: f32 = 8.;
+    pub(crate) const PREFERENCES_COLOR_MODE_HEIGHT: f32 = 40.;
+    pub(crate) const PREFERENCES_CAMERA_PREVIEW_WIDTH: f32 = 428.;
+    pub(crate) const PREFERENCES_HEADER_GUTTER: f32 = 28.;
+    pub(crate) const PREFERENCES_FIELD_WIDTH: f32 = 364.;
+    pub(crate) const GIF_PICKER_WIDTH: f32 = 536.;
+    pub(crate) const GIF_ROW_HEIGHT: f32 = 108.;
+    pub(crate) const GIF_GRID_HEIGHT: f32 = 300.;
     pub const RAIL_ICON: f32 = 20.;
     pub(crate) const RAIL_DESTINATION_MARK: f32 = 34.;
     pub const SIDEBAR: f32 = 248.;
@@ -159,7 +280,7 @@ pub mod dimension {
     pub const COMPOSER_MIN: f32 = 104.;
     pub(crate) const COMPOSER_TOOL: f32 = 26.;
     pub(crate) const COMPOSER_TOOL_ICON: f32 = 15.;
-    pub(crate) const EMOJI_CHOICE: f32 = 44.;
+    pub(crate) const EMOJI_CHOICE: f32 = 40.;
     pub(crate) const MENTION_PICKER_WIDTH: f32 = 288.;
     pub(crate) const MENTION_PICKER_LIST_HEIGHT: f32 = 224.;
     pub(crate) const MENTION_PICKER_ROW_HEIGHT: f32 = 44.;
@@ -191,6 +312,7 @@ pub mod typography {
     pub const SECTION: f32 = 11.;
     pub const META: f32 = 12.;
     pub const BODY: f32 = 15.;
+    pub(crate) const EMOJI_PREVIEW: f32 = 22.;
     pub const TITLE: f32 = 18.;
 }
 
@@ -203,6 +325,7 @@ pub mod radius {
 pub mod breakpoint {
     pub const NARROW: f32 = 760.;
     pub const WIDE: f32 = 960.;
+    pub(crate) const THEME_GRID: f32 = 520.;
 }
 
 #[cfg(test)]
@@ -238,6 +361,36 @@ mod tests {
             assert!(contrast(palette.nav_active_focus, palette.nav_active) >= 3.);
             assert!(contrast(palette.nav_active, palette.nav_hover) >= 3.);
             assert!(contrast(palette.nav_active_text, palette.nav_active) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn focus_blends_navigation_without_changing_the_reading_surface() {
+        for dark in [false, true] {
+            let normal = color::for_workspace(dark, false, 0.);
+            let focused = color::for_workspace(dark, true, 1.);
+            assert_eq!(normal, color::for_dark_mode(dark));
+
+            for step in 0..=10 {
+                for active in [false, true] {
+                    let progress = step as f32 / 10.;
+                    let colors = color::for_workspace(dark, active, progress);
+                    assert_eq!(colors.surface, normal.surface);
+                    assert_eq!(colors.text, normal.text);
+                    assert!(contrast(colors.nav_text, colors.nav_rail) >= 4.5);
+                    assert!(contrast(colors.nav_muted, colors.nav_sidebar) >= 4.5);
+                    assert!(contrast(colors.nav_active_text, colors.nav_active) >= 4.5);
+                    assert!(contrast(colors.nav_active_focus, colors.nav_active) >= 3.);
+                }
+            }
+
+            let halfway = color::for_workspace(dark, true, 0.5);
+            assert_ne!(halfway.nav_rail, normal.nav_rail);
+            assert_ne!(halfway.nav_rail, focused.nav_rail);
+            assert_ne!(halfway.nav_sidebar, normal.nav_sidebar);
+            assert_ne!(halfway.nav_sidebar, focused.nav_sidebar);
+            assert_ne!(halfway.nav_search, normal.nav_search);
+            assert_ne!(halfway.nav_search, focused.nav_search);
         }
     }
 

@@ -7,7 +7,7 @@ use gpui_kit::{
 use matrix_workspace_core::Room;
 
 use super::{
-    SidebarDestination, SidebarDmFilter, SidebarNavigation, SidebarSpaces,
+    SidebarDestination, SidebarDmFilter, SidebarNavigation, SidebarSpaces, destination_label_icon,
     sidebar_room_list::SidebarRoomList,
 };
 use crate::{
@@ -95,6 +95,27 @@ pub(crate) fn conversation_sidebar(
         channel_actions,
         list_action,
     );
+    let identity = workspace_control.unwrap_or_else(|| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(typography::TITLE))
+                    .child(workspace_name),
+            )
+            .children(workspace_subtitle.map(|subtitle| {
+                div()
+                    .truncate()
+                    .text_size(px(typography::SECTION))
+                    .text_color(rgb(palette.nav_muted))
+                    .child(subtitle)
+            }))
+            .into_any_element()
+    });
 
     div()
         .id("conversation-sidebar")
@@ -120,29 +141,8 @@ pub(crate) fn conversation_sidebar(
                 .flex()
                 .flex_shrink_0()
                 .items_center()
-                .justify_between()
-                .child(workspace_control.unwrap_or_else(|| {
-                    div()
-                        .min_w(px(0.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(typography::TITLE))
-                                .child(workspace_name),
-                        )
-                        .children(workspace_subtitle.map(|subtitle| {
-                            div()
-                                .truncate()
-                                .text_size(px(typography::SECTION))
-                                .text_color(rgb(palette.nav_muted))
-                                .child(subtitle)
-                        }))
-                        .into_any_element()
-                }))
+                .gap(px(space::SM))
+                .child(div().min_w_0().flex_1().child(identity))
                 .child(
                     div()
                         .flex()
@@ -163,7 +163,7 @@ pub(crate) fn conversation_sidebar(
         }))
         .children(
             (destination != SidebarDestination::Home || search.is_some()).then(|| {
-                let title = destination.label();
+                let title = destination_label_icon(destination).0;
                 div()
                     .id("sidebar-destination-header")
                     .test_support()

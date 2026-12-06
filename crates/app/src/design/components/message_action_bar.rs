@@ -1,6 +1,6 @@
 use gpui_kit::{
-    AnyElement, App, IntoElement, RenderOnce, Role, TestSupportExt as _, Window, div, prelude::*,
-    px, rgb,
+    AnyElement, App, Div, IntoElement, RenderOnce, Role, TestSupportExt as _, Window, div,
+    prelude::*, px, rgb,
 };
 
 use super::message_row::MESSAGE_ROW_HOVER_GROUP;
@@ -13,6 +13,19 @@ pub(crate) struct MessageActionBar {
     pub(crate) buttons: Vec<AnyElement>,
 }
 
+impl MessageActionBar {
+    pub(crate) fn surface(palette: Palette) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .rounded(px(radius::MD))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.surface))
+            .px(px(space::XS))
+    }
+}
+
 impl RenderOnce for MessageActionBar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = window
@@ -20,20 +33,13 @@ impl RenderOnce for MessageActionBar {
             .read(cx)
             .clone();
         let touch = window.last_input_was_touch();
-        div()
+        Self::surface(self.palette)
             .id("message-action-bar")
             .test_support()
             .role(Role::Group)
             .aria_label("Message actions")
             .track_focus(&focus)
             .tab_stop(false)
-            .flex()
-            .items_center()
-            .rounded(px(radius::MD))
-            .border_1()
-            .border_color(rgb(self.palette.border))
-            .bg(rgb(self.palette.surface))
-            .px(px(space::XS))
             // Transparent (not hidden) at rest so its buttons remain in the
             // tab order. Focus anywhere in the group reveals the same bar.
             .when(!self.narrow && !touch, |bar| {
