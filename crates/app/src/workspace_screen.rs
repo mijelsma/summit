@@ -24,6 +24,7 @@ mod message_delete_dialog;
 mod message_delivery;
 mod message_edit_dialog;
 mod message_link_copy;
+mod message_pin_change;
 mod message_reactions;
 mod message_reply;
 mod preferences;
@@ -116,6 +117,7 @@ pub struct WorkspaceScreen {
     conversation_view: ConversationView,
     conversation_pins: conversation_pins::ConversationPins,
     message_link_copy: message_link_copy::MessageLinkCopy,
+    message_pin_change: message_pin_change::MessagePinChange,
     shared_items: conversation_shared_items::SharedItemsView,
     new_message: Option<Entity<ConversationFinder>>,
     new_message_focus: FocusHandle,
@@ -352,6 +354,7 @@ impl WorkspaceScreen {
             conversation_view: ConversationView::Messages,
             conversation_pins: Default::default(),
             message_link_copy: Default::default(),
+            message_pin_change: Default::default(),
             shared_items: Default::default(),
             new_message: None,
             new_message_focus: cx.focus_handle(),
@@ -397,6 +400,7 @@ impl WorkspaceScreen {
         }
         self.pending_message_reveal = None;
         self.message_link_copy = Default::default();
+        self.message_pin_change = Default::default();
         if let Some(live) = &mut self.live_rooms {
             live.history.clear_selection();
             live.mention_picker = None;
@@ -1093,6 +1097,7 @@ impl Render for WorkspaceScreen {
                             .map(|action| div().px(px(space::LG)).py(px(space::SM)).child(action)),
                     )
                     .children(self.message_link_notice(palette, cx))
+                    .children(self.message_pin_notice(palette, cx))
                     .child(
                         div()
                             .id("conversation-view-panel")

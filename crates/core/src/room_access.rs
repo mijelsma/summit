@@ -5,16 +5,18 @@ use crate::{
     DownloadAttachmentError, EditMessageError, GroupCreationError, InvitationError,
     InvitationResponse, MarkRoomReadError, Message, MessageEdit, MessagePermalinkError,
     MessageReaction, OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction,
-    OutgoingReaction, OutgoingText, PinnedMessageError, ReactionError, RedactMessageError, Room,
-    RoomDirectory, RoomDirectoryError, RoomFavoriteError, RoomHistoryError, RoomHistoryPage,
-    RoomHistoryRequest, RoomMentionTargets, RoomMentionTargetsError, RoomSyncBatch, RoomSyncError,
-    SendAttachmentError, SendTextError, TypingNoticeError,
+    OutgoingReaction, OutgoingText, PinChangeError, PinnedMessageError, ReactionError,
+    RedactMessageError, Room, RoomDirectory, RoomDirectoryError, RoomFavoriteError,
+    RoomHistoryError, RoomHistoryPage, RoomHistoryRequest, RoomMentionTargets,
+    RoomMentionTargetsError, RoomSyncBatch, RoomSyncError, SendAttachmentError, SendTextError,
+    TypingNoticeError,
 };
 
 pub type RoomDirectoryFuture =
     Pin<Box<dyn Future<Output = Result<RoomDirectory, RoomDirectoryError>>>>;
 pub type MessagePermalinkFuture =
     Pin<Box<dyn Future<Output = Result<String, MessagePermalinkError>>>>;
+pub type PinChangeFuture = Pin<Box<dyn Future<Output = Result<(), PinChangeError>>>>;
 pub type PinnedMessages = BTreeMap<String, Result<Message, PinnedMessageError>>;
 pub type PinnedMessagesFuture =
     Pin<Box<dyn Future<Output = Result<PinnedMessages, PinnedMessageError>>>>;
@@ -66,6 +68,14 @@ pub trait RoomAccess {
         room_id: String,
         event_id: String,
     ) -> MessagePermalinkFuture;
+
+    fn set_message_pinned(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        event_id: String,
+        pinned: bool,
+    ) -> PinChangeFuture;
 
     fn load_pinned_messages(
         &self,

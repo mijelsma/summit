@@ -12,6 +12,7 @@ pub struct Room {
     pub read_state: RoomReadState,
     pub messages: Vec<Message>,
     pinned_event_ids: Vec<String>,
+    can_manage_pins: bool,
     canonical_alias: Option<String>,
     direct_peer_avatar: Option<MemberAvatar>,
 }
@@ -36,6 +37,7 @@ impl Room {
             },
             messages,
             pinned_event_ids: Vec::new(),
+            can_manage_pins: false,
             canonical_alias: None,
             direct_peer_avatar: None,
         }
@@ -58,6 +60,15 @@ impl Room {
     pub fn with_direct_peer_avatar(mut self, avatar: Option<MemberAvatar>) -> Self {
         self.direct_peer_avatar = avatar;
         self
+    }
+
+    pub fn with_pin_management(mut self, allowed: bool) -> Self {
+        self.can_manage_pins = allowed;
+        self
+    }
+
+    pub fn can_manage_pins(&self) -> bool {
+        self.can_manage_pins
     }
 
     pub fn with_pinned_event_ids(mut self, event_ids: Vec<String>) -> Self {

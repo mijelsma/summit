@@ -70,6 +70,7 @@ pub struct MatrixAccountSession {
     authenticated_client: Shared<Mutex<Option<ActiveMatrixClient>>>,
     persistence: Option<PlatformSessionPersistence>,
     thumbnail_edits: Shared<workspace_thumbnail::ThumbnailEdits>,
+    pin_writes: Shared<tokio::sync::Mutex<()>>,
 }
 
 const DEVICE_DISPLAY_NAME: &str = "Summit";
@@ -79,6 +80,7 @@ impl Default for MatrixAccountSession {
         Self {
             authenticated_client: Shared::default(),
             thumbnail_edits: Shared::default(),
+            pin_writes: Shared::default(),
             #[cfg(target_family = "wasm")]
             persistence: PlatformSessionPersistence::system().ok(),
             #[cfg(not(target_family = "wasm"))]
@@ -561,6 +563,7 @@ impl MatrixAccountSession {
             authenticated_client: Shared::default(),
             persistence: Some(persistence),
             thumbnail_edits: Shared::default(),
+            pin_writes: Shared::default(),
         }
     }
 }
@@ -868,6 +871,148 @@ mod tests {
                 .iter()
                 .all(|request| request.url.path().ends_with("/m.favourite"))
         );
+    }
+
+    #[tokio::test]
+    async fn changes_pins_using_fresh_room_state_and_respects_power_levels() {
+        use matrix_workspace_core::PinChangeError;
+        use serde_json::json;
+        use wiremock::matchers::{body_json, path_regex};
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let local = TempDir::new().unwrap();
+        let session = MatrixAccountSession::with_native_persistence(NativeSessionPersistence::new(
+            local.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        ));
+        let account = session
+            .authenticate(
+                PasswordSignInRequest::new(
+                    server.uri(),
+                    "alice".into(),
+                    "synthetic-password".into(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let room_id = "!managed:example.org";
+        let state = |kind, id, content| {
+            json!({
+                "type": kind, "state_key": "", "event_id": id,
+                "sender": "@alice:example.org", "origin_server_ts": 1, "content": content,
+            })
+        };
+        let powers = |id, level| {
+            state(
+                "m.room.power_levels",
+                id,
+                json!({
+                    "users": {"@alice:example.org": level}, "events": {"m.room.pinned_events": 50}
+                }),
+            )
+        };
+        for (next_batch, events) in [
+            (
+                "pins-can-edit",
+                vec![
+                    state(
+                        "m.room.create",
+                        "$created",
+                        json!({"creator":"@alice:example.org", "room_version":"11"}),
+                    ),
+                    state(
+                        "m.room.pinned_events",
+                        "$pins-stale",
+                        json!({"pinned":["$cached-only"]}),
+                    ),
+                    powers("$admin", 50),
+                ],
+            ),
+            ("pins-cannot-edit", vec![powers("$member", 0)]),
+        ] {
+            Mock::given(method("GET"))
+                .and(path("/_matrix/client/v3/sync"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "next_batch": next_batch, "rooms":{"join":{(room_id):{"state":{"events":events}}}}
+                })))
+                .expect(1).up_to_n_times(1).mount(&server).await;
+        }
+        let directory = session.load_room_directory(account.clone()).await.unwrap();
+        assert!(directory.joined[0].can_manage_pins());
+        assert_eq!(directory.joined[0].pinned_event_ids(), ["$cached-only"]);
+
+        let pin_path = r"/_matrix/client/v3/rooms/[^/]+/state/m\.room\.pinned_events/?$";
+        for current in [
+            vec!["$first", "$fresh"],
+            vec!["$first", "$fresh", "$chosen"],
+            vec!["$first", "$fresh", "$chosen", "$later"],
+            vec!["$first", "$fresh", "$later"],
+        ] {
+            Mock::given(method("GET"))
+                .and(path_regex(pin_path))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"pinned":current})))
+                .expect(1)
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+        }
+        for (updated, response) in [
+            (
+                vec!["$first", "$fresh", "$chosen"],
+                ResponseTemplate::new(200).set_body_json(json!({"event_id":"$pinned"})),
+            ),
+            (
+                vec!["$first", "$fresh", "$later"],
+                ResponseTemplate::new(200).set_body_json(json!({"event_id":"$unpinned"})),
+            ),
+            (
+                vec!["$first", "$fresh", "$later", "$denied"],
+                ResponseTemplate::new(403)
+                    .set_body_json(json!({"errcode":"M_FORBIDDEN", "error":"synthetic denial"})),
+            ),
+        ] {
+            Mock::given(method("PUT"))
+                .and(path_regex(pin_path))
+                .and(body_json(json!({"pinned":updated})))
+                .respond_with(response)
+                .expect(1)
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+        }
+        for pinned in [true, true, false] {
+            session
+                .set_message_pinned(account.clone(), room_id.into(), "$chosen".into(), pinned)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            session
+                .set_message_pinned(account.clone(), room_id.into(), "$denied".into(), true)
+                .await,
+            Err(PinChangeError::PermissionDenied)
+        );
+        let updates = session.sync_room_updates(account.clone()).await.unwrap();
+        assert!(!updates.directory.unwrap().joined[0].can_manage_pins());
+        assert_eq!(
+            session
+                .set_message_pinned(account, room_id.into(), "$chosen".into(), true)
+                .await,
+            Err(PinChangeError::PermissionDenied)
+        );
+        let writes = server
+            .received_requests()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|request| {
+                request.method.as_str() == "PUT"
+                    && request.url.path().contains("m.room.pinned_events")
+            })
+            .count();
+        assert_eq!(writes, 3);
     }
 
     #[tokio::test]

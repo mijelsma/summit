@@ -92,6 +92,24 @@ pub fn status_banner(
             "!",
             "Couldn’t copy the message link",
         ),
+        WorkspaceStatus::SavingMessagePin => (
+            palette.accent_soft,
+            palette.accent,
+            "↻",
+            "Saving pin change…",
+        ),
+        WorkspaceStatus::MessagePinDenied => (
+            palette.danger_soft,
+            palette.danger,
+            "!",
+            "You don’t have permission to change pins in this conversation",
+        ),
+        WorkspaceStatus::MessagePinFailed => (
+            palette.danger_soft,
+            palette.danger,
+            "!",
+            "Couldn’t update the pinned messages",
+        ),
         WorkspaceStatus::UpdateAvailable => (
             palette.accent_soft,
             palette.accent,
@@ -108,7 +126,10 @@ pub fn status_banner(
                 WorkspaceStatus::IncomingCall
                 | WorkspaceStatus::CopyingMessageLink
                 | WorkspaceStatus::MessageLinkCopied
-                | WorkspaceStatus::MessageLinkFailed => true,
+                | WorkspaceStatus::MessageLinkFailed
+                | WorkspaceStatus::SavingMessagePin
+                | WorkspaceStatus::MessagePinDenied
+                | WorkspaceStatus::MessagePinFailed => true,
                 #[cfg(target_arch = "wasm32")]
                 WorkspaceStatus::MessageLinkReady => true,
                 _ => false,

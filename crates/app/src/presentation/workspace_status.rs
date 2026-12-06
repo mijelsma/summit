@@ -15,6 +15,9 @@ pub enum WorkspaceStatus {
     MessageLinkReady,
     MessageLinkCopied,
     MessageLinkFailed,
+    SavingMessagePin,
+    MessagePinDenied,
+    MessagePinFailed,
 }
 
 impl WorkspaceStatus {

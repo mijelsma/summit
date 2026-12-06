@@ -268,3 +268,241 @@ fn pins_fetch_in_pages_and_retry_only_the_failed_rows(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(source.pin_requests.borrow().is_empty());
 }
+
+#[gpui_kit::test]
+fn edits_message_pins_and_preserves_a_draft_while_sync_confirms_changes(cx: &mut TestAppContext) {
+    use matrix_workspace_core::PinChangeError;
+
+    let source = room_requests([Box::pin(async {
+        Ok(vec![
+            joined_channel()
+                .with_pin_management(true)
+                .with_pinned_event_ids(vec!["$locked".into()]),
+        ])
+    }) as FixtureRoomListFuture]);
+    source.history.borrow_mut().push_back((
+        STUDIO,
+        Box::pin(async {
+            let mut history = RoomHistoryPage::default();
+            history.timeline.messages.push(Message::new(
+                "$peer",
+                "@bob:example.org",
+                "09:12",
+                "Keep this",
+            ));
+            Ok(history)
+        }),
+    ));
+    source.pin_requests.borrow_mut().push_back((
+        vec!["$locked".into()],
+        Box::pin(async {
+            Ok(BTreeMap::from([(
+                "$locked".into(),
+                Err(PinnedMessageError::MissingKeys),
+            )]))
+        }),
+    ));
+    source.pin_changes.borrow_mut().extend([
+        (
+            "$peer",
+            true,
+            Box::pin(async { Err(PinChangeError::RequestFailed) }) as PinChangeFuture,
+        ),
+        ("$peer", true, Box::pin(async { Ok(()) }) as PinChangeFuture),
+        (
+            "$locked",
+            false,
+            Box::pin(async { Ok(()) }) as PinChangeFuture,
+        ),
+    ]);
+    let release = Rc::new(Cell::new(0));
+    let waiter = Rc::new(Cell::new(None::<Waker>));
+    for (index, pins) in [vec!["$locked", "$peer"], vec!["$peer"]]
+        .into_iter()
+        .enumerate()
+    {
+        let release = release.clone();
+        let waiter = waiter.clone();
+        source
+            .updates
+            .borrow_mut()
+            .push_back(Box::pin(poll_fn(move |cx| {
+                if release.get() <= index {
+                    waiter.set(Some(cx.waker().clone()));
+                    return Poll::Pending;
+                }
+                Poll::Ready(Ok(RoomSyncBatch {
+                    pin_updates: BTreeMap::from([(
+                        STUDIO.into(),
+                        pins.iter().map(|id| (*id).into()).collect(),
+                    )]),
+                    ..RoomSyncBatch::default()
+                }))
+            })));
+    }
+    let advance_sync = |cx: &mut TestAppContext| {
+        release.set(release.get() + 1);
+        waiter.take().expect("sync waiting").wake();
+        cx.run_until_parked();
+    };
+    let window = open_restored_workspace(cx, source.clone());
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.click(("room", 0usize), cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let input = window
+            .find_by_label("Message #studio")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.click(input, cx);
+        window.input("Keep my draft", cx);
+        window.click("message-actions-$peer", cx);
+        window.render_frame(cx);
+        window.within("popup-menu").find_by_label("Pin message");
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Couldn’t update the pinned messages");
+        window.click("retry-message-pin", cx);
+        window.click("conversation-pins-tab", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.simulate_window_resize(window, size(px(620.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("This pin needs encryption keys");
+        assert!(window.try_find("pinned-message:$peer").is_none());
+    })
+    .unwrap();
+    advance_sync(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("pinned-message:$peer");
+        window.click("unpin-message:$locked", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    advance_sync(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("pinned-message:$locked").is_none());
+        window.find("pinned-message:$peer");
+        window.click("conversation-messages-tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message #studio").value(),
+            Some("Keep my draft")
+        );
+        window.click("message-actions-$peer", cx);
+        window.render_frame(cx);
+        window.within("popup-menu").find_by_label("Unpin message");
+    })
+    .unwrap();
+    assert!(source.pin_changes.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn changing_accounts_cancels_the_pending_pin_change_and_applies_room_permissions(
+    cx: &mut TestAppContext,
+) {
+    struct CancellationSignal(Rc<Cell<bool>>);
+    impl Drop for CancellationSignal {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+
+    let first = authenticated_account();
+    let second = AuthenticatedAccount::new(
+        "@reviewer:second.test".into(),
+        "https://second.test/".into(),
+    );
+    let source = room_requests([
+        Box::pin(async { Ok(vec![joined_channel().with_pin_management(true)]) })
+            as FixtureRoomListFuture,
+        Box::pin(async { Ok(vec![joined_channel()]) }),
+    ]);
+    source.expected_accounts.borrow_mut().push(second.clone());
+    for _ in 0..2 {
+        source.history.borrow_mut().push_back((
+            STUDIO,
+            Box::pin(async {
+                let mut page = RoomHistoryPage::default();
+                page.timeline.messages.push(Message::new(
+                    "$peer",
+                    "@bob:example.org",
+                    "09:12",
+                    "A peer message",
+                ));
+                Ok(page)
+            }),
+        ));
+    }
+    let cancelled = Rc::new(Cell::new(false));
+    let guard = CancellationSignal(cancelled.clone());
+    source.pin_changes.borrow_mut().push_back((
+        "$peer",
+        true,
+        Box::pin(async move {
+            let _guard = guard;
+            pending().await
+        }),
+    ));
+    let window = open_restored_workspace_with_services(cx, source, |services| {
+        services.with_account_directory(Rc::new(FixtureAccountDirectory {
+            accounts: vec![first, second],
+            fail_next: Cell::new(false),
+        }))
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.click(("room", 0usize), cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("message-actions-$peer", cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Saving pin change…");
+        open_account_picker(window, cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(cancelled.get());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find_by_label("Saving pin change…").is_none());
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("message-actions-$peer", cx);
+        window.render_frame(cx);
+        window
+            .within("popup-menu")
+            .find_by_label("Copy message link");
+        assert!(window.try_find_by_label("Pin message").is_none());
+    })
+    .unwrap();
+}

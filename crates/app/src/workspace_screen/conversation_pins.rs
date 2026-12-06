@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use matrix_workspace_core::{PinnedMessageError, PinnedMessages, Room};
 
-use super::WorkspaceScreen;
+use super::{WorkspaceScreen, message_actions::MessageActionTarget};
 use crate::{
     MessageExtras,
     design::{
@@ -163,8 +163,20 @@ impl WorkspaceScreen {
                     .rounded(px(radius::MD))
                     .border_1()
                     .border_color(rgb(palette.border));
+                let unpin = account
+                    .as_ref()
+                    .filter(|_| room.can_manage_pins())
+                    .map(|account| {
+                        self.unpin_message_button(
+                            MessageActionTarget {
+                                account: account.clone(),
+                                room_id: room_id.clone(),
+                                message_id: id.clone(),
+                            },
+                            cx,
+                        )
+                    });
                 if let Some(message) = message {
-                    let can_reveal = original.is_some_and(|message| !message.is_redacted());
                     row = row.child(message_row(
                         index,
                         message,
@@ -178,12 +190,13 @@ impl WorkspaceScreen {
                         },
                         MessageRowAccessories::default(),
                     ));
-                    if can_reveal {
-                        let id = id.clone();
-                        let room_id = room_id.clone();
-                        let account = account.clone();
-                        row = row.child(
-                            div().px(px(space::LG)).pb(px(space::SM)).child(
+                    let reveal =
+                        original
+                            .is_some_and(|message| !message.is_redacted())
+                            .then(|| {
+                                let id = id.clone();
+                                let room_id = room_id.clone();
+                                let account = account.clone();
                                 Button::new(format!("reveal-pin:{id}"))
                                     .ghost()
                                     .compact()
@@ -196,8 +209,18 @@ impl WorkspaceScreen {
                                         ) {
                                             screen.reveal_message(id.clone(), window, cx);
                                         }
-                                    })),
-                            ),
+                                    }))
+                            });
+                    if reveal.is_some() || unpin.is_some() {
+                        row = row.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(space::SM))
+                                .px(px(space::LG))
+                                .pb(px(space::SM))
+                                .children(reveal)
+                                .children(unpin),
                         );
                     }
                     return row;
@@ -235,6 +258,9 @@ impl WorkspaceScreen {
                         .text_size(px(typography::META))
                         .text_color(rgb(palette.text_muted))
                         .child(fallback),
+                )
+                .children(
+                    unpin.map(|button| div().px(px(space::LG)).pb(px(space::SM)).child(button)),
                 )
             });
         div()
