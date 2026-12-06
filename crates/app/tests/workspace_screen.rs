@@ -393,6 +393,15 @@ fn narrow_channel_list_returns_focus_and_keeps_each_draft(cx: &mut TestAppContex
             Some(true)
         );
         window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.find("focus-mode-panel");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
+        window.press("tab", cx);
         assert_eq!(
             window.find_by_label("Browse channels").focused(),
             Some(true)
@@ -434,7 +443,12 @@ fn narrow_channel_list_returns_focus_and_keeps_each_draft(cx: &mut TestAppContex
         );
         window.press("tab", cx);
         window.press("tab", cx);
-        assert_eq!(window.find_by_label("Open #product").focused(), Some(true));
+        assert_eq!(
+            window
+                .find_by_label("Open #product, 4 unread messages")
+                .focused(),
+            Some(true)
+        );
         window.press("space", cx);
         window.render_frame(cx);
         assert!(window.find_all("conversation-sidebar").is_empty());
@@ -7622,7 +7636,10 @@ fn focus_mode_uses_the_same_session_across_windows_and_preserves_a_narrow_draft(
     .unwrap();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
+        window.find("focus-mode-panel");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
         window.find_by_label("Open #review, 4 unread messages");
         window.click("rail-activity", cx);
         window.render_frame(cx);
@@ -7644,7 +7661,8 @@ fn focus_mode_uses_the_same_session_across_windows_and_preserves_a_narrow_draft(
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("workspace-focus-mode").is_none());
+        assert!(window.try_find("workspace-rail").is_none());
+        window.find("workspace-focus-mode");
         open_account_menu(window, cx);
         window.find_by_label("Turn off Focus mode");
         window.press("down", cx);
@@ -7760,7 +7778,9 @@ fn focus_mode_suppresses_alerts_across_accounts_without_changing_their_policy(
     assert_eq!(dock.attention.get(), None);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.press("enter", cx);
+        window.click("focus-turn-off", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
     })
     .unwrap();
     assert!(dock.badge.get());
@@ -7769,6 +7789,8 @@ fn focus_mode_suppresses_alerts_across_accounts_without_changing_their_policy(
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("workspace-focus-mode", cx);
+        window.render_frame(cx);
+        window.press("escape", cx);
         window.render_frame(cx);
         open_account_picker(window, cx);
         window.press("down", cx);
@@ -7811,6 +7833,83 @@ fn focus_mode_suppresses_alerts_across_accounts_without_changing_their_policy(
     assert_eq!(dock.attention.get(), Some(DockBounce::Once));
     assert_eq!(backend.preferences.borrow()[&first], first_preferences);
     assert_eq!(backend.preferences.borrow()[&second], second_preferences);
+}
+
+#[gpui_kit::test]
+fn focus_mode_duration_replaces_the_timer_and_expires_in_a_compact_window(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let window = open_test_workspace(
+        cx,
+        620.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    let choose_duration = |label: &str, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+        window.click("focus-duration", cx);
+        window.render_frame(cx);
+        let option = window.find_by_label(label).path().last().unwrap().clone();
+        window.click(option, cx);
+    };
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-focus-mode", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-duration").label(),
+            Some("Focus duration, Until I turn it off")
+        );
+        let panel = window.find("focus-mode-panel").bounds();
+        assert!(panel.left() >= px(0.) && panel.right() <= px(620.));
+        choose_duration("30 minutes", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(15 * 60));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-duration").label(),
+            Some("Focus duration, 30 minutes")
+        );
+        choose_duration("1 hour", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(30 * 60));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-duration").label(),
+            Some("Focus duration, 1 hour")
+        );
+    })
+    .unwrap();
+    cx.executor().advance_clock(Duration::from_secs(31 * 60));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.click("workspace-focus-mode", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-duration").label(),
+            Some("Focus duration, Until I turn it off")
+        );
+        window.click("focus-availability-preferences", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.find("preferences-page");
+        assert_eq!(window.find("preferences-back").focused(), Some(true));
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

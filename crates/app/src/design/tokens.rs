@@ -174,6 +174,27 @@ pub mod color {
     pub fn for_dark_mode(dark: bool) -> Palette {
         if dark { DARK } else { LIGHT }
     }
+
+    pub(crate) fn for_workspace(dark: bool, focused: bool) -> Palette {
+        let palette = for_dark_mode(dark);
+        if focused {
+            Palette {
+                nav_rail: 0x23252a,
+                nav_sidebar: 0x383a40,
+                nav_hover: 0x494c53,
+                nav_border: 0x555861,
+                nav_search: 0x41444b,
+                nav_active: 0xecedf0,
+                nav_active_text: 0x23252a,
+                nav_active_focus: 0x344055,
+                nav_text: 0xf3f4f6,
+                nav_muted: 0xcdd0d6,
+                ..palette
+            }
+        } else {
+            palette
+        }
+    }
 }
 
 pub mod space {
@@ -198,6 +219,7 @@ pub mod dimension {
     pub(crate) const MESSAGE_CONTINUATION_MIN: f32 = 29.;
     pub(crate) const READ_STATUS_HEIGHT: f32 = 34.;
     pub const WORKSPACE_RAIL: f32 = 64.;
+    pub(crate) const FOCUS_PANEL_WIDTH: f32 = 320.;
     pub(crate) const WORKSPACE_MARK: f32 = 42.;
     pub(crate) const WORKSPACE_UNREAD_BADGE: f32 = 17.;
     pub(crate) const WORKSPACE_PICKER_WIDTH: f32 = 304.;

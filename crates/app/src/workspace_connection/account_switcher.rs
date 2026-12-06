@@ -407,7 +407,13 @@ impl WorkspaceConnection {
                 })
                 .icon(IconName::Moon)
                 .checked(focus_active)
-                .on_click(|_, _, cx| FocusMode::toggle(cx)),
+                .on_click(|_, _, cx| {
+                    if FocusMode::is_active(cx) {
+                        FocusMode::stop(cx);
+                    } else {
+                        FocusMode::start(cx);
+                    }
+                }),
             )
             .separator();
         if let Some(account) = managed.as_ref() {

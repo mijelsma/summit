@@ -60,7 +60,7 @@ use crate::{
             MessageRowStyle, SelectRoom, SidebarDestination, SidebarLayout, SidebarNavigation,
             WorkspaceEmptyState, WorkspaceHeading, avatar, composer, conversation_details,
             conversation_sidebar, message_body_width, message_row, status_banner, timeline_date,
-            unread_divider, workspace_empty_state, workspace_focus_button, workspace_header,
+            unread_divider, workspace_empty_state, workspace_focus_control, workspace_header,
             workspace_mark, workspace_rail, workspace_top_bar,
         },
         tokens::{breakpoint, color, dimension, space, typography},
@@ -708,7 +708,8 @@ impl WorkspaceScreen {
 impl Render for WorkspaceScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = window.viewport_size().width;
-        let palette = color::for_dark_mode(cx.theme().is_dark());
+        let focus_active = FocusMode::is_active(cx);
+        let palette = color::for_workspace(cx.theme().is_dark(), focus_active);
         let nav_button = ButtonCustomVariant::new(cx)
             .foreground(rgb(palette.nav_text).into())
             .hover(rgb(palette.nav_hover).into())
@@ -739,7 +740,6 @@ impl Render for WorkspaceScreen {
             });
         });
         let navigation_preferences = self.navigation_settings.read(cx).preferences;
-        let focus_active = FocusMode::is_active(cx);
         let unread_count =
             if show_conversations && !navigation_preferences.icons_only && !focus_active {
                 self.workspace.total_unread_count()
@@ -945,11 +945,12 @@ impl Render for WorkspaceScreen {
                     workspace,
                     rail_account,
                     self.rail_create_menu(nav_button.color(rgb(palette.nav_search).into()), cx),
-                    workspace_focus_button(
+                    workspace_focus_control(
                         &self.focus_mode_button,
                         nav_button,
                         palette,
                         focus_active,
+                        Anchor::LeftCenter,
                     ),
                     rail_navigation,
                 ))
@@ -1128,6 +1129,15 @@ impl Render for WorkspaceScreen {
             .text_color(rgb(palette.text))
             .child(workspace_top_bar(
                 global_search,
+                (!is_wide && can_navigate).then(|| {
+                    workspace_focus_control(
+                        &self.focus_mode_button,
+                        nav_button,
+                        palette,
+                        focus_active,
+                        Anchor::TopRight,
+                    )
+                }),
                 window.is_window_active(),
                 palette,
             ))

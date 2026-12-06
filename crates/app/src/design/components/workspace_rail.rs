@@ -1,19 +1,9 @@
 use std::sync::Arc;
 
-use gpui_kit::{
-    AnyElement, FocusHandle, IntoElement, RenderImage,
-    assets::IconName,
-    component::button::{Button, ButtonCustomVariant, ButtonVariants as _},
-    div,
-    prelude::*,
-    px, rgb,
-};
+use gpui_kit::{AnyElement, IntoElement, RenderImage, div, prelude::*, px, rgb};
 
 use super::{AvatarStyle, SidebarNavigation, avatar, count_badge};
-use crate::{
-    design::tokens::{color::Palette, dimension, space},
-    focus_mode::FocusMode,
-};
+use crate::design::tokens::{color::Palette, dimension, space};
 
 pub(crate) fn workspace_rail(
     palette: Palette,
@@ -40,42 +30,6 @@ pub(crate) fn workspace_rail(
         .children(create_menu)
         .child(focus_button)
         .children(account_menu)
-}
-
-pub(crate) fn workspace_focus_button(
-    focus: &FocusHandle,
-    nav_button: ButtonCustomVariant,
-    palette: Palette,
-    focus_active: bool,
-) -> AnyElement {
-    let focus = focus.clone();
-    Button::new("workspace-focus-mode")
-        .compact()
-        .custom(if focus_active {
-            nav_button
-                .color(rgb(palette.nav_active).into())
-                .foreground(rgb(palette.nav_active_text).into())
-                .hover(rgb(palette.nav_active).into())
-                .active(rgb(palette.nav_active).into())
-        } else {
-            nav_button.color(rgb(palette.nav_search).into())
-        })
-        .size(px(dimension::RAIL_DESTINATION_MARK))
-        .rounded_full()
-        .icon(IconName::Moon)
-        .accessibility_label("Focus mode")
-        .toggled(focus_active)
-        .tooltip(if focus_active {
-            "Turn off Focus mode"
-        } else {
-            "Turn on Focus mode"
-        })
-        .track_focus(&focus)
-        .on_click(move |_, window, cx| {
-            focus.focus(window, cx);
-            FocusMode::toggle(cx);
-        })
-        .into_any_element()
 }
 
 pub(crate) fn workspace_mark(
