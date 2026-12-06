@@ -56,7 +56,7 @@ pub(crate) use reply_context::ReplyContext;
 pub(crate) use sidebar::{SelectRoom, SidebarLayout, conversation_sidebar};
 pub(crate) use sidebar_destination::{SidebarDestination, destination_label_icon};
 pub(crate) use sidebar_dm_filter::{DmRowFocus, SidebarDmFilter, UnreadDmSidebar};
-pub(crate) use sidebar_navigation::SidebarNavigation;
+pub(crate) use sidebar_navigation::{SidebarNavigation, unread_activity_dot};
 pub(crate) use sidebar_spaces::{SidebarChannelRow, SidebarSpaces};
 pub use status_banner::status_banner;
 pub(crate) use timeline_date::timeline_date;

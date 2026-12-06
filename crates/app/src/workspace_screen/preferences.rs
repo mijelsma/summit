@@ -27,7 +27,7 @@ use gpui_kit::{
     px, rgb,
 };
 
-use matrix_workspace_core::{NavigationPreferences, TypingIndicatorVisibility};
+use matrix_workspace_core::{HomeUnreadDot, NavigationPreferences, TypingIndicatorVisibility};
 
 use self::{
     category::Category, messages_and_media::messages_and_media, theme_preview::ThemePreview,
@@ -66,6 +66,8 @@ struct PreferencesDialog {
     navigation: Entity<LocalPreferenceSettings<NavigationPreferences>>,
     typing_indicator: Entity<LocalPreferenceSettings<TypingIndicatorVisibility>>,
     _typing_indicator: Subscription,
+    home_unread_dot: Entity<LocalPreferenceSettings<HomeUnreadDot>>,
+    _home_unread_dot: Subscription,
     _navigation: Subscription,
     connection: Option<Entity<WorkspaceConnection>>,
     conversation_notifications: Option<Entity<ConversationNotifications>>,
@@ -151,6 +153,11 @@ impl WorkspaceScreen {
                 .observe(&typing_indicator, |_: &mut PreferencesDialog, _, cx| {
                     cx.notify()
                 });
+            let home_unread_dot = self.home_unread_dot.clone();
+            let home_unread_dot_changes = cx
+                .observe(&home_unread_dot, |_: &mut PreferencesDialog, _, cx| {
+                    cx.notify()
+                });
             let navigation_scroll = ScrollHandle::new();
             let categories = Category::ALL.map(|category| {
                 let focus = cx.focus_handle();
@@ -169,6 +176,8 @@ impl WorkspaceScreen {
                 _navigation: navigation_changes,
                 typing_indicator,
                 _typing_indicator: typing_indicator_changes,
+                home_unread_dot,
+                _home_unread_dot: home_unread_dot_changes,
                 connection,
                 conversation_notifications,
                 categories,
@@ -314,7 +323,7 @@ impl PreferencesDialog {
                 palette,
             ),
             Category::Navigation => navigation::navigation(&self.navigation, palette, cx),
-            Category::Home => workspace_pages::home(palette),
+            Category::Home => workspace_pages::home(&self.home_unread_dot, palette, cx),
             Category::Appearance => appearance::appearance(
                 self.appearance.clone().into_any_element(),
                 self.theme_preview.clone().into_any_element(),

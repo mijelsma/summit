@@ -51,7 +51,7 @@ use gpui_kit::{
 };
 use matrix_workspace_core::{
     AppearancePreferenceStore, ConversationDrafts, ConversationTimeline, GifIntegration,
-    HomeserverDiscovery, LocalPreferenceStore, Message, NavigationPreferences, Room,
+    HomeUnreadDot, HomeserverDiscovery, LocalPreferenceStore, Message, NavigationPreferences, Room,
     RoomHistoryRequest, RoomKind, RoomNotificationRules, TypingIndicatorVisibility,
     WorkspaceSnapshot,
 };
@@ -98,6 +98,8 @@ pub struct WorkspaceScreen {
     navigation_settings: Entity<LocalPreferenceSettings<NavigationPreferences>>,
     typing_indicator: Entity<LocalPreferenceSettings<TypingIndicatorVisibility>>,
     _typing_indicator_changes: Subscription,
+    home_unread_dot: Entity<LocalPreferenceSettings<HomeUnreadDot>>,
+    _home_unread_dot_changes: Subscription,
     _navigation_preferences: Subscription,
     focus_mode_button: FocusHandle,
     chrome_transition: WorkspaceChromeTransition,
@@ -226,6 +228,16 @@ impl WorkspaceScreen {
         self
     }
 
+    pub fn with_home_unread_dot_preferences(
+        self,
+        store: Rc<dyn LocalPreferenceStore<HomeUnreadDot>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        self.home_unread_dot
+            .update(cx, |settings, cx| settings.restore(store, cx));
+        self
+    }
+
     pub fn preview(
         appearance_store: Rc<dyn AppearancePreferenceStore>,
         window: &mut Window,
@@ -254,6 +266,8 @@ impl WorkspaceScreen {
         cx: &mut Context<Self>,
     ) -> Self {
         let appearance = cx.new(|cx| AppearanceSettings::new(appearance_store, window, cx));
+        let home_unread_dot = cx.new(|_| LocalPreferenceSettings::default());
+        let home_unread_dot_changes = cx.observe(&home_unread_dot, |_, _, cx| cx.notify());
         let typing_indicator = cx.new(|_| LocalPreferenceSettings::default());
         let typing_indicator_changes = cx.observe(&typing_indicator, |_, _, cx| cx.notify());
         let navigation_settings =
@@ -348,6 +362,8 @@ impl WorkspaceScreen {
             navigation_settings,
             typing_indicator,
             _typing_indicator_changes: typing_indicator_changes,
+            home_unread_dot,
+            _home_unread_dot_changes: home_unread_dot_changes,
             _navigation_preferences: navigation_preferences,
             focus_mode_button: cx.focus_handle().tab_stop(true),
             chrome_transition: WorkspaceChromeTransition::new(
@@ -820,12 +836,20 @@ impl Render for WorkspaceScreen {
             });
         });
         let navigation_preferences = self.navigation_settings.read(cx).preferences;
-        let unread_count =
-            if show_conversations && !navigation_preferences.icons_only && !focus_active {
-                self.workspace.total_unread_count()
-            } else {
-                0
-            };
+        let show_home_unread_dot = self.home_unread_dot.read(cx).preferences.0;
+        let unread_total = if show_conversations
+            && !focus_active
+            && (!navigation_preferences.icons_only || show_home_unread_dot)
+        {
+            self.workspace.total_unread_count()
+        } else {
+            0
+        };
+        let unread_count = if navigation_preferences.icons_only {
+            0
+        } else {
+            unread_total
+        };
         let account_menu = self.connection.as_ref().and_then(|connection| {
             let anchor = if is_wide {
                 Anchor::BottomLeft
@@ -901,6 +925,7 @@ impl Render for WorkspaceScreen {
             SidebarNavigation {
                 destination,
                 preferences: navigation_preferences,
+                home_unread: show_home_unread_dot && unread_total > 0,
                 on_select: Rc::new(move |destination, cx| {
                     let _ = screen.update(cx, |screen, cx| {
                         screen.select_sidebar_destination(destination, cx);

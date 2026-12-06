@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    App, FontWeight, IntoElement, base::Button, component::Icon, div, prelude::*, px, rgb,
+    App, FontWeight, IntoElement, TestSupportExt as _, base::Button, component::Icon, div,
+    prelude::*, px, rgb,
 };
 
 use matrix_workspace_core::NavigationPreferences;
@@ -14,6 +15,7 @@ type SelectDestination = Rc<dyn Fn(SidebarDestination, &mut App)>;
 pub(crate) struct SidebarNavigation {
     pub(crate) destination: SidebarDestination,
     pub(crate) preferences: NavigationPreferences,
+    pub(crate) home_unread: bool,
     pub(crate) on_select: SelectDestination,
 }
 
@@ -37,7 +39,23 @@ impl SidebarNavigation {
         let (label, icon) = destination_label_icon(destination);
         let on_select = self.on_select.clone();
         let active = self.destination == destination;
+        let unread = destination == SidebarDestination::Home && self.home_unread;
         let icon = Icon::new(icon).size(px(dimension::RAIL_ICON));
+        let icon = div()
+            .relative()
+            .size(px(dimension::RAIL_ICON))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon)
+            .children(unread.then(|| {
+                let color = if active {
+                    palette.nav_active_text
+                } else {
+                    palette.nav_text
+                };
+                unread_activity_dot("home-navigation-activity-dot", color)
+            }));
         let icon = if rail {
             div()
                 .size(px(dimension::RAIL_DESTINATION_MARK))
@@ -58,10 +76,11 @@ impl SidebarNavigation {
             "{}-{id}",
             if rail { "rail" } else { "sidebar-nav" }
         ))
-        .accessibility_label(if active {
-            format!("{label}, current view")
-        } else {
-            label.into()
+        .accessibility_label(match (active, unread) {
+            (true, true) => format!("{label}, current view, unread activity"),
+            (true, false) => format!("{label}, current view"),
+            (false, true) => format!("{label}, unread activity"),
+            (false, false) => label.into(),
         })
         .flex()
         .items_center()
@@ -103,4 +122,16 @@ impl SidebarNavigation {
                 .child(label)
         }))
     }
+}
+
+pub(crate) fn unread_activity_dot(id: &'static str, color: u32) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .absolute()
+        .top_0()
+        .right_0()
+        .size(px(space::XS))
+        .rounded_full()
+        .bg(rgb(color))
 }

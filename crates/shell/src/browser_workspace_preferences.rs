@@ -1,6 +1,6 @@
 use matrix_workspace_core::{
     AppearancePreference, AppearancePreferenceStore, AppearanceStorageFuture,
-    AppearanceStorageUnavailable, LocalPreferenceFuture, LocalPreferenceStore,
+    AppearanceStorageUnavailable, HomeUnreadDot, LocalPreferenceFuture, LocalPreferenceStore,
     NavigationPreferences, TypingIndicatorVisibility,
 };
 
@@ -78,6 +78,18 @@ impl LocalPreferenceStore<TypingIndicatorVisibility> for WorkspacePreferencesSto
         self.save_value(TYPING_INDICATOR_KEY, preference.storage_value())
     }
 }
+
+impl LocalPreferenceStore<HomeUnreadDot> for WorkspacePreferencesStore {
+    fn load_local(&self) -> LocalPreferenceFuture<HomeUnreadDot> {
+        self.load_value(HOME_UNREAD_DOT_KEY, HomeUnreadDot::from_storage)
+    }
+
+    fn save_local(&self, preference: HomeUnreadDot) -> LocalPreferenceFuture<bool> {
+        self.save_value(HOME_UNREAD_DOT_KEY, preference.storage_value())
+    }
+}
+
+const HOME_UNREAD_DOT_KEY: &str = "matrix-workspace-client.home-unread-dot";
 
 const TYPING_INDICATOR_KEY: &str = "matrix-workspace-client.typing-indicator";
 
