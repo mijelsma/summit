@@ -171,7 +171,7 @@ mod tests {
             incoming_call_alerts(
                 room,
                 own_user,
-                &[incoming.clone()],
+                std::slice::from_ref(&incoming),
                 &HashMap::new(),
                 timestamp
             )
