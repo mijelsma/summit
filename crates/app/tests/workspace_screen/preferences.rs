@@ -1,7 +1,8 @@
 use gpui_kit::KeyBinding;
 use matrix_workspace_client::OpenPreferences;
 use matrix_workspace_core::{
-    LocalPreferenceFuture, LocalPreferenceStore, NavigationPreferences, TypingIndicatorVisibility,
+    HomeUnreadDot, LocalPreferenceFuture, LocalPreferenceStore, NavigationPreferences,
+    TypingIndicatorVisibility,
 };
 
 use super::*;
@@ -467,7 +468,7 @@ fn preferences_keep_navigation_visible_while_the_page_scrolls(cx: &mut TestAppCo
         ] {
             let option = window.find(id);
             assert_eq!(option.label(), Some(label));
-            assert_eq!(option.disabled(), Some(true));
+            assert_eq!(option.disabled().unwrap_or(false), id != "home-unread-dot");
             let icon = window.within(id).find("preference-option-icon");
             assert!(icon.visible());
             assert!(icon.bounds().size.width > px(0.));
@@ -1511,6 +1512,110 @@ fn typing_indicator_preference_hides_live_activity_and_restores_after_retry(
             window.find("composer-typing-status").label(),
             Some("Bob Chen is typing…")
         );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn home_unread_dot_follows_preferences_read_state_and_focus_mode(cx: &mut TestAppContext) {
+    let store = Rc::new(FixtureLocalPreference::<HomeUnreadDot>::default());
+    let unread_room = || Room::new("!studio:example.org", "studio", "", 3, Vec::new());
+    let source = || {
+        let room = unread_room();
+        room_requests([Box::pin(async move { Ok(vec![room]) }) as FixtureRoomListFuture])
+    };
+    let rooms = source();
+    let release = Rc::new(Cell::new(false));
+    let waiter = Rc::new(Cell::new(None::<Waker>));
+    rooms.updates.borrow_mut().push_back(Box::pin(poll_fn({
+        let release = release.clone();
+        let waiter = waiter.clone();
+        move |cx| {
+            if !release.get() {
+                waiter.set(Some(cx.waker().clone()));
+                return Poll::Pending;
+            }
+            Poll::Ready(Ok(RoomSyncBatch {
+                read_updates: vec![RoomReadUpdate {
+                    room_id: "!studio:example.org".into(),
+                    state: RoomReadState::default(),
+                }],
+                ..RoomSyncBatch::default()
+            }))
+        }
+    })));
+    let open = |cx: &mut TestAppContext, rooms: Rc<RoomRequests>| {
+        let window = open_restored_workspace_with_screen(
+            cx,
+            rooms,
+            |services| services,
+            |screen, _, cx| screen.with_home_unread_dot_preferences(store.clone(), cx),
+        );
+        cx.run_until_parked();
+        window
+    };
+
+    let window = open(cx, rooms);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("home-navigation-activity-dot").is_none());
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-home", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("home-unread-dot").checked(), Some(false));
+        window.click("home-unread-dot", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(store.current.get(), HomeUnreadDot(true));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        window
+            .within("rail-home")
+            .find("home-navigation-activity-dot");
+        assert_eq!(
+            window.find("rail-home").label(),
+            Some("Home, current view, unread activity")
+        );
+        window.click("workspace-focus-mode", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("home-navigation-activity-dot").is_none());
+        window.click("workspace-focus-mode", cx);
+        window.render_frame(cx);
+        window
+            .within("rail-home")
+            .find("home-navigation-activity-dot");
+    })
+    .unwrap();
+
+    cx.simulate_window_resize(window, size(px(620.), px(680.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        window
+            .within("sidebar-nav-home")
+            .find("home-navigation-activity-dot");
+    })
+    .unwrap();
+    release.set(true);
+    waiter.take().expect("waiting for read update").wake();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("home-navigation-activity-dot").is_none());
+    })
+    .unwrap();
+
+    let window = open(cx, source());
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .within("rail-home")
+            .find("home-navigation-activity-dot");
     })
     .unwrap();
 }

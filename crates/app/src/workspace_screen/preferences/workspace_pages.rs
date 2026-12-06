@@ -1,11 +1,16 @@
 use gpui_kit::{
-    AnyElement, Div, IntoElement, TestSupportExt as _,
+    AnyElement, App, Div, Entity, IntoElement,
     assets::IconName,
     component::{Disableable as _, Icon, Sizable as _, checkbox::Checkbox},
     div,
     prelude::*,
-    px, rgb,
+    px,
 };
+
+use matrix_workspace_core::HomeUnreadDot;
+
+use super::preference_save_error;
+use crate::local_preference_settings::LocalPreferenceSettings;
 
 use crate::design::{
     components::{
@@ -14,6 +19,7 @@ use crate::design::{
             check, checks, description, divider, heading, icon_checkbox, radio_choice,
             radio_choices, section, unavailable_checkbox,
         },
+        unread_activity_dot,
     },
     tokens::{color::Palette, dimension, space},
 };
@@ -85,7 +91,13 @@ fn status_option(
         )
 }
 
-pub(super) fn home(palette: Palette) -> Div {
+pub(super) fn home(
+    unread_dot: &Entity<LocalPreferenceSettings<HomeUnreadDot>>,
+    palette: Palette,
+    cx: &App,
+) -> Div {
+    let state = unread_dot.read(cx);
+    let dot_editor = unread_dot.clone();
     div()
         .flex()
         .flex_col()
@@ -96,14 +108,29 @@ pub(super) fn home(palette: Palette) -> Div {
         )])))
         .child(divider(palette))
         .child(
-            section("Show activity").child(
-                icon_checkbox(
-                    "home-unread-dot",
-                    "Show a dot on Home for unread activity",
-                    unread_home_icon(palette),
+            section("Show activity")
+                .child(
+                    icon_checkbox(
+                        "home-unread-dot",
+                        "Show a dot on Home for unread activity",
+                        unread_home_icon(palette),
+                    )
+                    .disabled(state.is_busy())
+                    .checked(state.preferences.0)
+                    .on_change(move |checked, _, cx| {
+                        dot_editor.update(cx, |settings, cx| {
+                            settings.change(|value| *value = HomeUnreadDot(*checked), cx);
+                        });
+                    }),
                 )
-                .disabled(true),
-            ),
+                .children(preference_save_error(
+                    unread_dot,
+                    "home-dot-save-failed",
+                    "home-dot-save-retry",
+                    "Could not save your Home unread activity preference.",
+                    palette,
+                    cx,
+                )),
         )
         .child(divider(palette))
         .child(
@@ -174,17 +201,7 @@ fn unread_home_icon(palette: Palette) -> impl IntoElement {
         .flex()
         .items_end()
         .child(Icon::new(IconName::House).small())
-        .child(
-            div()
-                .id("home-activity-dot")
-                .test_support()
-                .absolute()
-                .top_0()
-                .right_0()
-                .size(px(space::XS))
-                .rounded_full()
-                .bg(rgb(palette.text)),
-        )
+        .child(unread_activity_dot("home-activity-dot", palette.text))
 }
 
 fn sidebar_organization(palette: Palette) -> Div {
