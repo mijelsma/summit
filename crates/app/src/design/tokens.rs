@@ -1,6 +1,8 @@
 //! Shared baseline tokens for the 0.1.0 workspace interface.
 
 pub mod color {
+    use gpui_kit::{Interpolate, Rgba, rgb};
+
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub struct Palette {
         pub nav_rail: u32,
@@ -174,6 +176,39 @@ pub mod color {
     pub fn for_dark_mode(dark: bool) -> Palette {
         if dark { DARK } else { LIGHT }
     }
+
+    pub(crate) fn for_workspace(dark: bool, focused: bool, progress: f32) -> Palette {
+        let palette = for_dark_mode(dark);
+        // Keep selected text, fill and focus ring together. On the dark theme
+        // their contrast would disappear mid-transition if both colors faded.
+        let (nav_active, nav_active_text, nav_active_focus) = if focused {
+            (0xecedf0, 0x23252a, 0x344055)
+        } else {
+            (
+                palette.nav_active,
+                palette.nav_active_text,
+                palette.nav_active_focus,
+            )
+        };
+        let blend = |from, to| match progress {
+            0. => from,
+            1. => to,
+            _ => u32::from(Rgba::interpolate(rgb(from), rgb(to), progress)) >> 8,
+        };
+        Palette {
+            nav_rail: blend(palette.nav_rail, 0x23252a),
+            nav_sidebar: blend(palette.nav_sidebar, 0x383a40),
+            nav_hover: blend(palette.nav_hover, 0x494c53),
+            nav_border: blend(palette.nav_border, 0x555861),
+            nav_search: blend(palette.nav_search, 0x41444b),
+            nav_active,
+            nav_active_text,
+            nav_active_focus,
+            nav_text: blend(palette.nav_text, 0xf3f4f6),
+            nav_muted: blend(palette.nav_muted, 0xcdd0d6),
+            ..palette
+        }
+    }
 }
 
 pub mod space {
@@ -198,6 +233,7 @@ pub mod dimension {
     pub(crate) const MESSAGE_CONTINUATION_MIN: f32 = 29.;
     pub(crate) const READ_STATUS_HEIGHT: f32 = 34.;
     pub const WORKSPACE_RAIL: f32 = 64.;
+    pub(crate) const FOCUS_PANEL_WIDTH: f32 = 320.;
     pub(crate) const WORKSPACE_MARK: f32 = 42.;
     pub(crate) const WORKSPACE_UNREAD_BADGE: f32 = 17.;
     pub(crate) const WORKSPACE_PICKER_WIDTH: f32 = 304.;
@@ -325,6 +361,36 @@ mod tests {
             assert!(contrast(palette.nav_active_focus, palette.nav_active) >= 3.);
             assert!(contrast(palette.nav_active, palette.nav_hover) >= 3.);
             assert!(contrast(palette.nav_active_text, palette.nav_active) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn focus_blends_navigation_without_changing_the_reading_surface() {
+        for dark in [false, true] {
+            let normal = color::for_workspace(dark, false, 0.);
+            let focused = color::for_workspace(dark, true, 1.);
+            assert_eq!(normal, color::for_dark_mode(dark));
+
+            for step in 0..=10 {
+                for active in [false, true] {
+                    let progress = step as f32 / 10.;
+                    let colors = color::for_workspace(dark, active, progress);
+                    assert_eq!(colors.surface, normal.surface);
+                    assert_eq!(colors.text, normal.text);
+                    assert!(contrast(colors.nav_text, colors.nav_rail) >= 4.5);
+                    assert!(contrast(colors.nav_muted, colors.nav_sidebar) >= 4.5);
+                    assert!(contrast(colors.nav_active_text, colors.nav_active) >= 4.5);
+                    assert!(contrast(colors.nav_active_focus, colors.nav_active) >= 3.);
+                }
+            }
+
+            let halfway = color::for_workspace(dark, true, 0.5);
+            assert_ne!(halfway.nav_rail, normal.nav_rail);
+            assert_ne!(halfway.nav_rail, focused.nav_rail);
+            assert_ne!(halfway.nav_sidebar, normal.nav_sidebar);
+            assert_ne!(halfway.nav_sidebar, focused.nav_sidebar);
+            assert_ne!(halfway.nav_search, normal.nav_search);
+            assert_ne!(halfway.nav_search, focused.nav_search);
         }
     }
 

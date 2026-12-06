@@ -24,6 +24,7 @@ use crate::{
         components::{AvatarStyle, avatar},
         tokens::{breakpoint, color, dimension, radius, space, typography},
     },
+    focus_mode::FocusMode,
     homeserver_connection_state::HomeserverConnectionState,
     workspace_screen::OpenPreferences,
 };
@@ -394,10 +395,29 @@ impl WorkspaceConnection {
                         Self::open_profile_picture,
                     ));
             }
-            menu = menu
-                .item(PopupMenuItem::new("Preferences").action(Box::new(OpenPreferences)))
-                .separator()
-                .label("Account");
+            menu = menu.item(PopupMenuItem::new("Preferences").action(Box::new(OpenPreferences)));
+        }
+        let focus_active = FocusMode::is_active(cx);
+        menu = menu
+            .item(
+                PopupMenuItem::new(if focus_active {
+                    "Turn off Focus mode"
+                } else {
+                    "Focus mode"
+                })
+                .icon(IconName::Moon)
+                .checked(focus_active)
+                .on_click(|_, _, cx| {
+                    if FocusMode::is_active(cx) {
+                        FocusMode::stop(cx);
+                    } else {
+                        FocusMode::start(cx);
+                    }
+                }),
+            )
+            .separator();
+        if let Some(account) = managed.as_ref() {
+            menu = menu.label("Account");
             if has_devices {
                 menu = menu.item(account_dialog_item(
                     "Devices",

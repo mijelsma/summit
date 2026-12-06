@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use chrono::{DateTime, Datelike as _, Local, Timelike as _};
 
-use gpui_kit::{Context, Task};
+use gpui_kit::{App, Context, Task};
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
     MessageAlertFuture, MessageAlertKind, MessageAlertPermission, MessageAlertPreferences,
@@ -10,6 +10,7 @@ use matrix_workspace_core::{
 };
 
 use super::WorkspaceConnection;
+use crate::focus_mode::FocusMode;
 mod controls;
 
 pub(crate) use controls::MessageAlertControls;
@@ -621,9 +622,11 @@ impl WorkspaceConnection {
         &self,
         account: &AuthenticatedAccount,
         kind: MessageAlertKind,
+        cx: &App,
         build_preview: impl FnOnce() -> Option<String>,
     ) {
-        if self.managed_account() == Some(account)
+        if !FocusMode::is_active(cx)
+            && self.managed_account() == Some(account)
             && let Some(alerts) = &self.message_alerts
         {
             alerts.show_if_allowed(account, Local::now(), kind, build_preview);
@@ -675,7 +678,13 @@ impl WorkspaceConnection {
         cx.notify();
     }
 
-    pub(crate) fn update_dock_badge(&self, has_unread: impl FnOnce() -> bool) {
+    pub(crate) fn stop_message_alert_bounce(&self) {
+        if let Some(alerts) = &self.message_alerts {
+            alerts.stop_dock_bounce();
+        }
+    }
+
+    pub(crate) fn update_dock_badge(&self, cx: &App, has_unread: impl FnOnce() -> bool) {
         let Some(dock) = self
             .message_alerts
             .as_ref()
@@ -686,7 +695,7 @@ impl WorkspaceConnection {
         let show_badge = self
             .message_alert_preferences()
             .is_some_and(|preferences| preferences.dock.badge);
-        dock.set_unread_badge(show_badge && has_unread());
+        dock.set_unread_badge(show_badge && !FocusMode::is_active(cx) && has_unread());
     }
 
     pub(super) fn cached_alert_permission_refresh(

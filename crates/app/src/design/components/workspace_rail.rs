@@ -10,6 +10,7 @@ pub(crate) fn workspace_rail(
     workspace: AnyElement,
     account_menu: Option<AnyElement>,
     create_menu: Option<AnyElement>,
+    focus_button: AnyElement,
     navigation: Option<SidebarNavigation>,
 ) -> impl IntoElement {
     div()
@@ -27,6 +28,7 @@ pub(crate) fn workspace_rail(
         .children(navigation.map(|navigation| navigation.render(true, palette)))
         .child(div().flex_1())
         .children(create_menu)
+        .child(focus_button)
         .children(account_menu)
 }
 

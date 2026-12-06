@@ -147,9 +147,9 @@ impl WorkspaceScreen {
         self.live_rooms.is_none() || self.current_live_rooms(cx).is_some()
     }
 
-    fn update_dock_badge(&self, cx: &App) {
+    pub(super) fn update_dock_badge(&self, cx: &App) {
         if let Some(connection) = &self.connection {
-            connection.read(cx).update_dock_badge(|| {
+            connection.read(cx).update_dock_badge(cx, || {
                 self.current_live_rooms(cx).is_some()
                     && self
                         .workspace
@@ -413,7 +413,7 @@ impl WorkspaceScreen {
         {
             connection
                 .read(cx)
-                .show_message_alert(account, alert.kind, || alert.preview_from(&timelines));
+                .show_message_alert(account, alert.kind, cx, || alert.preview_from(&timelines));
         }
         if let Some(room) = self.workspace.selected_room()
             && let Some(update) = typing_updates
