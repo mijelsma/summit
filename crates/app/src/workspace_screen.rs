@@ -5,6 +5,7 @@ mod attachment_thumbnail;
 mod composer_emoji;
 mod composer_mentions;
 mod conversation_dialog;
+mod conversation_favorites;
 mod conversation_finder;
 mod conversation_message_search;
 mod conversation_notifications;
@@ -1029,6 +1030,9 @@ impl Render for WorkspaceScreen {
                         heading,
                         is_narrow,
                         navigation_control,
+                        selected_room
+                            .as_ref()
+                            .and_then(|room| self.room_favorite_control(room, palette, cx)),
                         [
                             self.conversation_notifications
                                 .as_ref()
@@ -1045,6 +1049,11 @@ impl Render for WorkspaceScreen {
                         palette,
                     ))
                     .children(conversation_tabs)
+                    .children(
+                        selected_room
+                            .as_ref()
+                            .and_then(|room| self.room_favorite_notice(room, palette, cx)),
+                    )
                     .children(
                         self.conversation_notifications
                             .as_ref()

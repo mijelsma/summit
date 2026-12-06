@@ -8,10 +8,11 @@ use matrix_workspace_core::{
     GroupCreationFuture, InvitationError, InvitationFuture, InvitationResponse, MarkRoomReadError,
     MarkRoomReadFuture, OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction,
     OutgoingReaction, OutgoingText, ReactionError, ReactionFuture, RedactMessageError,
-    RedactMessageFuture, RoomAccess, RoomDirectoryError, RoomDirectoryFuture, RoomHistoryError,
-    RoomHistoryFuture, RoomHistoryRequest, RoomMentionTargetsError, RoomMentionTargetsFuture,
-    RoomSyncError, RoomSyncFuture, SendAttachmentError, SendAttachmentFuture, SendTextError,
-    SendTextFuture, TypingNoticeError, TypingNoticeFuture,
+    RedactMessageFuture, RoomAccess, RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteError,
+    RoomFavoriteFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryRequest,
+    RoomMentionTargetsError, RoomMentionTargetsFuture, RoomSyncError, RoomSyncFuture,
+    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, TypingNoticeError,
+    TypingNoticeFuture,
 };
 
 use super::{MatrixAccountSession, active_client};
@@ -19,11 +20,11 @@ use crate::{
     create_channel::create_channel, create_group::create_group, direct_chat::open_direct_chat,
     download_attachment::download_attachment, edit_message::edit_message,
     join_channel::join_channel, redact_message::redact_message,
-    room_directory::load_room_directory, room_history::load_room_history,
-    room_invitations::respond_to_invitation, room_mention_targets::load_room_mention_targets,
-    room_read::mark_room_read, room_sync::sync_room_updates, room_typing::set_typing,
-    sdk_operation::run_sdk_operation, send_attachment::send_attachment,
-    send_reaction::send_reaction, send_text::send_text,
+    room_directory::load_room_directory, room_favorites::set_room_favorite,
+    room_history::load_room_history, room_invitations::respond_to_invitation,
+    room_mention_targets::load_room_mention_targets, room_read::mark_room_read,
+    room_sync::sync_room_updates, room_typing::set_typing, sdk_operation::run_sdk_operation,
+    send_attachment::send_attachment, send_reaction::send_reaction, send_text::send_text,
 };
 
 impl RoomAccess for MatrixAccountSession {
@@ -33,6 +34,20 @@ impl RoomAccess for MatrixAccountSession {
             RoomDirectoryError::SessionChanged,
             RoomDirectoryError::Unavailable,
             |client, _| load_room_directory(client),
+        )
+    }
+
+    fn set_room_favorite(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        favorite: bool,
+    ) -> RoomFavoriteFuture {
+        self.run_room_operation(
+            account,
+            RoomFavoriteError::RoomUnavailable,
+            RoomFavoriteError::RequestFailed,
+            move |client, _| async move { set_room_favorite(client, &room_id, favorite).await },
         )
     }
 

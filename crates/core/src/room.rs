@@ -1,4 +1,4 @@
-use crate::{MemberAvatar, Message, RoomKind, RoomReadState};
+use crate::{MemberAvatar, Message, RoomFavorite, RoomKind, RoomReadState};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Room {
@@ -6,6 +6,7 @@ pub struct Room {
     pub name: String,
     pub kind: RoomKind,
     pub topic: String,
+    pub favorite: Option<RoomFavorite>,
     pub read_state: RoomReadState,
     pub messages: Vec<Message>,
     direct_peer_avatar: Option<MemberAvatar>,
@@ -24,6 +25,7 @@ impl Room {
             name: name.into(),
             kind: RoomKind::Channel,
             topic: topic.into(),
+            favorite: None,
             read_state: RoomReadState {
                 unread_count,
                 marker: None,
