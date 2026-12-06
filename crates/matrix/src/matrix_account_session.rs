@@ -695,6 +695,111 @@ mod tests {
     };
 
     #[tokio::test]
+    async fn favorites_project_cached_tags_and_write_only_the_favorite_tag() {
+        use matrix_workspace_core::RoomFavorite;
+        use serde_json::json;
+        use wiremock::matchers::path_regex;
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let local = TempDir::new().unwrap();
+        let session = MatrixAccountSession::with_native_persistence(NativeSessionPersistence::new(
+            local.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        ));
+        let account = session
+            .authenticate(
+                PasswordSignInRequest::new(
+                    server.uri(),
+                    "alice".into(),
+                    "synthetic-password".into(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let room_id = "!favorite-room:example.org";
+        let sync = |batch: &str, tags: serde_json::Value| {
+            json!({
+                "next_batch": batch,
+                "rooms": {"join": {(room_id): {
+                    "state": {"events": [
+                        {"type":"m.room.name","state_key":"","sender":"@alice:example.org","origin_server_ts":0,"event_id":"$favorite-name","content":{"name":"Favorite room"}}
+                    ]},
+                    "account_data": {"events": [{"type":"m.tag","content":{"tags":tags}}]}
+                }}}
+            })
+        };
+        for (batch, tags) in [
+            (
+                "favorite-initial",
+                json!({"m.favourite":{"order":0.4},"m.lowpriority":{},"u.work":{}}),
+            ),
+            ("favorite-removed", json!({"m.lowpriority":{},"u.work":{}})),
+            (
+                "favorite-added",
+                json!({"m.favourite":{},"m.lowpriority":{},"u.work":{}}),
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path("/_matrix/client/v3/sync"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(sync(batch, tags)))
+                .up_to_n_times(1)
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let directory = session.load_room_directory(account.clone()).await.unwrap();
+        assert_eq!(
+            directory.joined[0].favorite,
+            Some(RoomFavorite::new(Some(0.4)))
+        );
+        session
+            .set_room_favorite(account.clone(), room_id.into(), true)
+            .await
+            .unwrap();
+        let tag_path = r"/_matrix/client/v3/user/[^/]+/rooms/[^/]+/tags/m\.favourite$";
+        Mock::given(method("DELETE"))
+            .and(path_regex(tag_path))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("PUT"))
+            .and(path_regex(tag_path))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        session
+            .set_room_favorite(account.clone(), room_id.into(), false)
+            .await
+            .unwrap();
+        let removed = session.sync_room_updates(account.clone()).await.unwrap();
+        assert_eq!(removed.favorite_updates.get(room_id), Some(&None));
+        session
+            .set_room_favorite(account.clone(), room_id.into(), true)
+            .await
+            .unwrap();
+        let added = session.sync_room_updates(account).await.unwrap();
+        assert_eq!(
+            added.favorite_updates.get(room_id),
+            Some(&Some(RoomFavorite::default()))
+        );
+        let requests = server.received_requests().await.unwrap();
+        let tag_requests: Vec<_> = requests
+            .iter()
+            .filter(|request| request.url.path().contains("/tags/"))
+            .collect();
+        assert_eq!(tag_requests.len(), 2);
+        assert!(
+            tag_requests
+                .iter()
+                .all(|request| request.url.path().ends_with("/m.favourite"))
+        );
+    }
+
+    #[tokio::test]
     async fn updates_room_notification_rules_without_losing_a_previous_write_before_sync() {
         use wiremock::matchers::{path_regex, query_param};
 

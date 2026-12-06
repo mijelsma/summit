@@ -1,10 +1,13 @@
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    time::Duration,
+};
 
 use matrix_sdk::{
     Client, Error,
     config::SyncSettings,
     deserialized_responses::RawAnySyncOrStrippedTimelineEvent,
-    ruma::{push::Action, serde::Raw},
+    ruma::{events::AnyRoomAccountDataEvent, push::Action, serde::Raw},
     sync::State,
 };
 use matrix_workspace_core::{
@@ -17,6 +20,7 @@ use crate::{
     message_authors::apply_timeline_authors,
     public_read_receipts::sync_receipts,
     room_directory::{project_directory, visible_memberships},
+    room_favorites::project_favorite,
     room_history::{project_timeline, redaction_rules},
     room_read::project_room_read_state,
     room_typing::project_room_typing,
@@ -71,6 +75,7 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
     } else {
         Some(project_directory(&client, MatrixDataSource::Homeserver).await)
     };
+    let mut favorite_updates = BTreeMap::new();
     let mut timelines = Vec::new();
     let mut read_updates = Vec::new();
     let mut typing_updates = Vec::new();
@@ -79,6 +84,14 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
         let Some(room) = client.get_room(&room_id) else {
             continue;
         };
+        if !room.is_space() && room.direct_targets().is_empty() {
+            for event in &joined.account_data {
+                if let Ok(AnyRoomAccountDataEvent::Tag(event)) = event.deserialize() {
+                    favorite_updates
+                        .insert(room_id.to_string(), project_favorite(&event.content.tags));
+                }
+            }
+        }
         if !room.is_space() {
             read_updates.push(RoomReadUpdate {
                 room_id: room_id.to_string(),
@@ -126,6 +139,7 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
     }
     Ok(RoomSyncBatch {
         directory,
+        favorite_updates,
         timelines,
         read_updates,
         typing_updates,
