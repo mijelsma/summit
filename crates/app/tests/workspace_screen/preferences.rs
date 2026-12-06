@@ -1027,6 +1027,26 @@ fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_cho
         window.render_frame(cx);
         window.click("notify-test-banner", cx);
         assert_eq!(backend.delivered.get(), 3);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("notify-test-banner-status").label(),
+            Some("Test notification sent.")
+        );
+        backend.reject_next_example.set(true);
+        window.click("notify-test-banner", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("notify-test-banner-status").label(),
+            Some("Couldn’t show the test notification. Check your device or browser’s notification settings.")
+        );
         backend.permission.set(MessageAlertPermission::Blocked);
         window.render_frame(cx);
         assert_eq!(window.find("notify-test-banner").disabled(), Some(true));
@@ -1095,7 +1115,6 @@ fn dock_preferences_follow_unread_activity_and_keep_the_subordinate_choice(
                             room_id: "!background:example.org".into(),
                             event_id: format!("$incoming-{index}"),
                             kind: MessageAlertKind::ChannelMessage,
-                            can_preview: false,
                         }]
                     },
                     ..Default::default()

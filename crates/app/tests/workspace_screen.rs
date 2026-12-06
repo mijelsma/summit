@@ -7184,6 +7184,7 @@ struct FixtureMessageAlerts {
     cached_policy: Cell<bool>,
     requests: Cell<usize>,
     delivered: Cell<usize>,
+    reject_next_example: Cell<bool>,
     dock: Option<FixtureNotificationDock>,
     last_delivery: RefCell<
         Option<(
@@ -7302,6 +7303,17 @@ impl MessageAlertBackend for FixtureMessageAlerts {
             alert.sound(),
         )));
     }
+
+    fn show_example(
+        &self,
+        alert: matrix_workspace_core::MessageAlert<'static>,
+    ) -> MessageAlertFuture<bool> {
+        let submitted = !self.reject_next_example.replace(false);
+        if submitted {
+            self.show(alert);
+        }
+        Box::pin(async move { submitted })
+    }
 }
 
 impl FixtureMessageAlerts {
@@ -7317,6 +7329,7 @@ impl FixtureMessageAlerts {
             cached_policy: Cell::new(false),
             requests: Cell::new(0),
             delivered: Cell::new(0),
+            reject_next_example: Cell::new(false),
             dock: None,
             last_delivery: RefCell::default(),
         }
@@ -7607,7 +7620,6 @@ fn browser_alert_settings_require_permission_and_account_opt_in(cx: &mut TestApp
                         room_id: "!studio:example.org".into(),
                         event_id: event.into(),
                         kind: matrix_workspace_core::MessageAlertKind::ChannelMessage,
-                        can_preview: false,
                     }],
                     ..RoomSyncBatch::default()
                 }))

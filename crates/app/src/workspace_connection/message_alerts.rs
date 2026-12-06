@@ -30,6 +30,12 @@ enum MessageAlertWriteOutcome {
     NotSaved(MessageAlertPreferencesRead),
 }
 
+enum ExampleAlert {
+    Sending { _task: Task<()> },
+    Submitted,
+    Failed,
+}
+
 pub(super) struct MessageAlerts {
     backend: Rc<dyn MessageAlertBackend>,
     account: Option<AuthenticatedAccount>,
@@ -37,6 +43,7 @@ pub(super) struct MessageAlerts {
     repair_status: Option<&'static str>,
     operation: Option<Task<()>>,
     failure: Option<MessageAlertChangeFailure>,
+    example: Option<ExampleAlert>,
 }
 
 impl MessageAlerts {
@@ -48,6 +55,7 @@ impl MessageAlerts {
             repair_status: None,
             operation: None,
             failure: None,
+            example: None,
         }
     }
 
@@ -102,7 +110,24 @@ impl MessageAlerts {
     fn can_show_example(&self, permission: MessageAlertPermission) -> bool {
         self.operation.is_none()
             && self.failed_change().is_none()
+            && !matches!(self.example, Some(ExampleAlert::Sending { .. }))
             && permission == MessageAlertPermission::Granted
+    }
+
+    fn example_status(&self) -> Option<&'static str> {
+        match self.example {
+            Some(ExampleAlert::Sending { .. }) => Some("Sending test notification…"),
+            Some(ExampleAlert::Submitted) => Some("Test notification sent."),
+            Some(ExampleAlert::Failed) => Some(
+                "Couldn’t show the test notification. Check your device or browser’s notification settings.",
+            ),
+            None => match self.backend.permission() {
+                MessageAlertPermission::Requestable => {
+                    Some("Turn on notifications above to show a test banner.")
+                }
+                _ => None,
+            },
+        }
     }
 
     fn failed_change(&self) -> Option<MessageAlertChange> {
@@ -366,6 +391,7 @@ impl WorkspaceConnection {
         alerts.repair_status = None;
         alerts.operation = None;
         alerts.failure = None;
+        alerts.example = None;
         self.load_message_alerts(cx);
     }
 
@@ -599,18 +625,48 @@ impl WorkspaceConnection {
         }
     }
 
-    fn show_message_alert_example(&self, account: &AuthenticatedAccount) {
-        if self.managed_account() == Some(account)
-            && let Some(alerts) = self.active_message_alerts()
-            && alerts.can_show_example(alerts.backend.permission())
-            && let Some(preferences) = alerts.current_preferences()
-        {
-            // This explicit action tests platform delivery even during quiet hours.
-            alerts.backend.show(MessageAlert::Example {
-                sound: preferences.effective_sound(),
-                show_preview: preferences.show_preview,
-            });
+    fn show_message_alert_example(
+        &mut self,
+        account: &AuthenticatedAccount,
+        cx: &mut Context<Self>,
+    ) {
+        if self.managed_account() != Some(account) {
+            return;
         }
+        let Some(alerts) = self.message_alerts.as_mut().filter(|alerts| {
+            alerts.account.as_ref() == Some(account)
+                && alerts.can_show_example(alerts.backend.permission())
+        }) else {
+            return;
+        };
+        let Some(preferences) = alerts.current_preferences() else {
+            return;
+        };
+        // This explicit action tests platform delivery even during quiet hours.
+        let submit = alerts.backend.show_example(MessageAlert::Example {
+            sound: preferences.effective_sound(),
+            show_preview: preferences.show_preview,
+        });
+        let account = account.clone();
+        let task = cx.spawn(async move |connection, cx| {
+            let submitted = submit.await;
+            let _ = connection.update(cx, |connection, cx| {
+                if let Some(alerts) = connection
+                    .message_alerts
+                    .as_mut()
+                    .filter(|alerts| alerts.account.as_ref() == Some(&account))
+                {
+                    alerts.example = Some(if submitted {
+                        ExampleAlert::Submitted
+                    } else {
+                        ExampleAlert::Failed
+                    });
+                    cx.notify();
+                }
+            });
+        });
+        alerts.example = Some(ExampleAlert::Sending { _task: task });
+        cx.notify();
     }
 
     pub(crate) fn update_dock_badge(&self, has_unread: impl FnOnce() -> bool) {
@@ -703,6 +759,10 @@ mod tests {
             self.sound.set(Some(alert.sound()));
             self.preview.replace(alert.preview().map(str::to_owned));
             self.delivered.set(self.delivered.get() + 1);
+        }
+        fn show_example(&self, alert: MessageAlert<'static>) -> MessageAlertFuture<bool> {
+            self.show(alert);
+            Box::pin(async { true })
         }
     }
 

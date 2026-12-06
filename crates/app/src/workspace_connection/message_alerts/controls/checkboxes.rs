@@ -20,7 +20,7 @@ pub(super) struct AlertCheckbox {
 
 pub(super) const SHOW_PREVIEW: AlertCheckbox = AlertCheckbox {
     id: "notify-message-preview",
-    label: "Include a message preview for unencrypted chats",
+    label: "Include a message preview in notifications",
     checked: |preferences| preferences.show_preview,
     change: MessageAlertChange::ShowPreview,
 };

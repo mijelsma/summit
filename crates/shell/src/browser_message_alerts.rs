@@ -122,17 +122,27 @@ impl MessageAlertBackend for BrowserMessageAlerts {
     }
 
     fn show(&self, alert: MessageAlert<'_>) {
-        if self.permission() == MessageAlertPermission::Granted {
-            let options = NotificationOptions::new();
-            if alert.sound() == MessageAlertSound::Silent {
-                options.set_silent(Some(true));
-            }
-            if let Some(preview) = alert.preview() {
-                options.set_body(preview);
-            }
-            let _ = Notification::new_with_options(alert.title(), &options);
-        }
+        submit_browser_notification(alert);
     }
+
+    fn show_example(&self, alert: MessageAlert<'static>) -> MessageAlertFuture<bool> {
+        let submitted = submit_browser_notification(alert);
+        Box::pin(async move { submitted })
+    }
+}
+
+fn submit_browser_notification(alert: MessageAlert<'_>) -> bool {
+    if BrowserMessageAlerts.permission() != MessageAlertPermission::Granted {
+        return false;
+    }
+    let options = NotificationOptions::new();
+    if alert.sound() == MessageAlertSound::Silent {
+        options.set_silent(Some(true));
+    }
+    if let Some(preview) = alert.preview() {
+        options.set_body(preview);
+    }
+    Notification::new_with_options(alert.title(), &options).is_ok()
 }
 
 fn read_preferences(account: &AuthenticatedAccount) -> MessageAlertPreferencesRead {

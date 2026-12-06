@@ -63,6 +63,7 @@ pub(super) fn notifications(
                 section("Sounds & appearance")
                     .children(alerts.warning)
                     .child(alerts.example)
+                    .children(alerts.example_status)
                     .child(
                         div()
                             .flex()

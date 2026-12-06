@@ -38,6 +38,7 @@ pub(crate) struct MessageAlertControls {
     pub sound: AnyElement,
     pub scope: AnyElement,
     pub example: Button,
+    pub example_status: Option<AnyElement>,
     pub show_preview: Checkbox,
     pub mute_sounds: Checkbox,
     pub dock: Option<Div>,
@@ -148,8 +149,20 @@ impl WorkspaceConnection {
             .on_click({
                 let connection = connection.clone();
                 let account = account.clone();
-                move |_, _, cx| connection.read(cx).show_message_alert_example(&account)
+                move |_, _, cx| {
+                    connection.update(cx, |connection, cx| {
+                        connection.show_message_alert_example(&account, cx)
+                    })
+                }
             });
+        let example_status = alerts.example_status().map(|message| {
+            hint(message, palette)
+                .id("notify-test-banner-status")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(message)
+                .into_any_element()
+        });
         let delivery = (!recover).then(|| {
             let connection = connection.clone();
             let account = account.clone();
@@ -298,6 +311,7 @@ impl WorkspaceConnection {
             sound,
             scope,
             example,
+            example_status,
             show_preview,
             mute_sounds,
             dock,
@@ -351,6 +365,7 @@ fn unavailable(message: &'static str, palette: Palette) -> MessageAlertControls 
         sound: SOUND_SELECTOR.render(None, None, palette),
         scope: SCOPE_SELECTOR.render(None, None, palette),
         example: example_button().disabled(true),
+        example_status: None,
         show_preview: SHOW_PREVIEW.render(None, None),
         mute_sounds: MUTE_SOUNDS.render(None, None),
         dock: unavailable_dock_checkboxes(),

@@ -47,4 +47,6 @@ pub trait MessageAlertBackend {
     /// Submit immediately after the caller applies the device-local policy.
     /// The OS owns delivery after submission. Pass only display-ready data.
     fn show(&self, alert: MessageAlert<'_>);
+    /// Submit a synthetic test and report whether the platform accepted it.
+    fn show_example(&self, alert: MessageAlert<'static>) -> MessageAlertFuture<bool>;
 }

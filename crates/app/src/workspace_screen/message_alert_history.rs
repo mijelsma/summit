@@ -48,7 +48,6 @@ mod tests {
             room_id: room_id.into(),
             event_id: event_id.into(),
             kind: MessageAlertKind::ChannelMessage,
-            can_preview: false,
         }
     }
 

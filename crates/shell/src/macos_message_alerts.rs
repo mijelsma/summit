@@ -6,7 +6,9 @@ use std::{
 };
 
 use gpui_kit::{App, BackgroundExecutor};
-use mac_usernotifications::{AuthorizationStatus, blocking};
+use mac_usernotifications::{
+    AuthorizationStatus, Notification, NotificationSettingStatus, blocking,
+};
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
     MessageAlertFuture, MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
@@ -160,6 +162,20 @@ impl MessageAlertBackend for MacMessageAlerts {
         UNUserNotificationCenter::currentNotificationCenter()
             .addNotificationRequest_withCompletionHandler(&message_alert_request(alert), None);
     }
+
+    fn show_example(&self, alert: MessageAlert<'static>) -> MessageAlertFuture<bool> {
+        let notification = example_notification(alert);
+        Box::pin(self.executor.spawn(async move {
+            let Ok(settings) = blocking::get_notification_settings() else {
+                return false;
+            };
+            if settings.alert_enabled != NotificationSettingStatus::Enabled {
+                return false;
+            }
+            // Let the notification service assign a fresh identifier to each click.
+            blocking::send(notification).is_ok()
+        }))
+    }
 }
 
 fn with_preference_write(directory: &Path, key: &str, write: impl FnOnce() -> bool) -> bool {
@@ -178,6 +194,16 @@ fn with_preference_write(directory: &Path, key: &str, write: impl FnOnce() -> bo
     lock.lock().is_ok() && write()
 }
 
+fn example_notification(alert: MessageAlert<'static>) -> Notification {
+    let mut notification = Notification::new()
+        .title(alert.title())
+        .message(alert.preview().unwrap_or_default());
+    if alert.sound() == MessageAlertSound::SystemDefault {
+        notification = notification.default_sound();
+    }
+    notification
+}
+
 fn message_alert_request(
     alert: MessageAlert<'_>,
 ) -> impl std::ops::Deref<Target = UNNotificationRequest> {
@@ -187,12 +213,8 @@ fn message_alert_request(
     if alert.sound() == MessageAlertSound::SystemDefault {
         content.setSound(Some(&UNNotificationSound::defaultSound()));
     }
-    let identifier = match alert {
-        MessageAlert::NewMessage { .. } => "matrix-workspace-message",
-        MessageAlert::Example { .. } => "matrix-workspace-test-notification",
-    };
     UNNotificationRequest::requestWithIdentifier_content_trigger(
-        &NSString::from_str(identifier),
+        &NSString::from_str("matrix-workspace-message"),
         &content,
         None,
     )
@@ -277,24 +299,15 @@ mod tests {
         assert!(private.trigger().is_none());
         assert!(private.content().sound().is_none());
 
-        let example = message_alert_request(MessageAlert::Example {
+        let with_preview = message_alert_request(MessageAlert::NewMessage {
             sound: MessageAlertSound::SystemDefault,
-            show_preview: true,
+            preview: Some("Synthetic message"),
         });
         assert_eq!(
-            example.identifier().to_string(),
-            "matrix-workspace-test-notification"
+            with_preview.content().body().to_string(),
+            "Synthetic message"
         );
-        assert_eq!(
-            example.content().title().to_string(),
-            "Summit test notification"
-        );
-        assert_eq!(
-            example.content().body().to_string(),
-            "Your notification previews look like this."
-        );
-        assert!(example.content().sound().is_some());
-        assert!(example.trigger().is_none());
+        assert!(with_preview.content().sound().is_some());
     }
 
     #[test]

@@ -7,14 +7,10 @@ pub struct IncomingMessageAlert {
     pub room_id: String,
     pub event_id: String,
     pub kind: MessageAlertKind,
-    pub can_preview: bool,
 }
 
 impl IncomingMessageAlert {
     pub fn preview_from(&self, updates: &[RoomTimelineUpdate]) -> Option<String> {
-        if !self.can_preview {
-            return None;
-        }
         let timeline = &updates
             .iter()
             .find(|room| room.room_id == self.room_id)?
@@ -37,11 +33,10 @@ mod tests {
 
     #[test]
     fn previews_only_use_the_eligible_message_from_the_same_sync() {
-        let mut alert = IncomingMessageAlert {
+        let alert = IncomingMessageAlert {
             room_id: "!example:matrix.test".into(),
             event_id: "$notification".into(),
             kind: MessageAlertKind::ChannelMessage,
-            can_preview: false,
         };
         let mut updates = [RoomTimelineUpdate {
             room_id: alert.room_id.clone(),
@@ -55,12 +50,13 @@ mod tests {
                 ..RoomTimeline::default()
             },
         }];
-        assert!(alert.preview_from(&updates).is_none());
-        alert.can_preview = true;
         assert_eq!(
             alert.preview_from(&updates).as_deref(),
             Some("Synthetic message")
         );
+        updates[0].timeline.messages[0].id = "$other".into();
+        assert!(alert.preview_from(&updates).is_none());
+        updates[0].timeline.messages[0].id = alert.event_id.clone();
         updates[0].timeline.redactions.push(alert.event_id.clone());
         assert!(alert.preview_from(&updates).is_none());
         assert!(alert.preview_from(&[]).is_none());
