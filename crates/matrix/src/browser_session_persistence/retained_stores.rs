@@ -63,7 +63,7 @@ impl BrowserSessionPersistence {
         Ok(())
     }
 
-    pub(super) fn remove_orphaned_thumbnails(&self) -> Result<(), SessionPersistenceError> {
+    pub(super) fn remove_orphaned_artifacts(&self) -> Result<(), SessionPersistenceError> {
         let retained = self.retained_locations()?;
         for key in self.storage.keys_with_prefix(ACCOUNT_ARTIFACT_PREFIX)? {
             let Some((store_id, suffix)) = key
@@ -72,7 +72,9 @@ impl BrowserSessionPersistence {
             else {
                 continue;
             };
-            if suffix != AccountArtifact::THUMBNAIL_KEY {
+            if suffix != AccountArtifact::THUMBNAIL_KEY
+                && !AccountArtifact::matches_bookmark_filename(suffix)
+            {
                 continue;
             }
             let Some(account_id) = store_id
@@ -81,7 +83,7 @@ impl BrowserSessionPersistence {
             else {
                 continue;
             };
-            // An interrupted cross-window write can leave a thumbnail after both
+            // An interrupted cross-window write can leave an artifact after both
             // credentials and a retained locator for its store have been deleted.
             if !retained
                 .iter()

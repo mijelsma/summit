@@ -1,3 +1,4 @@
+mod bookmarks;
 #[cfg(target_family = "wasm")]
 mod browser_sso;
 mod drafts;
@@ -1017,7 +1018,7 @@ mod tests {
 
     #[tokio::test]
     async fn pinned_messages_project_room_state_and_fetch_only_current_pins() {
-        use matrix_workspace_core::PinnedMessageError;
+        use matrix_workspace_core::{MessageReferenceError, MessageReferenceSource};
         use serde_json::json;
         use wiremock::matchers::path_regex;
 
@@ -1113,12 +1114,13 @@ mod tests {
                 .await;
         }
         let pins = session
-            .load_pinned_messages(
+            .load_message_references(
                 account.clone(),
                 room_id.into(),
                 ["$older", "$forbidden", "$deleted", "$not-pinned"]
                     .map(str::to_owned)
                     .into(),
+                MessageReferenceSource::Pins,
             )
             .await
             .unwrap();
@@ -1126,16 +1128,24 @@ mod tests {
             pins["$older"].as_ref().unwrap().body(),
             "Older synthetic pin"
         );
-        assert_eq!(pins["$forbidden"], Err(PinnedMessageError::Unavailable));
-        assert_eq!(pins["$deleted"], Err(PinnedMessageError::Deleted));
-        assert_eq!(pins["$not-pinned"], Err(PinnedMessageError::Unavailable));
+        assert_eq!(pins["$forbidden"], Err(MessageReferenceError::Unavailable));
+        assert_eq!(pins["$deleted"], Err(MessageReferenceError::Deleted));
+        assert_eq!(pins["$not-pinned"], Err(MessageReferenceError::Unavailable));
         let sync = session.sync_room_updates(account.clone()).await.unwrap();
         assert_eq!(sync.pin_updates[room_id], ["$forbidden"]);
         let now_unpinned = session
-            .load_pinned_messages(account, room_id.into(), vec!["$older".into()])
+            .load_message_references(
+                account,
+                room_id.into(),
+                vec!["$older".into()],
+                MessageReferenceSource::Pins,
+            )
             .await
             .unwrap();
-        assert_eq!(now_unpinned["$older"], Err(PinnedMessageError::Unavailable));
+        assert_eq!(
+            now_unpinned["$older"],
+            Err(MessageReferenceError::Unavailable)
+        );
         let requests = server.received_requests().await.unwrap();
         assert_eq!(
             requests
@@ -4480,6 +4490,79 @@ mod tests {
                 .load_workspace_thumbnail(replacement.account())
                 .await,
             None
+        );
+    }
+
+    #[tokio::test]
+    async fn bookmark_writes_are_independent_and_survive_session_restore() {
+        use matrix_workspace_core::ConversationBookmarkStore as _;
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        mock_whoami(&server, 200, successful_whoami()).await;
+        let directory = TempDir::new().unwrap();
+        let persistence = NativeSessionPersistence::new(
+            directory.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        );
+        let session = MatrixAccountSession::with_native_persistence(persistence.clone());
+        let signed_in = session
+            .authenticate(
+                PasswordSignInRequest::new(
+                    server.uri(),
+                    "alice".into(),
+                    "synthetic-password".into(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let room = "!studio:example.org";
+        let other_room = "!quiet:example.org";
+        let (first, second, other) = tokio::join!(
+            session.set_bookmark(signed_in.clone(), room.into(), "$first".into(), true),
+            session.set_bookmark(signed_in.clone(), room.into(), "$second".into(), true),
+            session.set_bookmark(signed_in.clone(), other_room.into(), "$other".into(), true),
+        );
+        first.unwrap();
+        second.unwrap();
+        other.unwrap();
+        assert_eq!(
+            session
+                .load_bookmarks(signed_in.clone(), room.into())
+                .await
+                .unwrap(),
+            ["$first", "$second"]
+        );
+        session
+            .set_bookmark(signed_in.clone(), room.into(), "$first".into(), false)
+            .await
+            .unwrap();
+        drop(session);
+
+        let reopened = MatrixAccountSession::with_native_persistence(persistence);
+        assert_eq!(reopened.restore().await.unwrap(), Some(signed_in.clone()));
+        assert_eq!(
+            reopened
+                .load_bookmarks(signed_in.clone(), room.into())
+                .await
+                .unwrap(),
+            ["$second"]
+        );
+        assert_eq!(
+            reopened
+                .load_bookmarks(signed_in.clone(), other_room.into())
+                .await
+                .unwrap(),
+            ["$other"]
+        );
+        let outsider =
+            AuthenticatedAccount::new("@else:example.org".into(), signed_in.homeserver().into());
+        assert!(
+            reopened
+                .load_bookmarks(outsider, room.into())
+                .await
+                .is_err()
         );
     }
 

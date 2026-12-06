@@ -44,13 +44,13 @@ use matrix_workspace_core::{
     MessageAlertBackend, MessageAlertChange, MessageAlertFuture, MessageAlertPermission,
     MessageAlertPreferences, MessageAlertPreferencesRead, MessageAlertReadError,
     MessageAlertScheduleField, MessageEdit, MessageMention, MessagePermalinkFuture,
-    MessageReaction, NotificationDock, OutgoingAttachment, OutgoingMessageEdit,
-    OutgoingMessageRedaction, OutgoingReaction, OutgoingText, PasswordAuthenticator,
-    PasswordSignInError, PasswordSignInFuture, PendingNotificationPause, PinChangeFuture,
-    PinnedMessagesFuture, ProfileError, ProfilePicture, ProfilePictureEdit, ReactionError,
-    ReactionFuture, RedactMessageError, RedactMessageFuture, RemoteSignOutStatus,
-    RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess, RoomDirectory,
-    RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError,
+    MessageReaction, MessageReferenceSource, NotificationDock, OutgoingAttachment,
+    OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction, OutgoingText,
+    PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture, PendingNotificationPause,
+    PinChangeFuture, ProfileError, ProfilePicture, ProfilePictureEdit, ReactionError,
+    ReactionFuture, RedactMessageError, RedactMessageFuture, ReferencedMessagesFuture,
+    RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess,
+    RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError,
     RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
     RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
     RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
@@ -71,6 +71,9 @@ mod shared_items;
 
 #[path = "workspace_screen/message_links.rs"]
 mod message_links;
+
+#[path = "workspace_screen/bookmarks.rs"]
+mod bookmarks;
 
 #[path = "workspace_screen/pins.rs"]
 mod pins;
@@ -12462,7 +12465,7 @@ struct RoomRequests {
     updates: RefCell<VecDeque<RoomSyncFuture>>,
     message_permalink_requests:
         RefCell<VecDeque<(&'static str, &'static str, MessagePermalinkFuture)>>,
-    pin_requests: RefCell<VecDeque<(Vec<String>, PinnedMessagesFuture)>>,
+    pin_requests: RefCell<VecDeque<(Vec<String>, ReferencedMessagesFuture)>>,
     pin_changes: RefCell<VecDeque<(&'static str, bool, PinChangeFuture)>>,
     favorites: RefCell<VecDeque<(&'static str, bool, RoomFavoriteFuture)>>,
     read_receipts: RefCell<VecDeque<MarkRoomReadFuture>>,
@@ -12520,12 +12523,13 @@ impl RoomAccess for RoomRequests {
         result
     }
 
-    fn load_pinned_messages(
+    fn load_message_references(
         &self,
         account: AuthenticatedAccount,
         room_id: String,
         event_ids: Vec<String>,
-    ) -> PinnedMessagesFuture {
+        _scope: MessageReferenceSource,
+    ) -> ReferencedMessagesFuture {
         assert!(self.expected_accounts.borrow().contains(&account));
         assert_eq!(room_id, "!studio:example.org");
         let (expected_ids, result) = self

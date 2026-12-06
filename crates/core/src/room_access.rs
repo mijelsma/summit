@@ -4,9 +4,9 @@ use crate::{
     AuthenticatedAccount, ChannelCreationError, ChannelJoinError, DirectChatError,
     DownloadAttachmentError, EditMessageError, GroupCreationError, InvitationError,
     InvitationResponse, MarkRoomReadError, Message, MessageEdit, MessagePermalinkError,
-    MessageReaction, OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction,
-    OutgoingReaction, OutgoingText, PinChangeError, PinnedMessageError, ReactionError,
-    RedactMessageError, Room, RoomDirectory, RoomDirectoryError, RoomFavoriteError,
+    MessageReaction, MessageReferenceError, MessageReferenceSource, OutgoingAttachment,
+    OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction, OutgoingText, PinChangeError,
+    ReactionError, RedactMessageError, Room, RoomDirectory, RoomDirectoryError, RoomFavoriteError,
     RoomHistoryError, RoomHistoryPage, RoomHistoryRequest, RoomMentionTargets,
     RoomMentionTargetsError, RoomSyncBatch, RoomSyncError, SendAttachmentError, SendTextError,
     TypingNoticeError,
@@ -17,9 +17,9 @@ pub type RoomDirectoryFuture =
 pub type MessagePermalinkFuture =
     Pin<Box<dyn Future<Output = Result<String, MessagePermalinkError>>>>;
 pub type PinChangeFuture = Pin<Box<dyn Future<Output = Result<(), PinChangeError>>>>;
-pub type PinnedMessages = BTreeMap<String, Result<Message, PinnedMessageError>>;
-pub type PinnedMessagesFuture =
-    Pin<Box<dyn Future<Output = Result<PinnedMessages, PinnedMessageError>>>>;
+pub type ReferencedMessages = BTreeMap<String, Result<Message, MessageReferenceError>>;
+pub type ReferencedMessagesFuture =
+    Pin<Box<dyn Future<Output = Result<ReferencedMessages, MessageReferenceError>>>>;
 pub type RoomFavoriteFuture = Pin<Box<dyn Future<Output = Result<(), RoomFavoriteError>>>>;
 pub type RoomHistoryFuture =
     Pin<Box<dyn Future<Output = Result<RoomHistoryPage, RoomHistoryError>>>>;
@@ -77,12 +77,13 @@ pub trait RoomAccess {
         pinned: bool,
     ) -> PinChangeFuture;
 
-    fn load_pinned_messages(
+    fn load_message_references(
         &self,
         account: AuthenticatedAccount,
         room_id: String,
         event_ids: Vec<String>,
-    ) -> PinnedMessagesFuture;
+        scope: MessageReferenceSource,
+    ) -> ReferencedMessagesFuture;
 
     fn load_room_mention_targets(
         &self,

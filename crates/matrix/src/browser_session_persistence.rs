@@ -74,7 +74,7 @@ impl BrowserSessionPersistence {
         &self,
     ) -> Result<Vec<AuthenticatedAccount>, SessionPersistenceError> {
         let accounts = SessionCatalog::new(self).accounts()?;
-        let _ = self.remove_orphaned_thumbnails();
+        let _ = self.remove_orphaned_artifacts();
         Ok(accounts)
     }
 
@@ -131,11 +131,38 @@ impl BrowserSessionPersistence {
         store_id: &str,
         artifact: AccountArtifact<'_>,
     ) -> Result<Option<Vec<u8>>, SessionPersistenceError> {
-        let key = artifact_key(store_id, artifact);
-        let Some(value) = self.storage.load(&key)? else {
+        self.read_artifact_key(&artifact_key(store_id, artifact), artifact.byte_limit())
+    }
+
+    pub(crate) async fn read_bookmark_records(
+        &self,
+        store_id: &str,
+        room_id: &str,
+    ) -> Result<Vec<(String, Vec<u8>)>, SessionPersistenceError> {
+        let store = draft_prefix(store_id);
+        let prefix = format!("{store}{}", AccountArtifact::bookmark_prefix(room_id));
+        let mut records = Vec::new();
+        for key in self.storage.keys_with_prefix(&prefix)? {
+            if let Some(name) = key.strip_prefix(&store)
+                && AccountArtifact::matches_bookmark_filename(name)
+                && let Some(bytes) =
+                    self.read_artifact_key(&key, AccountArtifact::BOOKMARK_RECORD_LIMIT)?
+            {
+                records.push((name.to_owned(), bytes));
+            }
+        }
+        Ok(records)
+    }
+
+    fn read_artifact_key(
+        &self,
+        key: &str,
+        limit: usize,
+    ) -> Result<Option<Vec<u8>>, SessionPersistenceError> {
+        let Some(value) = self.storage.load(key)? else {
             return Ok(None);
         };
-        if value.len() > artifact.byte_limit() * 2 {
+        if value.len() > limit * 2 {
             return Err(SessionPersistenceError::Corrupt);
         }
         hex::decode(value)
@@ -179,7 +206,11 @@ impl BrowserSessionPersistence {
         self.storage.save(&key, &hex::encode(bytes))?;
         // Another browser context can remove the account between the credential
         // check and the synchronous storage write. Reap only the departed store's key.
-        if matches!(artifact, AccountArtifact::WorkspaceThumbnail) && !store_id_still_matches()? {
+        if matches!(
+            artifact,
+            AccountArtifact::WorkspaceThumbnail | AccountArtifact::Bookmark { .. }
+        ) && !store_id_still_matches()?
+        {
             self.storage.remove(&key)?;
             return Err(SessionPersistenceError::Unavailable);
         }
@@ -314,22 +345,13 @@ impl BrowserSessionStorage for OriginSessionStorage {
     }
 
     fn keys_with_prefix(&self, prefix: &str) -> Result<Vec<String>, SessionPersistenceError> {
-        let length = self
-            .0
-            .length()
-            .map_err(|_| SessionPersistenceError::Unavailable)?;
-        let mut keys = Vec::new();
-        for index in 0..length {
-            if let Some(key) = self
-                .0
-                .key(index)
-                .map_err(|_| SessionPersistenceError::Unavailable)?
-                && key.starts_with(prefix)
-            {
-                keys.push(key);
-            }
-        }
-        Ok(keys)
+        // A tab can add or remove storage entries while another enumerates them.
+        // Take a snapshot before looking up values for the matching keys.
+        Ok(js_sys::Object::keys(self.0.as_ref())
+            .iter()
+            .filter_map(|key| key.as_string())
+            .filter(|key| key.starts_with(prefix))
+            .collect())
     }
 }
 
@@ -852,6 +874,87 @@ mod tests {
                 .await
                 .unwrap()
                 .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn browser_bookmarks_survive_other_writes_and_leave_with_the_account() {
+        let persistence = BrowserSessionPersistence::new(
+            Rc::new(MemoryStorage::default()),
+            Rc::new(MemoryDatabaseDeleter::default()),
+        );
+        let owner = SessionRecord::for_account(
+            "https://matrix.example.org".into(),
+            session("@alice:example.org", "ALICEDEVICE"),
+            None,
+        )
+        .unwrap();
+        let other = SessionRecord::for_account(
+            "https://matrix.example.org".into(),
+            session("@bob:example.org", "BOBDEVICE"),
+            None,
+        )
+        .unwrap();
+        let owner = persistence.save(owner).await.unwrap();
+        let other = persistence.save(other).await.unwrap();
+        let room = "!room:example.org";
+        let first = AccountArtifact::Bookmark {
+            room,
+            event: "$first",
+        };
+        let second = AccountArtifact::Bookmark {
+            room,
+            event: "$second",
+        };
+        for (account, key, value) in [
+            (&owner, first, b"$first".as_slice()),
+            (&owner, second, b"$second"),
+            (&other, first, b"$first"),
+        ] {
+            persistence
+                .write_account_artifact(account, key, Some(value.to_vec()), || true)
+                .await
+                .unwrap();
+        }
+        let reflected = persistence.clone();
+        let saved = reflected
+            .read_bookmark_records(owner.store_id(), room)
+            .await
+            .unwrap();
+        assert_eq!(saved.len(), 2);
+        reflected
+            .write_account_artifact(&owner, first, None, || true)
+            .await
+            .unwrap();
+        assert_eq!(
+            persistence
+                .read_bookmark_records(owner.store_id(), room)
+                .await
+                .unwrap(),
+            vec![(second.file_name(), b"$second".to_vec())]
+        );
+        persistence.retain_store(&owner).unwrap();
+        persistence
+            .remove_credentials(owner.account_id().into())
+            .await
+            .unwrap();
+        persistence
+            .remove_local_store(owner.account_id().into())
+            .await
+            .unwrap();
+        assert!(
+            persistence
+                .read_bookmark_records(owner.store_id(), room)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            persistence
+                .read_bookmark_records(other.store_id(), room)
+                .await
+                .unwrap(),
+            vec![(first.file_name(), b"$first".to_vec())]
         );
     }
 

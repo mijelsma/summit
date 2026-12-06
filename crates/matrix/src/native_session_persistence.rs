@@ -183,20 +183,37 @@ impl NativeSessionPersistence {
     ) -> Result<Option<Vec<u8>>, SessionPersistenceError> {
         let path = draft_directory(&self.data_root, store_id).join(artifact.file_name());
         let byte_limit = artifact.byte_limit();
+        run_blocking(move || read_account_file(&path, byte_limit)).await
+    }
+
+    pub(crate) async fn read_bookmark_records(
+        &self,
+        store_id: &str,
+        room_id: &str,
+    ) -> Result<Vec<(String, Vec<u8>)>, SessionPersistenceError> {
+        let directory = draft_directory(&self.data_root, store_id);
+        let prefix = AccountArtifact::bookmark_prefix(room_id);
         run_blocking(move || {
-            let file = match fs::File::open(path) {
-                Ok(file) => file,
-                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            let entries = match fs::read_dir(directory) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
                 Err(_) => return Err(SessionPersistenceError::Unavailable),
             };
-            let mut bytes = Vec::new();
-            file.take(byte_limit as u64 + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|_| SessionPersistenceError::Unavailable)?;
-            if bytes.len() > byte_limit {
-                return Err(SessionPersistenceError::Corrupt);
+            let mut records = Vec::new();
+            for entry in entries {
+                let entry = entry.map_err(|_| SessionPersistenceError::Unavailable)?;
+                let Ok(name) = entry.file_name().into_string() else {
+                    continue;
+                };
+                if name.starts_with(&prefix)
+                    && AccountArtifact::matches_bookmark_filename(&name)
+                    && let Some(bytes) =
+                        read_account_file(&entry.path(), AccountArtifact::BOOKMARK_RECORD_LIMIT)?
+                {
+                    records.push((name, bytes));
+                }
             }
-            Ok(Some(bytes))
+            Ok(records)
         })
         .await
     }
@@ -251,6 +268,25 @@ impl NativeSessionPersistence {
         })
         .await
     }
+}
+
+fn read_account_file(
+    path: &Path,
+    byte_limit: usize,
+) -> Result<Option<Vec<u8>>, SessionPersistenceError> {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(SessionPersistenceError::Unavailable),
+    };
+    let mut bytes = Vec::new();
+    file.take(byte_limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| SessionPersistenceError::Unavailable)?;
+    if bytes.len() > byte_limit {
+        return Err(SessionPersistenceError::Corrupt);
+    }
+    Ok(Some(bytes))
 }
 
 impl SessionCredentialStorage for NativeSessionPersistence {

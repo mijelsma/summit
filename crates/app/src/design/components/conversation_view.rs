@@ -7,7 +7,7 @@ use gpui_kit::{
     prelude::*,
     px, rgb, transparent_black,
 };
-use matrix_workspace_core::{Room, RoomKind};
+use matrix_workspace_core::{MessageReferenceSource, Room, RoomKind};
 
 use crate::design::tokens::{color::Palette, dimension, radius, space, typography};
 
@@ -16,6 +16,7 @@ pub(crate) enum ConversationView {
     #[default]
     Messages,
     FilesAndLinks,
+    Bookmarks,
     Pins,
     Details,
 }
@@ -25,14 +26,24 @@ impl ConversationView {
         match self {
             Self::Messages => "Messages",
             Self::FilesAndLinks => "Files and links",
+            Self::Bookmarks => "Bookmarks",
             Self::Pins => "Pins",
             Self::Details => "Details",
+        }
+    }
+
+    pub(crate) fn reference_source(self) -> Option<MessageReferenceSource> {
+        match self {
+            Self::Pins => Some(MessageReferenceSource::Pins),
+            Self::Bookmarks => Some(MessageReferenceSource::Bookmarks),
+            _ => None,
         }
     }
 
     pub(crate) fn tabs(
         self,
         compact: bool,
+        bookmarks_available: bool,
         palette: Palette,
         select: impl Fn(Self, &ClickEvent, &mut Window, &mut App) + Clone + 'static,
     ) -> impl IntoElement {
@@ -50,7 +61,7 @@ impl ConversationView {
                 IconName::Files,
             ),
             (
-                None,
+                bookmarks_available.then_some(Self::Bookmarks),
                 "conversation-bookmarks-tab",
                 "Bookmarks",
                 IconName::Bookmark,
