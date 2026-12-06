@@ -11,6 +11,7 @@ mod homeserver_connection;
 mod image_thumbnail;
 mod message_action_bar;
 mod message_row;
+mod preference_navigation_row;
 mod reply_context;
 mod searchable_list;
 pub(crate) use searchable_list::select_first_search_result;
@@ -46,6 +47,7 @@ pub(crate) use message_row::{
     MessageBodyFormat, MessageHeader, MessageRowAccessories, MessageRowStyle, message_body_width,
     message_row, reaction_pill,
 };
+pub(crate) use preference_navigation_row::preference_navigation_row;
 pub(crate) use reply_context::ReplyContext;
 pub(crate) use sidebar::{SelectRoom, SidebarLayout, conversation_sidebar};
 pub(crate) use sidebar_destination::SidebarDestination;

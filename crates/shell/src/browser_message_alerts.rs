@@ -1,3 +1,5 @@
+use matrix_workspace_matrix::BrowserStorageLocks;
+
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
     MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
@@ -8,10 +10,7 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Notification, NotificationPermission};
 
-use crate::{
-    browser_storage::{StorageLocks, local_storage},
-    message_alert_preferences,
-};
+use crate::{browser_storage::local_storage, message_alert_preferences};
 
 pub(crate) struct BrowserMessageAlerts;
 
@@ -54,7 +53,7 @@ impl MessageAlertBackend for BrowserMessageAlerts {
             if matches!(change, MessageAlertChange::Enabled(_)) {
                 return save();
             }
-            match StorageLocks::available() {
+            match BrowserStorageLocks::available() {
                 Some(locks) => locks.write(&key, save).await.unwrap_or(false),
                 None => save(),
             }
@@ -67,7 +66,7 @@ impl MessageAlertBackend for BrowserMessageAlerts {
         field: MessageAlertScheduleField,
     ) -> MessageAlertFuture<bool> {
         Box::pin(async move {
-            let Some(locks) = StorageLocks::available() else {
+            let Some(locks) = BrowserStorageLocks::available() else {
                 return false;
             };
             let key = preference_key(&account, "");

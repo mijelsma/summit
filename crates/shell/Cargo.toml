@@ -36,7 +36,8 @@ js-sys = "=0.3.107"
 wasm-bindgen.workspace = true
 wasm-bindgen-futures = "=0.4.80"
 web-sys = { workspace = true, features = [
-    "AbortController", "AbortSignal", "Location", "Notification", "NotificationPermission", "Request",
+    "AbortController", "AbortSignal", "Location", "MediaQueryList", "MediaQueryListEvent",
+    "Notification", "NotificationPermission", "Request",
     "RequestCache", "RequestCredentials", "RequestInit", "RequestMode", "RequestRedirect",
     "Response", "UrlSearchParams",
 ] }
