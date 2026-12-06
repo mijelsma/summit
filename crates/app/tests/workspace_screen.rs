@@ -45,10 +45,11 @@ use matrix_workspace_core::{
     MessageAlertPreferences, MessageAlertPreferencesRead, MessageAlertReadError,
     MessageAlertScheduleField, MessageEdit, MessageMention, MessageReaction, NotificationDock,
     OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction,
-    OutgoingText, PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture, ProfileError,
-    ProfilePicture, ProfilePictureEdit, ReactionError, ReactionFuture, RedactMessageError,
-    RedactMessageFuture, RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture,
-    Room, RoomAccess, RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomHistoryError,
+    OutgoingText, PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture,
+    PinnedMessagesFuture, ProfileError, ProfilePicture, ProfilePictureEdit, ReactionError,
+    ReactionFuture, RedactMessageError, RedactMessageFuture, RemoteSignOutStatus,
+    RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess, RoomDirectory,
+    RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError,
     RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
     RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
     RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
@@ -60,6 +61,15 @@ use matrix_workspace_core::{
     SsoSignInFuture, SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture,
     VerificationEmoji, WorkspaceSnapshot,
 };
+
+#[path = "workspace_screen/favorites.rs"]
+mod favorites;
+
+#[path = "workspace_screen/shared_items.rs"]
+mod shared_items;
+
+#[path = "workspace_screen/pins.rs"]
+mod pins;
 
 #[path = "workspace_screen/giphy.rs"]
 mod giphy;
@@ -211,6 +221,9 @@ fn switches_channels_with_tab_enter_and_space(cx: &mut TestAppContext) {
         window.press("tab", cx);
         window.render_frame(cx);
         assert_eq!(window.find("workspace-create-menu").focused(), Some(true));
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
         window.press("tab", cx);
         window.render_frame(cx);
         assert_eq!(window.find("workspace-preferences").focused(), Some(true));
@@ -390,6 +403,18 @@ fn narrow_channel_list_returns_focus_and_keeps_each_draft(cx: &mut TestAppContex
             Some(true)
         );
         window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.press("down", cx);
+        window.render_frame(cx);
+        window.find("focus-mode-panel");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
+        window.press("tab", cx);
         assert_eq!(
             window.find_by_label("Browse channels").focused(),
             Some(true)
@@ -431,7 +456,12 @@ fn narrow_channel_list_returns_focus_and_keeps_each_draft(cx: &mut TestAppContex
         );
         window.press("tab", cx);
         window.press("tab", cx);
-        assert_eq!(window.find_by_label("Open #product").focused(), Some(true));
+        assert_eq!(
+            window
+                .find_by_label("Open #product, 4 unread messages")
+                .focused(),
+            Some(true)
+        );
         window.press("space", cx);
         window.render_frame(cx);
         assert!(window.find_all("conversation-sidebar").is_empty());
@@ -539,6 +569,9 @@ fn narrow_channel_list_scrolls_below_a_fixed_back_control_and_resets_on_resize(
         assert_eq!(window.find("rail-activity").focused(), Some(true));
         window.press("tab", cx);
         assert_eq!(window.find("workspace-create-menu").focused(), Some(true));
+        window.press("tab", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
         window.press("tab", cx);
         assert_eq!(window.find("workspace-preferences").focused(), Some(true));
         window.press("tab", cx);
@@ -1030,6 +1063,12 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
         window.click("conversation-messages-tab", cx);
         window.press("right", cx);
         window.render_frame(cx);
+        assert_eq!(window.find("conversation-files-tab").focused(), Some(true));
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("conversation-pins-tab").focused(), Some(true));
+        window.press("right", cx);
+        window.render_frame(cx);
         assert_eq!(
             window.find("conversation-details-tab").focused(),
             Some(true)
@@ -1083,10 +1122,8 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
         }
         window.click("conversation-pins-tab", cx);
         window.render_frame(cx);
-        assert_eq!(
-            window.find("conversation-details-tab").selected(),
-            Some(true)
-        );
+        assert_eq!(window.find("conversation-pins-tab").selected(), Some(true));
+        window.find("pins-empty");
         window.click("conversation-messages-tab", cx);
         window.render_frame(cx);
         assert_eq!(
@@ -6667,6 +6704,160 @@ fn unread_dm_filter_preserves_the_open_draft_and_recovers_focus_on_sync(cx: &mut
 }
 
 #[gpui_kit::test]
+fn long_workspace_names_leave_intermediate_sidebar_actions_in_reach(cx: &mut TestAppContext) {
+    let long_workspace = AuthenticatedAccount::new(
+        "@reviewer:example.test".into(),
+        "https://matrix.workspace-with-a-long-homeserver-name.example.test/".into(),
+    );
+    let rooms = room_requests([
+        Box::pin(async { Ok(Vec::new()) }) as FixtureRoomListFuture,
+        Box::pin(async { Ok(vec![joined_channel()]) }),
+    ]);
+    rooms
+        .expected_accounts
+        .borrow_mut()
+        .push(long_workspace.clone());
+    rooms.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(async { Ok(RoomHistoryPage::default()) }),
+    ));
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services.with_account_directory(Rc::new(FixtureAccountDirectory {
+            accounts: vec![authenticated_account(), long_workspace],
+            fail_next: Cell::new(false),
+        }))
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_picker(window, cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let composer = window
+            .find_by_label("Message #studio")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.click(composer, cx);
+        window.input("Keep the workspace draft", cx);
+    })
+    .unwrap();
+
+    for (width, workspace_in_rail, browse_first) in [
+        (1180., true, false),
+        (960., true, false),
+        (959., false, false),
+        (900., false, false),
+        (760., false, false),
+        (759., false, true),
+        (620., false, true),
+    ] {
+        cx.simulate_window_resize(window, size(px(width), px(650.)));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            if browse_first {
+                window.click("open-channel-navigation", cx);
+                window.render_frame(cx);
+            }
+            let sidebar = window.find("conversation-sidebar").bounds();
+            let switcher = window.find("workspace-switcher").bounds();
+            let account = window.find("workspace-account-menu").bounds();
+            let sidebar_actions = [
+                (
+                    "workspace-preferences",
+                    window.find("workspace-preferences").bounds(),
+                ),
+                (
+                    "workspace-new-message",
+                    window.find("workspace-new-message").bounds(),
+                ),
+            ];
+            let mut cursor = sidebar.left();
+            if workspace_in_rail {
+                assert!(switcher.size.width > px(0.) && switcher.right() <= sidebar.left());
+                assert!(account.size.width > px(0.) && account.right() <= sidebar.left());
+            } else {
+                assert!(switcher.size.width > px(0.) && switcher.left() >= cursor);
+                cursor = switcher.right();
+            }
+            for (id, button) in sidebar_actions {
+                assert!(
+                    button.left() >= cursor,
+                    "{id} overlaps the previous control at {width} px"
+                );
+                assert!(
+                    button.size.width > px(0.) && button.right() <= sidebar.right(),
+                    "{id} extends outside the {sidebar:?} sidebar at {width} px: {button:?}"
+                );
+                cursor = button.right();
+            }
+            if !workspace_in_rail {
+                assert!(account.size.width > px(0.) && account.left() >= cursor);
+                assert!(
+                    account.right() <= sidebar.right(),
+                    "profile clips at {width} px"
+                );
+            }
+            if browse_first {
+                window.press("escape", cx);
+                window.render_frame(cx);
+                assert_eq!(window.find("open-channel-navigation").focused(), Some(true));
+            }
+            assert_eq!(
+                window.find_by_label("Message #studio").value(),
+                Some("Keep the workspace draft"),
+                "draft lost after resizing to {width} px"
+            );
+        })
+        .unwrap();
+    }
+    cx.simulate_window_resize(window, size(px(900.), px(650.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        open_account_picker(window, cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.find("preferences-content");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        open_account_menu(window, cx);
+        window.find_by_label("Sign out");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        window.click("workspace-new-message", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("new-message-heading");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-new-message").focused(), Some(true));
+        assert_eq!(
+            window.find_by_label("Message #studio").value(),
+            Some("Keep the workspace draft")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut TestAppContext) {
     let first = authenticated_account();
     let second =
@@ -7614,6 +7805,527 @@ fn retries_working_hours_when_native_readback_was_temporarily_unavailable(cx: &m
         backend.preferences.borrow()[&account].working_hours,
         WorkingHours::new(540, 1050)
     );
+}
+
+#[gpui_kit::test]
+fn focus_mode_uses_the_same_session_across_windows_and_preserves_a_narrow_draft(
+    cx: &mut TestAppContext,
+) {
+    let review = Room::new("!review:example.org", "review", "", 4, Vec::new());
+    let rooms = room_requests([
+        Box::pin(async { Ok(vec![joined_channel(), review]) }) as FixtureRoomListFuture
+    ]);
+    rooms.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(async { Ok(RoomHistoryPage::default()) }),
+    ));
+    let window = open_restored_workspace(cx, rooms);
+    let other = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Open #review");
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let composer = window
+            .find_by_label("Message #studio")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.within("message-composer").click(composer, cx);
+        window.input("Keep this draft", cx);
+        window.click("workspace-focus-mode", cx);
+    })
+    .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.find_by_label("Open #review, 4 unread messages");
+        window.click("rail-activity", cx);
+        window.render_frame(cx);
+        window.find("unread-conversations-section");
+        window.find_by_label("Open #review, 4 unread messages");
+    })
+    .unwrap();
+    cx.update_window(other, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find_by_label("Open #product, 4 unread messages")
+                .is_some()
+        );
+    })
+    .unwrap();
+
+    cx.simulate_window_resize(window, size(px(620.), px(780.)));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("workspace-rail").is_none());
+        window.find("workspace-focus-mode");
+        open_account_menu(window, cx);
+        window.find_by_label("Turn off Focus mode");
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-account-menu").focused(), Some(true));
+        window.find_by_label("Open #review");
+        window.click("back-to-conversation", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message #studio").value(),
+            Some("Keep this draft")
+        );
+    })
+    .unwrap();
+    cx.update_window(other, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Open #product");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn focus_mode_suppresses_alerts_across_accounts_without_changing_their_policy(
+    cx: &mut TestAppContext,
+) {
+    use chrono::TimeZone as _;
+    use matrix_workspace_core::{IncomingMessageAlert, MessageAlertKind};
+
+    let first = authenticated_account();
+    let second =
+        AuthenticatedAccount::new("@alice:second.test".into(), "https://second.test/".into());
+    let deadline = chrono::Local
+        .with_ymd_and_hms(2099, 12, 7, 19, 57, 0)
+        .unwrap()
+        .timestamp();
+    let first_preferences = MessageAlertPreferences {
+        enabled: true,
+        paused_until: Some(deadline),
+        ..Default::default()
+    };
+    let mut second_preferences = MessageAlertPreferences {
+        enabled: true,
+        ..Default::default()
+    };
+    second_preferences.dock.bounce = true;
+    let mut backend = FixtureMessageAlerts::new(MessageAlertPermission::Granted);
+    backend.dock = Some(FixtureNotificationDock::default());
+    let backend = Rc::new(backend);
+    backend.preferences.borrow_mut().extend([
+        (first.clone(), first_preferences),
+        (second.clone(), second_preferences),
+    ]);
+    let rooms = room_requests([
+        Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture,
+        Box::pin(async { Ok(vec![joined_channel()]) }),
+    ]);
+    rooms.expected_accounts.borrow_mut().push(second.clone());
+    let released = Rc::new(Cell::new(0));
+    let waiting = Rc::new(Cell::new(None::<Waker>));
+    for (index, event) in ["$paused", "$focused", "$blocked", "$focused", "$fresh"]
+        .into_iter()
+        .enumerate()
+    {
+        rooms.updates.borrow_mut().push_back(Box::pin(poll_fn({
+            let released = released.clone();
+            let waiting = waiting.clone();
+            move |cx| {
+                if released.get() <= index {
+                    waiting.set(Some(cx.waker().clone()));
+                    return Poll::Pending;
+                }
+                Poll::Ready(Ok(RoomSyncBatch {
+                    message_alerts: vec![IncomingMessageAlert {
+                        room_id: "!studio:example.org".into(),
+                        event_id: event.into(),
+                        kind: MessageAlertKind::MentionOrDirectMessage,
+                    }],
+                    ..RoomSyncBatch::default()
+                }))
+            }
+        })));
+        if index == 0 {
+            // The first account waits for another batch until we switch away.
+            rooms.updates.borrow_mut().push_back(Box::pin(pending()));
+        }
+    }
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services
+            .with_message_alerts(backend.clone())
+            .with_account_directory(Rc::new(FixtureAccountDirectory {
+                accounts: vec![first.clone(), second.clone()],
+                fail_next: Cell::new(false),
+            }))
+    });
+    let deliver = |count, cx: &mut TestAppContext| {
+        released.set(count);
+        waiting.take().unwrap().wake();
+        cx.run_until_parked();
+    };
+    let dock = backend.dock.as_ref().unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(dock.badge.get());
+        dock.attention.set(Some(DockBounce::Once));
+        window.click("workspace-focus-mode", cx);
+    })
+    .unwrap();
+    assert!(!dock.badge.get());
+    assert_eq!(dock.attention.get(), None);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-focus-mode", cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.render_frame(cx);
+        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
+    })
+    .unwrap();
+    assert!(dock.badge.get());
+    deliver(1, cx);
+    assert_eq!(backend.delivered.get(), 0);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-focus-mode", cx);
+        window.render_frame(cx);
+        open_account_picker(window, cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!dock.badge.get());
+        assert_eq!(
+            window.find("workspace-account-menu").label(),
+            Some("Profile and account for @alice:second.test"),
+        );
+        open_account_menu(window, cx);
+        window.find_by_label("Turn off Focus mode");
+        window.press("escape", cx);
+    })
+    .unwrap();
+    deliver(2, cx);
+    assert_eq!(backend.delivered.get(), 0);
+
+    // Focus can still be changed when the OS blocks notification permission.
+    backend.permission.set(MessageAlertPermission::Blocked);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        choose_account_action("Turn off Focus mode", window, cx);
+    })
+    .unwrap();
+    deliver(3, cx);
+    assert_eq!(backend.delivered.get(), 0);
+    assert_eq!(backend.requests.get(), 0);
+
+    backend.permission.set(MessageAlertPermission::Granted);
+    deliver(4, cx);
+    assert_eq!(backend.delivered.get(), 0);
+    deliver(5, cx);
+    assert_eq!(backend.delivered.get(), 1);
+    assert_eq!(dock.attention.get(), Some(DockBounce::Once));
+    assert_eq!(backend.preferences.borrow()[&first], first_preferences);
+    assert_eq!(backend.preferences.borrow()[&second], second_preferences);
+}
+
+#[gpui_kit::test]
+fn focus_mode_click_toggles_and_hover_keeps_the_duration_menu_available(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    let wait = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(700));
+        cx.run_until_parked();
+    };
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-focus-mode", cx);
+    })
+    .unwrap();
+    wait(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Open #product, 4 unread messages");
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.hover("rail-home", cx);
+        window.hover("workspace-focus-mode", cx);
+    })
+    .unwrap();
+    wait(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("focus-mode-panel");
+        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
+        window.hover("focus-duration", cx);
+    })
+    .unwrap();
+    wait(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("focus-duration", cx);
+        window.render_frame(cx);
+        let option = window
+            .find_by_label("2 hours")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.hover(option, cx);
+    })
+    .unwrap();
+    wait(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("focus-mode-panel");
+        let option = window
+            .find_by_label("2 hours")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.click(option, cx);
+        window.render_frame(cx);
+        window.click("workspace-focus-mode", cx);
+    })
+    .unwrap();
+    wait(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Open #product");
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.hover("rail-home", cx);
+        window.hover("workspace-focus-mode", cx);
+    })
+    .unwrap();
+    wait(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn focus_mode_duration_replaces_the_timer_and_expires_in_a_compact_window(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let window = open_test_workspace(
+        cx,
+        620.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    let choose_duration = |label: &str, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+        window.click("focus-duration", cx);
+        window.render_frame(cx);
+        let option = window.find_by_label(label).path().last().unwrap().clone();
+        window.click(option, cx);
+    };
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-focus-mode", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.press("down", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-duration").label(),
+            Some("Focus duration, Until I turn it off")
+        );
+        let panel = window.find("focus-mode-panel").bounds();
+        assert!(panel.left() >= px(0.) && panel.right() <= px(620.));
+        choose_duration("30 minutes", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(15 * 60));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-duration").label(),
+            Some("Focus duration, 30 minutes")
+        );
+        choose_duration("1 hour", window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(30 * 60));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-duration").label(),
+            Some("Focus duration, 1 hour")
+        );
+    })
+    .unwrap();
+    cx.executor().advance_clock(Duration::from_secs(31 * 60));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.click("workspace-focus-mode", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.press("down", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-duration").label(),
+            Some("Focus duration, Until I turn it off")
+        );
+        window.click("focus-availability-preferences", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.find("preferences-page");
+        assert_eq!(window.find("preferences-back").focused(), Some(true));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn focus_custom_duration_validates_cancels_and_cannot_extend_an_ended_session(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let window = open_test_workspace(
+        cx,
+        620.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    let open_custom = |window: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+        window.press("down", cx);
+        window.render_frame(cx);
+        window.click("focus-duration", cx);
+        window.render_frame(cx);
+        let option = window
+            .find_by_label("Custom…")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.click(option, cx);
+    };
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-focus-mode", cx);
+        open_custom(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .find_by_label("Duration in minutes")
+                .focused()
+                .unwrap()
+        );
+        window.input("0", cx);
+        window.click("save-focus-duration", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-custom-duration-error").label(),
+            Some("Enter a duration between 1 and 10,080 minutes.")
+        );
+        window.click("cancel-focus-duration", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("down", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-duration").label(),
+            Some("Focus duration, Until I turn it off")
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        open_custom(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("7", cx);
+        window.click("save-focus-duration", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("down", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-duration").label(),
+            Some("Focus duration, 7 minutes")
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+        open_custom(window, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Duration in minutes").value(),
+            Some("7")
+        );
+    })
+    .unwrap();
+    cx.executor().advance_clock(Duration::from_secs(7 * 60));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("focus-custom-duration-error").label(),
+            Some("Focus ended. Start a new session to set its duration.")
+        );
+        window.click("save-focus-duration", cx);
+        window.render_frame(cx);
+        window.find("focus-custom-duration");
+        window.click("cancel-focus-duration", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        assert!(window.try_find("focus-custom-duration").is_none());
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]
@@ -11137,6 +11849,8 @@ struct RoomRequests {
     reacted: RefCell<Vec<OutgoingReaction>>,
     sent: RefCell<Vec<OutgoingText>>,
     updates: RefCell<VecDeque<RoomSyncFuture>>,
+    pin_requests: RefCell<VecDeque<(Vec<String>, PinnedMessagesFuture)>>,
+    favorites: RefCell<VecDeque<(&'static str, bool, RoomFavoriteFuture)>>,
     read_receipts: RefCell<VecDeque<MarkRoomReadFuture>>,
     marked_read: RefCell<Vec<(String, String)>>,
     typing_notices: RefCell<Vec<(String, bool)>>,
@@ -11156,6 +11870,40 @@ struct RoomRequests {
 }
 
 impl RoomAccess for RoomRequests {
+    fn load_pinned_messages(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        event_ids: Vec<String>,
+    ) -> PinnedMessagesFuture {
+        assert!(self.expected_accounts.borrow().contains(&account));
+        assert_eq!(room_id, "!studio:example.org");
+        let (expected_ids, result) = self
+            .pin_requests
+            .borrow_mut()
+            .pop_front()
+            .expect("expected a pinned message request");
+        assert_eq!(event_ids, expected_ids);
+        result
+    }
+
+    fn set_room_favorite(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        favorite: bool,
+    ) -> RoomFavoriteFuture {
+        assert!(self.expected_accounts.borrow().contains(&account));
+        let (expected_room, expected_favorite, result) = self
+            .favorites
+            .borrow_mut()
+            .pop_front()
+            .expect("expected favorite request");
+        assert_eq!(room_id, expected_room);
+        assert_eq!(favorite, expected_favorite);
+        result
+    }
+
     fn load_room_directory(&self, account: AuthenticatedAccount) -> RoomDirectoryFuture {
         assert!(self.expected_accounts.borrow().contains(&account));
         let rooms = self
@@ -11392,6 +12140,8 @@ fn room_requests(requests: impl IntoIterator<Item = FixtureRoomListFuture>) -> R
         reacted: RefCell::default(),
         sent: RefCell::default(),
         updates: RefCell::default(),
+        pin_requests: RefCell::default(),
+        favorites: RefCell::default(),
         read_receipts: RefCell::default(),
         marked_read: RefCell::default(),
         typing_notices: RefCell::default(),

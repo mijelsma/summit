@@ -14,6 +14,7 @@ use crate::design::tokens::{color::Palette, dimension, space, typography};
 
 pub(crate) fn workspace_top_bar(
     search: Option<AnyElement>,
+    focus_control: Option<AnyElement>,
     active: bool,
     palette: Palette,
 ) -> impl IntoElement {
@@ -24,6 +25,7 @@ pub(crate) fn workspace_top_bar(
         .flex()
         .items_center()
         .justify_center()
+        .gap(px(space::SM))
         .child(search.map_or_else(
             || {
                 div()
@@ -34,12 +36,14 @@ pub(crate) fn workspace_top_bar(
             },
             |search| {
                 div()
-                    .w_full()
+                    .flex_1()
+                    .min_w_0()
                     .max_w(px(dimension::WORKSPACE_SEARCH_MAX_WIDTH))
                     .child(search)
                     .into_any_element()
             },
-        ));
+        ))
+        .children(focus_control);
     let foreground = rgb(if active {
         palette.nav_text
     } else {

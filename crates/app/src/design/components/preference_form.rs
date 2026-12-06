@@ -1,14 +1,38 @@
 use gpui_kit::{
-    Div, ElementId, FontWeight, IntoElement, Pixels, SharedString, TestSupportExt as _,
+    Div, ElementId, Entity, FontWeight, IntoElement, Pixels, SharedString, TestSupportExt as _,
     assets::IconName,
     base::Radio,
-    component::{Disableable as _, Icon, Sizable as _, button::Button, checkbox::Checkbox},
+    component::{
+        Disableable as _, Icon, Sizable as _,
+        button::Button,
+        checkbox::Checkbox,
+        input::{Input, InputState},
+    },
     div,
     prelude::*,
     px, relative, rgb,
 };
 
 use crate::design::tokens::{color::Palette, dimension, radius, space, typography};
+
+pub(crate) fn labelled_input(label: &'static str, input: &Entity<InputState>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(space::XS))
+        .child(label)
+        .child(Input::new(input).aria_label(label).w_full())
+}
+
+pub(crate) fn parse_duration_minutes(value: &str) -> Result<u32, &'static str> {
+    const MAX_CUSTOM_MINUTES: u32 = 7 * 24 * 60;
+    value
+        .trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|minutes| (1..=MAX_CUSTOM_MINUTES).contains(minutes))
+        .ok_or("Enter a duration between 1 and 10,080 minutes.")
+}
 
 pub(crate) fn section(title: &'static str) -> Div {
     div()
