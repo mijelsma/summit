@@ -63,11 +63,7 @@ impl Render for ProfileIdentity {
         let (availability, status) = match &self.state {
             PresenceRead::Loading { .. } => ("Checking availability…", None),
             PresenceRead::Ready(Ok(presence)) => (
-                match presence.availability() {
-                    PresenceAvailability::Active => "Active",
-                    PresenceAvailability::Away => "Away",
-                    PresenceAvailability::Offline => "Offline",
-                },
+                availability_label(presence.availability()),
                 presence.status(),
             ),
             PresenceRead::Ready(Err(PresenceError::Unsupported)) => {
@@ -88,5 +84,13 @@ impl Render for ProfileIdentity {
             .text_size(px(typography::SECTION))
             .text_color(cx.theme().muted_foreground)
             .child(detail)
+    }
+}
+
+pub(super) fn availability_label(availability: PresenceAvailability) -> &'static str {
+    match availability {
+        PresenceAvailability::Active => "Active",
+        PresenceAvailability::Away => "Away",
+        PresenceAvailability::Offline => "Offline",
     }
 }

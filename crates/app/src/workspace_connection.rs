@@ -9,6 +9,7 @@ mod notification_menu;
 mod notification_schedule_dialog;
 mod profile_identity;
 mod profile_picture_dialog;
+mod profile_status_dialog;
 mod retained_data_dialog;
 mod working_hours_control;
 
