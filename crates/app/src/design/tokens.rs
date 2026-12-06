@@ -179,6 +179,7 @@ pub mod dimension {
     pub(crate) const WORKING_DAYS_WIDTH: f32 = 160.;
     pub(crate) const WORKING_TIME_WIDTH: f32 = 130.;
     pub(crate) const PREFERENCES_FIELD_HEIGHT: f32 = 36.;
+    pub(crate) const PREFERENCES_COLOR_MODE_HEIGHT: f32 = 40.;
     pub(crate) const PREFERENCES_CAMERA_PREVIEW_WIDTH: f32 = 428.;
     pub(crate) const PREFERENCES_HEADER_GUTTER: f32 = 28.;
     pub(crate) const PREFERENCES_FIELD_WIDTH: f32 = 364.;

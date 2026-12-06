@@ -91,8 +91,7 @@ fn keyboard_appearance_choice_is_restored_in_a_new_window(cx: &mut TestAppContex
         window.press("enter", cx);
         window.render_frame(cx);
         window.press("tab", cx);
-        assert_eq!(window.find("appearance-system").focused(), Some(true));
-        window.press("tab", cx);
+        assert_eq!(window.find("appearance-light").focused(), Some(true));
         window.press("tab", cx);
         assert_eq!(window.find("appearance-dark").focused(), Some(true));
         window.press("enter", cx);
@@ -159,14 +158,26 @@ fn preferences_keep_the_section_and_keyboard_focus_across_resize(cx: &mut TestAp
         for _ in 0..8 {
             window.press("tab", cx);
         }
-        assert_eq!(window.find("appearance-system").focused(), Some(true));
+        assert_eq!(window.find("appearance-light").focused(), Some(true));
+        let light = window.find("appearance-light").bounds();
+        let dark = window.find("appearance-dark").bounds();
+        let system = window.find("appearance-system").bounds();
+        assert_eq!(light.top(), system.top());
+        assert_eq!(light.size.height, px(40.));
+        assert!((light.size.width - dark.size.width).abs() <= px(1.));
+        assert!((light.size.width - system.size.width).abs() <= px(1.));
+        assert!(light.right() < dark.left() && dark.right() < system.left());
+        let focus_option = window.find("appearance-dark-in-focus");
+        assert_eq!(focus_option.disabled(), Some(true));
+        assert_eq!(focus_option.checked(), Some(true));
+        assert!(focus_option.bounds().top() >= system.bottom());
     })
     .unwrap();
 
     cx.simulate_window_resize(window, size(px(620.), px(780.)));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("appearance-system").focused(), Some(true));
+        assert_eq!(window.find("appearance-light").focused(), Some(true));
         window.press("shift-tab", cx);
         assert_eq!(window.find("preferences-back").focused(), Some(true));
         window.press("enter", cx);
@@ -423,7 +434,6 @@ fn keeps_the_selected_mode_when_saving_fails_and_allows_retry(cx: &mut TestAppCo
         window.click("preferences-category-appearance", cx);
         window.render_frame(cx);
         assert_eq!(window.find("appearance-system").checked(), Some(true));
-        window.press("tab", cx);
         window.press("tab", cx);
         window.press("tab", cx);
         assert_eq!(window.find("appearance-dark").focused(), Some(true));

@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    Context, IntoElement, Render, Role, Subscription, Task, TestSupportExt as _, Window,
+    Context, FontWeight, IntoElement, Render, Role, Subscription, Task, TestSupportExt as _,
+    Window,
     assets::IconName,
     component::{ActiveTheme as _, Selectable as _, button::Button},
     div,
@@ -12,7 +13,7 @@ use matrix_workspace_core::{AppearancePreference, AppearancePreferenceStore};
 
 use crate::design::{
     apply_appearance, observe_system_theme,
-    tokens::{color, space, typography},
+    tokens::{color, dimension, radius, space, typography},
 };
 
 pub(crate) struct AppearanceSettings {
@@ -88,27 +89,60 @@ impl Render for AppearanceSettings {
             .flex()
             .flex_col()
             .gap(px(space::SM))
-            .child(div().flex().flex_wrap().gap(px(space::SM)).children(
-                AppearancePreference::OPTIONS.map(|option| {
-                    let (id, label, icon) = match option {
-                        AppearancePreference::Light => ("appearance-light", "Light", IconName::Sun),
-                        AppearancePreference::Dark => ("appearance-dark", "Dark", IconName::Moon),
-                        AppearancePreference::System => {
-                            ("appearance-system", "System", IconName::Monitor)
-                        }
-                    };
-                    Button::new(id)
-                        .outline()
-                        .flex_1()
-                        .icon(icon)
-                        .label(label)
-                        .selected(self.preference == option)
-                        .toggled(self.preference == option)
-                        .on_click(cx.listener(move |settings, _, window, cx| {
-                            settings.select(option, window, cx);
-                        }))
-                }),
-            ))
+            .child(
+                div().grid().grid_cols(3).gap(px(space::SM)).children(
+                    [
+                        (
+                            AppearancePreference::Light,
+                            "appearance-light",
+                            "Light",
+                            IconName::Sun,
+                        ),
+                        (
+                            AppearancePreference::Dark,
+                            "appearance-dark",
+                            "Dark",
+                            IconName::Moon,
+                        ),
+                        (
+                            AppearancePreference::System,
+                            "appearance-system",
+                            "System",
+                            IconName::Laptop,
+                        ),
+                    ]
+                    .map(|(option, id, label, icon)| {
+                        let selected = self.preference == option;
+                        Button::new(id)
+                            .outline()
+                            .w_full()
+                            .min_w_0()
+                            .h(px(dimension::PREFERENCES_COLOR_MODE_HEIGHT))
+                            .rounded(px(radius::MD))
+                            .px(px(space::SM))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .bg(rgb(if selected {
+                                palette.surface_subtle
+                            } else {
+                                palette.surface
+                            }))
+                            .border_color(rgb(if selected {
+                                palette.accent
+                            } else {
+                                palette.control_border
+                            }))
+                            .text_color(rgb(palette.text))
+                            .when(selected, |button| button.border_2())
+                            .icon(icon)
+                            .label(label)
+                            .selected(selected)
+                            .toggled(selected)
+                            .on_click(cx.listener(move |settings, _, window, cx| {
+                                settings.select(option, window, cx);
+                            }))
+                    }),
+                ),
+            )
             .children(self.save_failed.then(|| {
                 div()
                     .id("appearance-save-failed")
