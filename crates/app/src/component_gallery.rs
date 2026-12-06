@@ -361,6 +361,7 @@ fn swatch(label: &'static str, value: u32, palette: color::Palette) -> impl Into
 
 fn no_op_account_session_actions() -> AccountSessionActions {
     AccountSessionActions {
+        choose_password: None,
         submit_password: Rc::new(|_, _| {}),
         submit_sso: Rc::new(|_, _, _| {}),
         cancel_sso: Rc::new(|_, _| {}),

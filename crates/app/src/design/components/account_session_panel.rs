@@ -26,6 +26,7 @@ pub(crate) type SubmitSso = Rc<dyn Fn(Option<String>, &mut Window, &mut App)>;
 
 pub(crate) struct AccountSessionActions {
     pub(crate) submit_password: SubmitPasswordSignIn,
+    pub(crate) choose_password: Option<SubmitPasswordSignIn>,
     pub(crate) submit_sso: SubmitSso,
     pub(crate) cancel_sso: LocalDataAction,
     pub(crate) sign_out: SubmitSignOut,
@@ -56,6 +57,7 @@ pub fn account_session_panel(
     } = config;
     let AccountSessionActions {
         submit_password: on_submit,
+        choose_password: on_choose_password,
         submit_sso: on_submit_sso,
         cancel_sso: on_cancel_sso,
         sign_out: on_sign_out,
@@ -181,6 +183,12 @@ pub fn account_session_panel(
                                     })
                             },
                         ))
+                        .children(on_choose_password.map(|choose_password| {
+                            Button::new("matrix-choose-password")
+                                .ghost()
+                                .label("Use a Matrix password")
+                                .on_click(move |_, window, cx| choose_password(window, cx))
+                        }))
                         .when(waiting_for_browser, |row| {
                             row.child(
                                 Button::new("matrix-cancel-sso")
@@ -226,7 +234,7 @@ fn status_content(
     palette: Palette,
 ) -> (&'static str, String, u32) {
     match state {
-        AccountSessionState::Idle => (
+        AccountSessionState::Idle | AccountSessionState::PasswordSelected => (
             "◇",
             if password_available {
                 "Use your Matrix ID or username. The password is sent only to this homeserver."
