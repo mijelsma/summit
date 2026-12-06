@@ -27,9 +27,9 @@ gpui-updater-sparkle = "=0.4.4"
 mac-usernotifications = { version = "=0.3.1", features = ["blocking-wrappers"] }
 objc2 = { version = "=0.6.5", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
-    "NSAccessibility", "NSApplication", "NSDockTile", "NSWorkspace",
+    "NSAccessibility", "NSApplication", "NSDockTile", "NSSound", "NSWorkspace",
 ] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSString"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSData", "NSString"] }
 objc2-user-notifications = { version = "=0.3.2", default-features = false, features = [
     "UNNotificationContent", "UNNotificationRequest", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter", "block2",
 ] }
@@ -40,7 +40,8 @@ js-sys = "=0.3.107"
 wasm-bindgen.workspace = true
 wasm-bindgen-futures = "=0.4.80"
 web-sys = { workspace = true, features = [
-    "AbortController", "AbortSignal", "Location", "MediaQueryList", "MediaQueryListEvent",
+    "AbortController", "AbortSignal", "Blob", "BlobPropertyBag", "HtmlAudioElement",
+    "HtmlMediaElement", "Location", "MediaQueryList", "MediaQueryListEvent",
     "Notification", "NotificationOptions", "NotificationPermission", "Request",
     "RequestCache", "RequestCredentials", "RequestInit", "RequestMode", "RequestRedirect",
     "Response", "UrlSearchParams",

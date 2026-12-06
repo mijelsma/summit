@@ -263,6 +263,7 @@ impl WorkspaceScreen {
                 if let Some(last) = live.history.record_sent(request.room_id(), true, message) {
                     self.scroll_to_message(last);
                 }
+                self.play_message_sent_sound(account, cx);
             }
             Err(error) => {
                 live.attachments = AttachmentDelivery::Staged(request, Some(error));

@@ -1,9 +1,10 @@
 use std::io::ErrorKind;
 
 use matrix_workspace_core::{
-    DockAlertPreferences, InvalidMessageAlertSchedule, MessageAlertChange, MessageAlertPreferences,
-    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField,
-    MessageAlertScope, MessageAlertSound, WorkingDays, WorkingHours, WorkingTimeRange,
+    CallRingtone, DockAlertPreferences, InvalidMessageAlertSchedule, MessageAlertChange,
+    MessageAlertPreferences, MessageAlertPreferencesRead, MessageAlertReadError,
+    MessageAlertScheduleField, MessageAlertScope, MessageAlertSound, NotificationSoundEvent,
+    SummitSound, WorkingDays, WorkingHours, WorkingTimeRange,
 };
 
 const OPT_IN: &str = "";
@@ -82,13 +83,13 @@ pub(crate) fn load(
                 // Missing or damaged options cannot enable a repeated bounce.
                 bounce_once: !matches!(read(DOCK_BOUNCE_ONCE), Ok(Some(value)) if value == "false"),
             },
-            sound: match read(SOUND) {
-                Ok(Some(value)) if value == "system" => MessageAlertSound::SystemDefault,
-                // Missing settings preserve the legacy platform behavior.
-                Ok(None) if cfg!(target_family = "wasm") => MessageAlertSound::SystemDefault,
-                // Sound settings cannot make otherwise valid preferences unreadable.
-                _ => MessageAlertSound::Silent,
-            },
+            sound: read_sound(&mut read, NotificationSoundEvent::NewMessage),
+            sent_sound: read_sound(&mut read, NotificationSoundEvent::MessageSent),
+            open_conversation_sound: read_sound(
+                &mut read,
+                NotificationSoundEvent::OpenConversation,
+            ),
+            call_sound: read_sound(&mut read, NotificationSoundEvent::IncomingCall),
         }),
         (pause, hours) => Err(MessageAlertReadError::InvalidSchedule(
             InvalidMessageAlertSchedule {
@@ -96,6 +97,39 @@ pub(crate) fn load(
                 working_hours: hours.is_err(),
             },
         )),
+    }
+}
+
+fn sound_record(event: NotificationSoundEvent) -> &'static str {
+    match event {
+        NotificationSoundEvent::NewMessage => SOUND,
+        NotificationSoundEvent::MessageSent => ".sound-sent",
+        NotificationSoundEvent::OpenConversation => ".sound-open-conversation",
+        NotificationSoundEvent::IncomingCall => ".sound-call",
+    }
+}
+
+fn read_sound(
+    read: &mut impl FnMut(&str) -> Result<Option<String>, ErrorKind>,
+    event: NotificationSoundEvent,
+) -> MessageAlertSound {
+    match read(sound_record(event)) {
+        Ok(Some(value)) => match value.as_str() {
+            "system" if event.uses_system_notification() => MessageAlertSound::SystemDefault,
+            key => SummitSound::ALL
+                .into_iter()
+                .chain(
+                    CallRingtone::ALL
+                        .into_iter()
+                        .filter(|_| event == NotificationSoundEvent::IncomingCall)
+                        .map(SummitSound::Ringtone),
+                )
+                .find(|sound| sound.preference_key() == key)
+                .map_or(MessageAlertSound::Silent, MessageAlertSound::Custom),
+        },
+        Ok(None) => event.default_sound(),
+        // A failed read must not make an otherwise quiet device play sound.
+        Err(_) => MessageAlertSound::Silent,
     }
 }
 
@@ -211,11 +245,12 @@ fn record(change: MessageAlertChange) -> (&'static str, String) {
         MessageAlertChange::DockBadge(enabled) => (DOCK_BADGE, enabled.to_string()),
         MessageAlertChange::DockBounce(enabled) => (DOCK_BOUNCE, enabled.to_string()),
         MessageAlertChange::DockBounceOnce(enabled) => (DOCK_BOUNCE_ONCE, enabled.to_string()),
-        MessageAlertChange::Sound(sound) => (
-            SOUND,
+        MessageAlertChange::Sound(event, sound) => (
+            sound_record(event),
             match sound {
                 MessageAlertSound::Silent => "silent",
                 MessageAlertSound::SystemDefault => "system",
+                MessageAlertSound::Custom(sound) => sound.preference_key(),
             }
             .into(),
         ),
@@ -331,6 +366,77 @@ mod tests {
     }
 
     #[test]
+    fn summit_is_the_default_sound_without_overriding_saved_choices() {
+        let defaults = load(|_| Ok(None)).unwrap();
+        assert_eq!(
+            defaults.sound,
+            MessageAlertSound::Custom(SummitSound::Beacon)
+        );
+        assert_eq!(SummitSound::Beacon.name(), "Summit");
+
+        for (saved, expected) in [
+            ("system", MessageAlertSound::SystemDefault),
+            ("silent", MessageAlertSound::Silent),
+            ("summit", MessageAlertSound::Custom(SummitSound::Signature)),
+            ("beacon", MessageAlertSound::Custom(SummitSound::Beacon)),
+        ] {
+            let prefs = load(|key| Ok((key == SOUND).then(|| saved.to_owned()))).unwrap();
+            assert_eq!(prefs.sound, expected);
+        }
+    }
+
+    #[test]
+    fn ringtone_preferences_apply_only_to_calls_and_preserve_saved_choices() {
+        let defaults = load(|_| Ok(None)).unwrap();
+        assert_eq!(
+            defaults.sound,
+            MessageAlertSound::Custom(SummitSound::Beacon)
+        );
+        assert_eq!(defaults.sent_sound, MessageAlertSound::Silent);
+        assert_eq!(
+            defaults.open_conversation_sound,
+            MessageAlertSound::Custom(SummitSound::Pebble)
+        );
+        assert_eq!(defaults.call_sound, MessageAlertSound::SystemDefault);
+        assert_eq!(
+            defaults.call_sound.call_ringtone(),
+            Some(CallRingtone::Switchboard)
+        );
+
+        for tone in CallRingtone::ALL {
+            let sound = MessageAlertSound::Custom(SummitSound::Ringtone(tone));
+            let (key, saved) = record(MessageAlertChange::Sound(
+                NotificationSoundEvent::IncomingCall,
+                sound,
+            ));
+            let preferences =
+                load(|suffix| Ok((suffix == key || suffix == SOUND).then(|| saved.clone())))
+                    .unwrap();
+            assert_eq!(preferences.call_sound, sound);
+            assert_eq!(preferences.sound, MessageAlertSound::Silent);
+        }
+    }
+
+    #[test]
+    fn original_sounds_round_trip_independently_for_each_category() {
+        for event in NotificationSoundEvent::ALL {
+            for sound in SummitSound::ALL {
+                let sound = MessageAlertSound::Custom(sound);
+                let (key, saved) = record(MessageAlertChange::Sound(event, sound));
+                let prefs = load(|suffix| Ok((suffix == key).then(|| saved.clone()))).unwrap();
+                for category in NotificationSoundEvent::ALL {
+                    let expected = if category == event {
+                        sound
+                    } else {
+                        category.default_sound()
+                    };
+                    assert_eq!(prefs.effective_sound(category), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn sound_writes_only_its_own_record_and_unknown_values_stay_silent() {
         let records = std::cell::RefCell::new(HashMap::from([
             (OPT_IN, "enabled".to_owned()),
@@ -341,7 +447,10 @@ mod tests {
         let read = |key: &str| Ok(records.borrow().get(key).cloned());
         assert_eq!(load(read).unwrap().sound, MessageAlertSound::Silent);
         assert!(save(
-            MessageAlertChange::Sound(MessageAlertSound::SystemDefault),
+            MessageAlertChange::Sound(
+                NotificationSoundEvent::NewMessage,
+                MessageAlertSound::SystemDefault
+            ),
             read,
             |key, value| {
                 assert_eq!(key, SOUND);
@@ -417,7 +526,10 @@ mod tests {
         let mut records = HashMap::from([(SOUND, "system".to_owned())]);
         let legacy = load(|key| Ok(records.get(key).cloned())).unwrap();
         assert!(!legacy.show_preview && !legacy.mute_sounds);
-        assert_eq!(legacy.effective_sound(), MessageAlertSound::SystemDefault);
+        assert_eq!(
+            legacy.effective_sound(NotificationSoundEvent::NewMessage),
+            MessageAlertSound::SystemDefault
+        );
 
         for change in [
             MessageAlertChange::ShowPreview(true),
@@ -429,12 +541,18 @@ mod tests {
         let muted = load(|key| Ok(records.get(key).cloned())).unwrap();
         assert!(muted.show_preview && muted.mute_sounds);
         assert_eq!(muted.sound, MessageAlertSound::SystemDefault);
-        assert_eq!(muted.effective_sound(), MessageAlertSound::Silent);
+        assert_eq!(
+            muted.effective_sound(NotificationSoundEvent::NewMessage),
+            MessageAlertSound::Silent
+        );
         let (key, value) = record(MessageAlertChange::MuteSounds(false));
         records.insert(key, value);
         let unmuted = load(|key| Ok(records.get(key).cloned())).unwrap();
         assert!(unmuted.show_preview);
-        assert_eq!(unmuted.effective_sound(), MessageAlertSound::SystemDefault);
+        assert_eq!(
+            unmuted.effective_sound(NotificationSoundEvent::NewMessage),
+            MessageAlertSound::SystemDefault
+        );
 
         let damaged = load(|key| match key {
             SHOW_PREVIEW | MUTE_SOUNDS => Err(ErrorKind::InvalidData),

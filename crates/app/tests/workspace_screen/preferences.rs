@@ -889,10 +889,103 @@ fn availability_edits_custom_hours_per_day_and_preserves_days_off(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn notification_sound_categories_save_independently_and_can_play(cx: &mut TestAppContext) {
+    use matrix_workspace_core::{
+        CallRingtone, MessageAlertSound, NotificationSoundEvent, SummitSound,
+    };
+
+    let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    let rooms =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services.with_message_alerts(backend.clone())
+    });
+    let account = authenticated_account();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-notifications", cx);
+        window.render_frame(cx);
+        window.scroll(
+            "preferences-page-scroll",
+            ScrollDelta::Pixels(point(px(0.), px(-1400.))),
+            cx,
+        );
+        window.render_frame(cx);
+        for (id, label) in [
+            ("notify-sound-message", "Sound for new messages: Summit"),
+            ("notify-sound-send", "Sound when sending a message: Silent"),
+            (
+                "notify-sound-active-room",
+                "Sound in the open conversation: Pebble",
+            ),
+            ("notify-sound-call", "Sound for calls: System default"),
+        ] {
+            assert_eq!(window.find(id).label(), Some(label));
+        }
+        assert_eq!(
+            window.find("preview-call-sound").label(),
+            Some("Play Switchboard")
+        );
+        window.click("preview-call-sound", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend.previewed_sound.get(),
+        Some(SummitSound::Ringtone(CallRingtone::Switchboard))
+    );
+
+    for (select, play, event, sound) in [
+        (
+            "notify-sound-send",
+            "preview-send-sound",
+            NotificationSoundEvent::MessageSent,
+            SummitSound::Signature,
+        ),
+        (
+            "notify-sound-active-room",
+            "preview-open-conversation-sound",
+            NotificationSoundEvent::OpenConversation,
+            SummitSound::Echo,
+        ),
+        (
+            "notify-sound-call",
+            "preview-call-sound",
+            NotificationSoundEvent::IncomingCall,
+            SummitSound::Ringtone(CallRingtone::Summit),
+        ),
+    ] {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            select_preference_option(select, sound.name(), window, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let preferences = backend.preferences.borrow()[&account];
+        assert_eq!(
+            preferences.sound_for(event),
+            MessageAlertSound::Custom(sound)
+        );
+        assert_eq!(preferences.sound, MessageAlertSound::default());
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(play, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        assert_eq!(backend.previewed_sound.get(), Some(sound));
+    }
+    assert_eq!(backend.delivered.get(), 0);
+}
+
+#[gpui_kit::test]
 fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_choices(
     cx: &mut TestAppContext,
 ) {
-    use matrix_workspace_core::{MessageAlertScope, MessageAlertSound};
+    use matrix_workspace_core::{MessageAlertScope, MessageAlertSound, SummitSound};
 
     let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
     let rooms =
@@ -944,26 +1037,59 @@ fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_cho
         window.render_frame(cx);
         assert_eq!(window.find("notify-message-preview").checked(), Some(false));
         assert_eq!(window.find("notify-mute-sounds").checked(), Some(false));
+        assert_eq!(
+            window.find("notify-sound-message").label(),
+            Some("Sound for new messages: Summit")
+        );
         window.click("notify-test-banner", cx);
         assert_eq!(backend.delivered.get(), 1);
         assert_eq!(
             backend.last_delivery.borrow().as_ref(),
-            Some(&("New Matrix message", None, MessageAlertSound::Silent))
+            Some(&(
+                "New Matrix message",
+                None,
+                MessageAlertSound::Custom(SummitSound::Beacon)
+            ))
         );
         assert!(window.try_find("notification-example").is_none());
-        select_preference_option("notify-sound-message", "System default", window, cx);
+        select_preference_option("notify-sound-message", "Drift", window, cx);
     })
     .unwrap();
     cx.run_until_parked();
     assert_eq!(
         backend.preferences.borrow()[&account].sound,
-        MessageAlertSound::SystemDefault
+        MessageAlertSound::Custom(SummitSound::Drift)
     );
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
             window.find("notify-test-banner-status").label(),
             Some("Example sent with message text hidden.")
+        );
+        assert_eq!(
+            window.find("preview-notification-sound").label(),
+            Some("Play Drift")
+        );
+        backend.reject_next_sound.set(true);
+        window.click("preview-notification-sound", cx);
+        assert_eq!(backend.previewed_sound.get(), Some(SummitSound::Drift));
+        assert_eq!(backend.delivered.get(), 1);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find("notification-sound-preview-error").visible());
+        window.click("preview-notification-sound", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window
+                .try_find("notification-sound-preview-error")
+                .is_none()
         );
         window.click("preferences-category-privacy-and-visibility", cx);
         window.render_frame(cx);
@@ -992,9 +1118,10 @@ fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_cho
         window.render_frame(cx);
         assert_eq!(window.find("notify-message-preview").checked(), Some(true));
         assert_eq!(window.find("notify-mute-sounds").checked(), Some(true));
+        assert!(window.try_find("preview-notification-sound").is_none());
         assert_eq!(
             window.find("notify-sound-message").label(),
-            Some("Sound for new messages: System default")
+            Some("Sound for new messages: Drift")
         );
         window.click("notify-test-banner", cx);
         assert_eq!(backend.delivered.get(), 2);
@@ -1018,7 +1145,7 @@ fn notification_preferences_toggle_delivery_and_send_examples_with_the_saved_cho
     cx.run_until_parked();
     let saved = backend.preferences.borrow()[&account];
     assert!(!saved.enabled);
-    assert_eq!(saved.sound, MessageAlertSound::SystemDefault);
+    assert_eq!(saved.sound, MessageAlertSound::Custom(SummitSound::Drift));
     assert_eq!(saved.scope, MessageAlertScope::MentionsAndDirectMessages);
     assert!(saved.show_preview && saved.mute_sounds);
     cx.update_window(window, |_, window, cx| {

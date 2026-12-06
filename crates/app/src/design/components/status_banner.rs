@@ -1,5 +1,5 @@
 use gpui_kit::{
-    AnyElement, FontWeight, IntoElement, TestSupportExt as _, div, prelude::*, px, rgb,
+    AnyElement, FontWeight, IntoElement, Role, TestSupportExt as _, div, prelude::*, px, rgb,
 };
 
 use crate::{
@@ -61,6 +61,12 @@ pub fn status_banner(
             "!",
             "Couldn’t update the reaction",
         ),
+        WorkspaceStatus::IncomingCall => (
+            palette.accent_soft,
+            palette.accent,
+            "♪",
+            "Incoming Matrix call",
+        ),
         WorkspaceStatus::UpdateAvailable => (
             palette.accent_soft,
             palette.accent,
@@ -72,6 +78,9 @@ pub fn status_banner(
     div()
         .id(("status-banner", kind as usize))
         .test_support()
+        .when(kind == WorkspaceStatus::IncomingCall, |banner| {
+            banner.role(Role::Status).aria_label(label)
+        })
         .min_h(px(32.))
         .when(action.is_some(), |banner| {
             banner.py(px(space::XS)).flex_wrap()

@@ -3683,6 +3683,8 @@ fn selects_a_room_member_from_the_composer_and_saves_the_mention(cx: &mut TestAp
 fn sends_a_multiline_draft_once_and_retries_with_the_same_matrix_transaction(
     cx: &mut TestAppContext,
 ) {
+    use matrix_workspace_core::{MessageAlertSound, SummitSound};
+
     let adapter =
         room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
     adapter.history.borrow_mut().push_back((
@@ -3714,8 +3716,18 @@ fn sends_a_multiline_draft_once_and_retries_with_the_same_matrix_transaction(
     adapter.sends.borrow_mut().extend(results);
     let store = Rc::new(FixtureDraftStore::default());
     let key = (authenticated_account(), "!studio:example.org".into());
+    let audio = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    audio.preferences.borrow_mut().insert(
+        key.0.clone(),
+        MessageAlertPreferences {
+            sent_sound: MessageAlertSound::Custom(SummitSound::Flint),
+            ..Default::default()
+        },
+    );
     let window = open_restored_workspace_with_services(cx, adapter.clone(), |services| {
-        services.with_draft_store(store.clone())
+        services
+            .with_draft_store(store.clone())
+            .with_message_alerts(audio.clone())
     });
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
@@ -3743,6 +3755,7 @@ fn sends_a_multiline_draft_once_and_retries_with_the_same_matrix_transaction(
     })
     .expect("type and submit a multiline draft");
     cx.run_until_parked();
+    assert_eq!(audio.previewed_sound.get(), None);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(adapter.sent.borrow().len(), 1);
@@ -3760,6 +3773,7 @@ fn sends_a_multiline_draft_once_and_retries_with_the_same_matrix_transaction(
         assert_eq!(window.find_all(("message-content", 0usize)).len(), 1);
     })
     .expect("show the Matrix acknowledgement");
+    assert_eq!(audio.previewed_sound.get(), Some(SummitSound::Flint));
     assert!(!store.drafts.borrow().contains_key(&key));
     let sent = adapter.sent.borrow();
     assert_eq!(sent.len(), 2);
@@ -7418,6 +7432,9 @@ struct FixtureMessageAlerts {
     requests: Cell<usize>,
     delivered: Cell<usize>,
     reject_next_example: Cell<bool>,
+    previewed_sound: Cell<Option<matrix_workspace_core::SummitSound>>,
+    reject_next_sound: Cell<bool>,
+    ringing: Rc<Cell<Option<matrix_workspace_core::CallRingtone>>>,
     dock: Option<FixtureNotificationDock>,
     last_delivery: RefCell<
         Option<(
@@ -7537,6 +7554,23 @@ impl MessageAlertBackend for FixtureMessageAlerts {
         )));
     }
 
+    fn play_sound(&self, sound: matrix_workspace_core::SummitSound) -> MessageAlertFuture<bool> {
+        self.previewed_sound.set(Some(sound));
+        let started = !self.reject_next_sound.replace(false);
+        Box::pin(async move { started })
+    }
+
+    fn start_ringtone(
+        &self,
+        tone: matrix_workspace_core::CallRingtone,
+    ) -> Option<matrix_workspace_core::RingtonePlayback> {
+        let ringing = self.ringing.clone();
+        assert_eq!(ringing.replace(Some(tone)), None);
+        Some(matrix_workspace_core::RingtonePlayback::new(move || {
+            ringing.set(None)
+        }))
+    }
+
     fn show_example(
         &self,
         alert: matrix_workspace_core::MessageAlert<'static>,
@@ -7563,6 +7597,9 @@ impl FixtureMessageAlerts {
             requests: Cell::new(0),
             delivered: Cell::new(0),
             reject_next_example: Cell::new(false),
+            previewed_sound: Cell::new(None),
+            reject_next_sound: Cell::new(false),
+            ringing: Rc::new(Cell::new(None)),
             dock: None,
             last_delivery: RefCell::default(),
         }
@@ -7579,6 +7616,114 @@ impl FixtureMessageAlerts {
             .copied()
             .unwrap_or_default())
     }
+}
+
+#[gpui_kit::test]
+fn incoming_call_ringtone_stops_on_silence_expiry_and_a_later_decline(cx: &mut TestAppContext) {
+    use matrix_workspace_core::{CallRingtone, IncomingCallAlert, MessageAlertSound};
+
+    let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    let account = authenticated_account();
+    backend.preferences.borrow_mut().insert(
+        account,
+        MessageAlertPreferences {
+            enabled: true,
+            ..Default::default()
+        },
+    );
+    let rooms =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let released = Rc::new(Cell::new(0));
+    let waiting = Rc::new(Cell::new(None::<Waker>));
+    let ring = |id: &str| IncomingCallAlert::Ring {
+        room_id: "!studio:example.org".into(),
+        event_id: id.into(),
+        expires_at_millis: u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap() + 15_000,
+    };
+    for (index, alert) in [
+        ring("$first"),
+        ring("$first"),
+        ring("$second"),
+        ring("$third"),
+        ring("$focused"),
+        ring("$after-focus"),
+        IncomingCallAlert::End {
+            event_id: "$after-focus".into(),
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        rooms.updates.borrow_mut().push_back(Box::pin(poll_fn({
+            let released = released.clone();
+            let waiting = waiting.clone();
+            let mut alert = Some(alert);
+            move |cx| {
+                if released.get() <= index {
+                    waiting.set(Some(cx.waker().clone()));
+                    return Poll::Pending;
+                }
+                Poll::Ready(Ok(RoomSyncBatch {
+                    call_alerts: alert.take().into_iter().collect(),
+                    ..Default::default()
+                }))
+            }
+        })));
+    }
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services.with_message_alerts(backend.clone())
+    });
+    let deliver = |cx: &mut TestAppContext| {
+        released.set(released.get() + 1);
+        waiting.take().expect("next sync is waiting").wake();
+        cx.run_until_parked();
+    };
+    cx.run_until_parked();
+    deliver(cx);
+    assert_eq!(backend.ringing.get(), Some(CallRingtone::Switchboard));
+    assert_eq!(
+        backend.last_delivery.borrow().as_ref(),
+        Some(&("Incoming Matrix call", None, MessageAlertSound::Silent))
+    );
+    cx.simulate_window_resize(window, size(px(620.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("silence-incoming-call", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("silence-incoming-call").is_none());
+    })
+    .unwrap();
+    assert_eq!(backend.ringing.get(), None);
+
+    deliver(cx);
+    assert_eq!(backend.ringing.get(), None);
+    assert_eq!(backend.delivered.get(), 1);
+    deliver(cx);
+    assert_eq!(backend.ringing.get(), Some(CallRingtone::Switchboard));
+    cx.executor().advance_clock(Duration::from_secs(16));
+    cx.run_until_parked();
+    assert_eq!(backend.ringing.get(), None);
+    deliver(cx);
+    assert_eq!(backend.ringing.get(), Some(CallRingtone::Switchboard));
+    let toggle_focus = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("workspace-focus-mode", cx);
+        })
+        .unwrap();
+    };
+    toggle_focus(cx);
+    assert_eq!(backend.ringing.get(), None);
+    deliver(cx);
+    assert_eq!(backend.ringing.get(), None);
+    assert_eq!(backend.delivered.get(), 3);
+
+    toggle_focus(cx);
+    deliver(cx);
+    assert_eq!(backend.ringing.get(), Some(CallRingtone::Switchboard));
+    deliver(cx);
+    assert_eq!(backend.ringing.get(), None);
+    assert_eq!(backend.delivered.get(), 4);
 }
 
 #[gpui_kit::test]

@@ -306,7 +306,12 @@ impl WorkspaceScreen {
         let focus_mode = cx.observe_global::<FocusMode>(|screen, cx| {
             let focus_active = FocusMode::is_active(cx);
             if focus_active && let Some(connection) = &screen.connection {
-                connection.read(cx).stop_message_alert_bounce();
+                connection.update(cx, |connection, cx| {
+                    connection.stop_message_alert_bounce();
+                    if let Some(event_id) = connection.ringing_call_id().map(str::to_owned) {
+                        connection.silence_call(&event_id, cx);
+                    }
+                });
             }
             screen.update_dock_badge(cx);
             cx.notify();
@@ -1203,6 +1208,9 @@ impl Render for WorkspaceScreen {
                 window.is_window_active(),
                 palette,
             ))
+            .children(self.connection.as_ref().and_then(|connection| {
+                WorkspaceConnection::ringing_notice(connection, palette, cx)
+            }))
             .children(self.reload_notice(palette, cx))
             .child(content)
     }

@@ -3,6 +3,8 @@
 #[cfg(target_family = "wasm")]
 mod browser_message_alerts;
 #[cfg(target_family = "wasm")]
+mod browser_notification_audio;
+#[cfg(target_family = "wasm")]
 mod browser_reduced_motion;
 #[cfg(target_family = "wasm")]
 mod browser_storage;
@@ -20,6 +22,8 @@ mod message_alert_preferences;
 mod native_preference_file;
 #[cfg(not(target_family = "wasm"))]
 mod native_runtime;
+#[cfg(any(target_family = "wasm", target_os = "macos"))]
+mod notification_sound_assets;
 mod workspace_assets;
 #[cfg_attr(target_family = "wasm", path = "browser_workspace_preferences.rs")]
 #[cfg_attr(not(target_family = "wasm"), path = "native_workspace_preferences.rs")]
@@ -138,7 +142,7 @@ fn run(launch: LaunchOptions) {
                             .with_account_directory(account_session);
                             #[cfg(target_family = "wasm")]
                             let services = services.with_message_alerts(Rc::new(
-                                browser_message_alerts::BrowserMessageAlerts,
+                                browser_message_alerts::BrowserMessageAlerts::default(),
                             ));
                             #[cfg(target_os = "macos")]
                             let services = services.with_message_alerts(Rc::new(

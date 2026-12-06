@@ -7,11 +7,18 @@ use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
     MessageAlertFuture, MessageAlertKind, MessageAlertPermission, MessageAlertPreferences,
     MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField,
+    MessageAlertSound, NotificationSoundEvent,
 };
 
 use super::WorkspaceConnection;
 use crate::focus_mode::FocusMode;
+
+mod call_ringing;
 mod controls;
+mod sound_preview;
+
+use call_ringing::CallRinging;
+use sound_preview::SoundPreview;
 
 pub(crate) use controls::MessageAlertControls;
 
@@ -45,6 +52,8 @@ pub(super) struct MessageAlerts {
     operation: Option<Task<()>>,
     failure: Option<MessageAlertChangeFailure>,
     example: Option<ExampleAlert>,
+    sound_preview: Option<SoundPreview>,
+    call_ringing: Option<CallRinging>,
 }
 
 impl MessageAlerts {
@@ -57,6 +66,8 @@ impl MessageAlerts {
             operation: None,
             failure: None,
             example: None,
+            sound_preview: None,
+            call_ringing: None,
         }
     }
 
@@ -72,34 +83,81 @@ impl MessageAlerts {
         self.current_read().ok()
     }
 
+    /// Returns whether a submitted notification requested sound.
     fn show_if_allowed(
         &self,
         account: &AuthenticatedAccount,
         now: DateTime<Local>,
         kind: MessageAlertKind,
         build_preview: impl FnOnce() -> Option<String>,
-    ) {
-        if self.account.as_ref() == Some(account)
-            && let Some(preferences) = self.current_preferences()
-            && preferences.enabled
-            && preferences.scope.includes(kind)
-            && self.operation.is_none()
-            && self.failed_change().is_none()
+    ) -> bool {
+        let Some(preferences) = self.incoming_preferences(account, now) else {
+            return false;
+        };
+        if !preferences.scope.includes(kind) {
+            return false;
+        }
+
+        let preview = preferences.show_preview.then(build_preview).flatten();
+        let sound = preferences.effective_sound(NotificationSoundEvent::NewMessage);
+        self.backend.show(MessageAlert::NewMessage {
+            sound,
+            preview: preview.as_deref(),
+        });
+        if let Some(mode) = preferences.dock.bounce_mode()
+            && let Some(dock) = self.backend.dock()
+        {
+            dock.bounce(mode);
+        }
+        sound != MessageAlertSound::Silent
+    }
+
+    fn incoming_preferences(
+        &self,
+        account: &AuthenticatedAccount,
+        now: DateTime<Local>,
+    ) -> Option<MessageAlertPreferences> {
+        let preferences = self.ready_preferences(account)?;
+        (preferences.enabled
             && self.backend.permission() == MessageAlertPermission::Granted
             && !preferences.is_paused_at(now.timestamp())
-            && !outside_working_hours(preferences, now)
+            && !outside_working_hours(preferences, now))
+        .then_some(preferences)
+    }
+
+    fn incoming_call_sound(
+        &self,
+        account: &AuthenticatedAccount,
+        now: DateTime<Local>,
+    ) -> Option<MessageAlertSound> {
+        let sound = self
+            .incoming_preferences(account, now)?
+            .effective_sound(NotificationSoundEvent::IncomingCall);
+        (sound != MessageAlertSound::Silent).then_some(sound)
+    }
+
+    fn ready_preferences(&self, account: &AuthenticatedAccount) -> Option<MessageAlertPreferences> {
+        (self.account.as_ref() == Some(account)
+            && self.operation.is_none()
+            && self.failed_change().is_none())
+        .then(|| self.current_preferences())
+        .flatten()
+    }
+
+    fn local_sound(
+        &self,
+        account: &AuthenticatedAccount,
+        event: NotificationSoundEvent,
+        now: DateTime<Local>,
+    ) -> Option<matrix_workspace_core::SummitSound> {
+        let preferences = self.ready_preferences(account)?;
+        if event == NotificationSoundEvent::OpenConversation
+            && (preferences.is_paused_at(now.timestamp())
+                || outside_working_hours(preferences, now))
         {
-            let preview = preferences.show_preview.then(build_preview).flatten();
-            self.backend.show(MessageAlert::NewMessage {
-                sound: preferences.effective_sound(),
-                preview: preview.as_deref(),
-            });
-            if let Some(mode) = preferences.dock.bounce_mode()
-                && let Some(dock) = self.backend.dock()
-            {
-                dock.bounce(mode);
-            }
+            return None;
         }
+        preferences.effective_sound(event).custom()
     }
 
     fn stop_dock_bounce(&self) {
@@ -392,12 +450,14 @@ impl WorkspaceConnection {
             return;
         };
         alerts.stop_dock_bounce();
+        alerts.call_ringing = None;
         alerts.account = account;
         alerts.preferences = Err(MessageAlertReadError::Unavailable);
         alerts.repair_status = None;
         alerts.operation = None;
         alerts.failure = None;
         alerts.example = None;
+        alerts.sound_preview = None;
         self.load_message_alerts(cx);
     }
 
@@ -478,6 +538,24 @@ impl WorkspaceConnection {
             }
             Some(Err(_)) => return false,
         };
+        if matches!(
+            change,
+            MessageAlertChange::Sound(..) | MessageAlertChange::MuteSounds(_)
+        ) {
+            alerts.sound_preview = None;
+        }
+        if matches!(
+            change,
+            MessageAlertChange::Enabled(false)
+                | MessageAlertChange::MuteSounds(true)
+                | MessageAlertChange::PauseUntil { .. }
+                | MessageAlertChange::Sound(
+                    NotificationSoundEvent::IncomingCall,
+                    MessageAlertSound::Silent
+                )
+        ) {
+            alerts.call_ringing = None;
+        }
         let permission = matches!(change, MessageAlertChange::Enabled(true))
             .then(|| alerts.backend.request_permission());
         let account = account.clone();
@@ -618,18 +696,38 @@ impl WorkspaceConnection {
         cx.notify();
     }
 
+    /// Returns whether the notification requested sound.
     pub(crate) fn show_message_alert(
         &self,
         account: &AuthenticatedAccount,
         kind: MessageAlertKind,
         cx: &App,
         build_preview: impl FnOnce() -> Option<String>,
-    ) {
-        if !FocusMode::is_active(cx)
+    ) -> bool {
+        !FocusMode::is_active(cx)
             && self.managed_account() == Some(account)
-            && let Some(alerts) = &self.message_alerts
+            && self.message_alerts.as_ref().is_some_and(|alerts| {
+                alerts.show_if_allowed(account, Local::now(), kind, build_preview)
+            })
+    }
+
+    pub(crate) fn play_local_message_sound(
+        &self,
+        account: &AuthenticatedAccount,
+        event: NotificationSoundEvent,
+        cx: &App,
+    ) {
+        if FocusMode::is_active(cx) || self.managed_account() != Some(account) {
+            return;
+        }
+        if let Some(alerts) = &self.message_alerts
+            && let Some(sound) = alerts.local_sound(account, event, Local::now())
         {
-            alerts.show_if_allowed(account, Local::now(), kind, build_preview);
+            let playback = alerts.backend.play_sound(sound);
+            cx.spawn(async move |_| {
+                playback.await;
+            })
+            .detach();
         }
     }
 
@@ -653,7 +751,7 @@ impl WorkspaceConnection {
         // This explicit action tests platform delivery even during quiet hours.
         let show_preview = preferences.show_preview;
         let submit = alerts.backend.show_example(MessageAlert::Example {
-            sound: preferences.effective_sound(),
+            sound: preferences.effective_sound(NotificationSoundEvent::NewMessage),
             show_preview,
         });
         let account = account.clone();
@@ -728,9 +826,7 @@ mod tests {
     use std::cell::Cell;
 
     use chrono::TimeZone as _;
-    use matrix_workspace_core::{
-        DockBounce, MessageAlertScope, MessageAlertSound, NotificationDock, WorkingHours,
-    };
+    use matrix_workspace_core::{DockBounce, MessageAlertScope, NotificationDock, WorkingHours};
 
     use super::*;
 
@@ -791,6 +887,77 @@ mod tests {
         fn stop_bounce(&self) {
             self.bounce.set(None);
         }
+    }
+
+    #[test]
+    fn local_message_sounds_follow_their_own_choices_and_current_account() {
+        use matrix_workspace_core::SummitSound;
+
+        let now = Local.with_ymd_and_hms(2099, 1, 16, 11, 0, 0).unwrap();
+        let account =
+            AuthenticatedAccount::new("@sam:example.test".into(), "https://example.test".into());
+        let next =
+            AuthenticatedAccount::new("@next:example.test".into(), "https://example.test".into());
+        let mut alerts = MessageAlerts::new(Rc::new(RecordingAlerts::default()));
+        alerts.account = Some(account.clone());
+        let sent = NotificationSoundEvent::MessageSent;
+        let open = NotificationSoundEvent::OpenConversation;
+        let mut preferences = MessageAlertPreferences {
+            sent_sound: MessageAlertSound::Custom(SummitSound::Flint),
+            open_conversation_sound: MessageAlertSound::Custom(SummitSound::Glide),
+            ..Default::default()
+        };
+        alerts.preferences = Ok(preferences);
+        assert_eq!(
+            alerts.local_sound(&account, sent, now),
+            Some(SummitSound::Flint)
+        );
+        assert_eq!(
+            alerts.local_sound(&account, open, now),
+            Some(SummitSound::Glide)
+        );
+        assert_eq!(alerts.local_sound(&next, sent, now), None);
+
+        preferences.paused_until = Some(now.timestamp() + 60);
+        alerts.preferences = Ok(preferences);
+        assert_eq!(
+            alerts.local_sound(&account, sent, now),
+            Some(SummitSound::Flint)
+        );
+        assert_eq!(alerts.local_sound(&account, open, now), None);
+
+        preferences.mute_sounds = true;
+        alerts.preferences = Ok(preferences);
+        assert_eq!(alerts.local_sound(&account, sent, now), None);
+    }
+
+    #[test]
+    fn incoming_call_sound_honors_the_selected_tone_mute_and_working_hours() {
+        use matrix_workspace_core::{CallRingtone, SummitSound};
+
+        let now = Local.with_ymd_and_hms(2099, 1, 16, 11, 0, 0).unwrap();
+        let account =
+            AuthenticatedAccount::new("@sam:example.test".into(), "https://example.test".into());
+        let mut alerts = MessageAlerts::new(Rc::new(RecordingAlerts::default()));
+        alerts.account = Some(account.clone());
+        let mut preferences = MessageAlertPreferences {
+            enabled: true,
+            scope: MessageAlertScope::MentionsAndDirectMessages,
+            call_sound: MessageAlertSound::Custom(SummitSound::Ringtone(CallRingtone::Aurora)),
+            ..Default::default()
+        };
+        alerts.preferences = Ok(preferences);
+        assert_eq!(
+            alerts.incoming_call_sound(&account, now),
+            Some(preferences.call_sound)
+        );
+        preferences.mute_sounds = true;
+        alerts.preferences = Ok(preferences);
+        assert_eq!(alerts.incoming_call_sound(&account, now), None);
+        preferences.mute_sounds = false;
+        preferences.working_hours = WorkingHours::new(13 * 60, 17 * 60);
+        alerts.preferences = Ok(preferences);
+        assert_eq!(alerts.incoming_call_sound(&account, now), None);
     }
 
     #[test]
@@ -896,7 +1063,7 @@ mod tests {
         alerts.account = Some(account.clone());
         let preferences = MessageAlertPreferences {
             enabled: true,
-            sound: MessageAlertSound::SystemDefault,
+            sound: MessageAlertSound::Custom(matrix_workspace_core::SummitSound::Beacon),
             ..Default::default()
         };
         alerts.preferences = Ok(preferences);
@@ -904,7 +1071,12 @@ mod tests {
             panic!("a private banner must not request the excerpt")
         });
         assert_eq!(backend.delivered.get(), 1);
-        assert_eq!(backend.sound.get(), Some(MessageAlertSound::SystemDefault));
+        assert_eq!(
+            backend.sound.get(),
+            Some(MessageAlertSound::Custom(
+                matrix_workspace_core::SummitSound::Beacon
+            ))
+        );
         assert!(backend.preview.borrow().is_none());
 
         alerts.preferences = Ok(MessageAlertPreferences {

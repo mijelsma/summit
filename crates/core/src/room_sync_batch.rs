@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    IncomingMessageAlert, RoomDirectory, RoomFavorite, RoomReadUpdate, RoomTimelineUpdate,
-    RoomTypingUpdate,
+    IncomingCallAlert, IncomingMessageAlert, RoomDirectory, RoomFavorite, RoomReadUpdate,
+    RoomTimelineUpdate, RoomTypingUpdate,
 };
 
 #[derive(Default)]
@@ -14,5 +14,6 @@ pub struct RoomSyncBatch {
     pub read_updates: Vec<RoomReadUpdate>,
     pub typing_updates: Vec<RoomTypingUpdate>,
     pub message_alerts: Vec<IncomingMessageAlert>,
+    pub call_alerts: Vec<IncomingCallAlert>,
     pub notification_rules_changed: bool,
 }

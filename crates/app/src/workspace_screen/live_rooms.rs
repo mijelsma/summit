@@ -6,8 +6,8 @@ use gpui_kit::{
 };
 use matrix_workspace_core::{
     AuthenticatedAccount, ConversationDraft, ConversationDraftStore, ConversationDrafts,
-    EncryptionRecovery, MatrixDataSource, MemberAvatars, RoomAccess, RoomDirectoryError,
-    RoomHistoryRequest, RoomSyncBatch, RoomSyncError,
+    EncryptionRecovery, IncomingCallAlert, MatrixDataSource, MemberAvatars, RoomAccess,
+    RoomDirectoryError, RoomHistoryRequest, RoomSyncBatch, RoomSyncError,
 };
 
 use super::{
@@ -373,6 +373,7 @@ impl WorkspaceScreen {
             read_updates,
             typing_updates,
             message_alerts,
+            call_alerts,
             notification_rules_changed,
         } = updates.unwrap_or_default();
         let directory_changed = directory.is_some();
@@ -419,15 +420,57 @@ impl WorkspaceScreen {
         } else {
             None
         };
-        if let Some(alert) = live.message_alerts.consume(
-            message_alerts,
-            visible_room,
-            status.is_none() && !reconnecting,
-        ) && let Some(connection) = &self.connection
-        {
-            connection
+        let caught_up = status.is_none() && !reconnecting;
+        let alerts = live
+            .message_alerts
+            .consume(message_alerts, visible_room, caught_up);
+        if let Some(connection) = &self.connection {
+            let redacted = |event_id: &str| {
+                timelines
+                    .iter()
+                    .any(|update| update.timeline.redactions.iter().any(|id| id == event_id))
+            };
+            let redacted_call = connection
                 .read(cx)
-                .show_message_alert(account, alert.kind, cx, || alert.preview_from(&timelines));
+                .ringing_call_id()
+                .filter(|id| redacted(id))
+                .map(str::to_owned);
+            if let Some(event_id) = redacted_call {
+                connection.update(cx, |connection, cx| {
+                    connection.apply_call_alert(account, IncomingCallAlert::End { event_id }, cx);
+                });
+            }
+            let mut call_has_sound = false;
+            for alert in call_alerts {
+                if let IncomingCallAlert::Ring {
+                    room_id, event_id, ..
+                } = &alert
+                    && (!live.message_alerts.record(room_id, event_id)
+                        || !caught_up
+                        || redacted(event_id))
+                {
+                    continue;
+                }
+                call_has_sound |= connection.update(cx, |connection, cx| {
+                    connection.apply_call_alert(account, alert, cx)
+                });
+            }
+            let connection = connection.read(cx);
+            let notification_has_sound = call_has_sound
+                || alerts.notification.is_some_and(|alert| {
+                    connection.show_message_alert(account, alert.kind, cx, || {
+                        alert.preview_from(&timelines)
+                    })
+                });
+            // A batch makes at most one sound. Call and off-screen alerts take
+            // precedence over feedback in the open conversation.
+            if alerts.open_conversation && !notification_has_sound {
+                connection.play_local_message_sound(
+                    account,
+                    matrix_workspace_core::NotificationSoundEvent::OpenConversation,
+                    cx,
+                );
+            }
         }
         if let Some(room) = self.workspace.selected_room()
             && let Some(update) = typing_updates

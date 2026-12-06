@@ -1,18 +1,52 @@
+use std::cell::RefCell;
+
 use matrix_workspace_matrix::BrowserStorageLocks;
 
 use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
+    AuthenticatedAccount, CallRingtone, MessageAlert, MessageAlertBackend, MessageAlertChange,
     MessageAlertFuture, MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, MessageAlertSound,
+    MessageAlertScheduleField, MessageAlertSound, RingtonePlayback, SummitSound,
 };
 use matrix_workspace_matrix::account_storage_key;
 use wasm_bindgen::JsValue;
-use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::{Notification, NotificationOptions, NotificationPermission};
 
-use crate::{browser_storage::local_storage, message_alert_preferences};
+use crate::{
+    browser_notification_audio::BrowserNotificationAudio, browser_storage::local_storage,
+    message_alert_preferences,
+};
 
-pub(crate) struct BrowserMessageAlerts;
+#[derive(Default)]
+pub(crate) struct BrowserMessageAlerts {
+    audio: RefCell<Option<BrowserNotificationAudio>>,
+}
+
+impl BrowserMessageAlerts {
+    fn notify(&self, alert: MessageAlert<'_>) -> bool {
+        if self.permission() != MessageAlertPermission::Granted {
+            return false;
+        }
+        let options = NotificationOptions::new();
+        if alert.sound() != MessageAlertSound::SystemDefault {
+            options.set_silent(Some(true));
+        }
+        if let Some(preview) = alert.preview() {
+            options.set_body(preview);
+        }
+        if Notification::new_with_options(alert.title(), &options).is_err() {
+            return false;
+        }
+        if let MessageAlertSound::Custom(sound) = alert.sound() {
+            // Start immediately while an example click can still authorize audio.
+            let playback = self.play_sound(sound);
+            spawn_local(async move {
+                playback.await;
+            });
+        }
+        true
+    }
+}
 
 impl MessageAlertBackend for BrowserMessageAlerts {
     fn load_preferences(
@@ -90,21 +124,7 @@ impl MessageAlertBackend for BrowserMessageAlerts {
     }
 
     fn permission(&self) -> MessageAlertPermission {
-        let Some(window) = web_sys::window() else {
-            return MessageAlertPermission::Unavailable;
-        };
-        if !window.is_secure_context()
-            || !js_sys::Reflect::has(window.as_ref(), &JsValue::from_str("Notification"))
-                .unwrap_or(false)
-        {
-            return MessageAlertPermission::Unavailable;
-        }
-        match Notification::permission() {
-            NotificationPermission::Default => MessageAlertPermission::Requestable,
-            NotificationPermission::Granted => MessageAlertPermission::Granted,
-            NotificationPermission::Denied => MessageAlertPermission::Blocked,
-            _ => MessageAlertPermission::Unavailable,
-        }
+        browser_permission()
     }
 
     fn request_permission(&self) -> MessageAlertFuture<MessageAlertPermission> {
@@ -117,32 +137,60 @@ impl MessageAlertBackend for BrowserMessageAlerts {
             if let Ok(request) = request {
                 let _ = JsFuture::from(request).await;
             }
-            Self.permission()
+            browser_permission()
         })
     }
 
     fn show(&self, alert: MessageAlert<'_>) {
-        submit_browser_notification(alert);
+        self.notify(alert);
     }
 
     fn show_example(&self, alert: MessageAlert<'static>) -> MessageAlertFuture<bool> {
-        let submitted = submit_browser_notification(alert);
+        let submitted = self.notify(alert);
         Box::pin(async move { submitted })
+    }
+
+    fn play_sound(&self, sound: SummitSound) -> MessageAlertFuture<bool> {
+        let mut current = self.audio.borrow_mut();
+        if current.as_ref().is_none_or(|audio| audio.sound() != sound) {
+            *current = BrowserNotificationAudio::new(sound).ok();
+        }
+        let start = current.as_ref().and_then(|audio| audio.play(false).ok());
+        Box::pin(async move {
+            match start {
+                Some(start) => JsFuture::from(start).await.is_ok(),
+                None => false,
+            }
+        })
+    }
+
+    fn start_ringtone(&self, tone: CallRingtone) -> Option<RingtonePlayback> {
+        let ringtone = BrowserNotificationAudio::new(SummitSound::Ringtone(tone)).ok()?;
+        let started = ringtone.play(true).ok()?;
+        spawn_local(async move {
+            // Browsers can refuse playback until the user interacts with Summit.
+            let _ = JsFuture::from(started).await;
+        });
+        Some(RingtonePlayback::new(move || drop(ringtone)))
     }
 }
 
-fn submit_browser_notification(alert: MessageAlert<'_>) -> bool {
-    if BrowserMessageAlerts.permission() != MessageAlertPermission::Granted {
-        return false;
+fn browser_permission() -> MessageAlertPermission {
+    let Some(window) = web_sys::window() else {
+        return MessageAlertPermission::Unavailable;
+    };
+    if !window.is_secure_context()
+        || !js_sys::Reflect::has(window.as_ref(), &JsValue::from_str("Notification"))
+            .unwrap_or(false)
+    {
+        return MessageAlertPermission::Unavailable;
     }
-    let options = NotificationOptions::new();
-    if alert.sound() == MessageAlertSound::Silent {
-        options.set_silent(Some(true));
+    match Notification::permission() {
+        NotificationPermission::Default => MessageAlertPermission::Requestable,
+        NotificationPermission::Granted => MessageAlertPermission::Granted,
+        NotificationPermission::Denied => MessageAlertPermission::Blocked,
+        _ => MessageAlertPermission::Unavailable,
     }
-    if let Some(preview) = alert.preview() {
-        options.set_body(preview);
-    }
-    Notification::new_with_options(alert.title(), &options).is_ok()
 }
 
 fn read_preferences(account: &AuthenticatedAccount) -> MessageAlertPreferencesRead {

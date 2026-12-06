@@ -92,6 +92,16 @@ pub(super) fn assemble_mac_bundle(
 ) -> Result<(), Box<dyn Error>> {
     let contents = bundle.join("Contents");
     write_mac_icon(&source.join("web/summit.svg"), &contents)?;
+    let sounds = source.join("crates/shell/assets/notification-sounds");
+    for sound in fs::read_dir(sounds)? {
+        let sound = sound?;
+        if sound.path().extension().is_some_and(|ext| ext == "wav") {
+            fs::copy(
+                sound.path(),
+                contents.join("Resources").join(sound.file_name()),
+            )?;
+        }
+    }
     let mut info = json!({
         "CFBundleExecutable": EXECUTABLE,
         "CFBundleIdentifier": BUNDLE_ID,
@@ -159,7 +169,6 @@ fn embed_sparkle(contents: &Path, release: &MacReleaseConfiguration) -> Result<(
             .arg(unpacked.path()),
     )?;
     let resources = contents.join("Resources");
-    fs::create_dir(&resources)?;
     fs::copy(
         unpacked.path().join("LICENSE"),
         resources.join("LICENSE-SPARKLE"),

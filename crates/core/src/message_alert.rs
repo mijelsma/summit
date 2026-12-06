@@ -8,6 +8,9 @@ pub enum MessageAlert<'a> {
         sound: MessageAlertSound,
         preview: Option<&'a str>,
     },
+    CallInvitation {
+        sound: MessageAlertSound,
+    },
     Example {
         sound: MessageAlertSound,
         show_preview: bool,
@@ -16,12 +19,16 @@ pub enum MessageAlert<'a> {
 
 impl<'a> MessageAlert<'a> {
     pub fn title(self) -> &'static str {
-        "New Matrix message"
+        match self {
+            Self::CallInvitation { .. } => "Incoming Matrix call",
+            _ => "New Matrix message",
+        }
     }
 
     pub fn preview(self) -> Option<&'a str> {
         match self {
             Self::NewMessage { preview, .. } => preview,
+            Self::CallInvitation { .. } => None,
             Self::Example { show_preview, .. } => show_preview
                 .then_some("The updated plan is ready. Could you take a look before tomorrow?"),
         }
@@ -29,7 +36,9 @@ impl<'a> MessageAlert<'a> {
 
     pub fn sound(self) -> MessageAlertSound {
         match self {
-            Self::NewMessage { sound, .. } | Self::Example { sound, .. } => sound,
+            Self::NewMessage { sound, .. }
+            | Self::CallInvitation { sound }
+            | Self::Example { sound, .. } => sound,
         }
     }
 }
