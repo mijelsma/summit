@@ -178,6 +178,13 @@ fn gif_preferences_require_an_opt_in_and_key_and_allow_removing_it(cx: &mut Test
             window.find("preferences-content").bounds().size,
             initial_size
         );
+        window.scroll(
+            "preferences-page-scroll",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1_500.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(window.find("enable-online-gifs").visible());
         window.click("enable-online-gifs", cx);
     })
     .unwrap();

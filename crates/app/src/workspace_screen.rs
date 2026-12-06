@@ -44,8 +44,8 @@ use gpui_kit::{
 };
 use matrix_workspace_core::{
     AppearancePreferenceStore, ConversationDrafts, ConversationTimeline, GifIntegration,
-    HomeserverDiscovery, Message, Room, RoomHistoryRequest, RoomKind, RoomNotificationRules,
-    WorkspaceSnapshot,
+    HomeserverDiscovery, Message, NavigationPreferenceStore, Room, RoomHistoryRequest, RoomKind,
+    RoomNotificationRules, WorkspaceSnapshot,
 };
 
 use crate::{
@@ -66,6 +66,7 @@ use crate::{
         tokens::{breakpoint, color, dimension, space, typography},
     },
     narrow_navigation::NarrowNavigation,
+    navigation_settings::NavigationSettings,
     presentation::{conversation_label, message_prompt},
     workspace_connection::WorkspaceConnection,
 };
@@ -76,14 +77,16 @@ use conversation_notifications::{
 use direct_message_filter::DirectMessageFilter;
 use gif_preferences::GifSettings;
 use live_rooms::LiveRooms;
-pub(crate) use preferences::OpenNotificationPreferences;
 pub use preferences::OpenPreferences;
+pub(crate) use preferences::{OpenAvailabilityPreferences, OpenNotificationPreferences};
 use space_navigation::SpaceNavigation;
 use timeline_layout::{TimelineLayoutCache, TimelineLayoutKey, TimelineRowLayout};
 use workspace_reload::WorkspaceReload;
 
 pub struct WorkspaceScreen {
     appearance: Entity<AppearanceSettings>,
+    navigation_settings: Entity<NavigationSettings>,
+    _navigation_preferences: Subscription,
     gif_settings: Option<Entity<GifSettings>>,
     gif_settings_subscription: Option<Subscription>,
     narrow_navigation: NarrowNavigation,
@@ -179,6 +182,16 @@ impl WorkspaceScreen {
         self
     }
 
+    pub fn with_navigation_preferences(
+        self,
+        store: Rc<dyn NavigationPreferenceStore>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        self.navigation_settings
+            .update(cx, |settings, cx| settings.restore(store, cx));
+        self
+    }
+
     pub fn preview(
         appearance_store: Rc<dyn AppearancePreferenceStore>,
         window: &mut Window,
@@ -207,6 +220,17 @@ impl WorkspaceScreen {
         cx: &mut Context<Self>,
     ) -> Self {
         let appearance = cx.new(|cx| AppearanceSettings::new(appearance_store, window, cx));
+        let navigation_settings = cx.new(|_| NavigationSettings::default());
+        let navigation_preferences = cx.observe(&navigation_settings, |screen, settings, cx| {
+            if !settings
+                .read(cx)
+                .preferences
+                .shows(screen.sidebar_destination)
+            {
+                screen.select_sidebar_destination(SidebarDestination::Home, cx);
+            }
+            cx.notify();
+        });
         let conversation_notifications =
             notification_rules.map(|source| cx.new(|_| ConversationNotifications::new(source)));
         let notification_changes = conversation_notifications
@@ -270,6 +294,8 @@ impl WorkspaceScreen {
 
         Self {
             appearance,
+            navigation_settings,
+            _navigation_preferences: navigation_preferences,
             gif_settings: None,
             gif_settings_subscription: None,
             narrow_navigation: NarrowNavigation::new(cx),
@@ -400,7 +426,13 @@ impl WorkspaceScreen {
         destination: SidebarDestination,
         cx: &mut Context<Self>,
     ) {
-        if self.sidebar_destination != destination {
+        if self.sidebar_destination != destination
+            && self
+                .navigation_settings
+                .read(cx)
+                .preferences
+                .shows(destination)
+        {
             self.sidebar_destination = destination;
             self.sidebar_scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
@@ -692,7 +724,8 @@ impl Render for WorkspaceScreen {
                 });
             });
         });
-        let unread_count = if show_conversations {
+        let navigation_preferences = self.navigation_settings.read(cx).preferences;
+        let unread_count = if show_conversations && !navigation_preferences.icons_only {
             self.workspace.total_unread_count()
         } else {
             0
@@ -771,6 +804,7 @@ impl Render for WorkspaceScreen {
             let screen = cx.weak_entity();
             SidebarNavigation {
                 destination,
+                preferences: navigation_preferences,
                 on_select: Rc::new(move |destination, cx| {
                     let _ = screen.update(cx, |screen, cx| {
                         screen.select_sidebar_destination(destination, cx);
@@ -1040,6 +1074,12 @@ impl Render for WorkspaceScreen {
                 cx.stop_propagation();
                 screen.open_preferences(window, cx);
             }))
+            .on_action(
+                cx.listener(|screen, _: &OpenAvailabilityPreferences, window, cx| {
+                    cx.stop_propagation();
+                    screen.open_availability_preferences(window, cx);
+                }),
+            )
             .on_action(
                 cx.listener(|screen, _: &OpenNotificationPreferences, window, cx| {
                     cx.stop_propagation();

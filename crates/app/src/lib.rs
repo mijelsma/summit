@@ -9,6 +9,7 @@ mod design;
 mod homeserver_connection_state;
 mod local_file_picker;
 mod narrow_navigation;
+mod navigation_settings;
 mod open_external_url;
 mod presentation;
 mod raster_image;

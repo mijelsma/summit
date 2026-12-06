@@ -1,8 +1,5 @@
 #![cfg_attr(target_family = "wasm", no_main)]
 
-#[cfg_attr(target_family = "wasm", path = "browser_appearance_store.rs")]
-#[cfg_attr(not(target_family = "wasm"), path = "native_appearance_store.rs")]
-mod appearance_store;
 #[cfg(target_family = "wasm")]
 mod browser_message_alerts;
 #[cfg(target_family = "wasm")]
@@ -14,6 +11,8 @@ mod browser_updates;
 #[cfg(target_os = "macos")]
 mod macos_message_alerts;
 #[cfg(target_os = "macos")]
+mod macos_notification_dock;
+#[cfg(target_os = "macos")]
 mod macos_updates;
 #[cfg(any(test, target_family = "wasm", target_os = "macos"))]
 mod message_alert_preferences;
@@ -22,6 +21,9 @@ mod native_preference_file;
 #[cfg(not(target_family = "wasm"))]
 mod native_runtime;
 mod workspace_assets;
+#[cfg_attr(target_family = "wasm", path = "browser_workspace_preferences.rs")]
+#[cfg_attr(not(target_family = "wasm"), path = "native_workspace_preferences.rs")]
+mod workspace_preferences;
 
 #[cfg(target_family = "wasm")]
 use std::borrow::Cow;
@@ -38,8 +40,8 @@ use matrix_workspace_client::{
 use matrix_workspace_core::WorkspaceSnapshot;
 use matrix_workspace_matrix::{MatrixAccountSession, MatrixHomeserverDiscovery};
 
-use crate::appearance_store::AppearanceStore;
 use crate::workspace_assets::WorkspaceAssets;
+use crate::workspace_preferences::WorkspacePreferencesStore;
 
 #[cfg(target_family = "wasm")]
 const NOTO_SANS_CJK_REGULAR: &[u8] = include_bytes!("../assets/fonts/NotoSansCJK-Regular.ttc");
@@ -100,7 +102,7 @@ fn run(launch: LaunchOptions) {
                     .expect("failed to open the component gallery");
                 }
                 RunMode::Preview => {
-                    let appearance_store = Rc::new(AppearanceStore::new(cx));
+                    let appearance_store = Rc::new(WorkspacePreferencesStore::new(cx));
                     let workspace = gpui_kit::open_window(window_options, cx, |window, cx| {
                         cx.new(|cx| WorkspaceScreen::preview(appearance_store, window, cx))
                     })
@@ -112,7 +114,7 @@ fn run(launch: LaunchOptions) {
                     let sso_authenticator =
                         Some(account_session.clone()
                             as Rc<dyn matrix_workspace_core::SsoAuthenticator>);
-                    let appearance_store = Rc::new(AppearanceStore::new(cx));
+                    let appearance_store = Rc::new(WorkspacePreferencesStore::new(cx));
                     let workspace = WorkspaceSnapshot::new("Matrix Workspace", Vec::new(), None)
                         .expect("an empty workspace is valid");
                     let opened = gpui_kit::open_window(window_options, cx, |window, cx| {
@@ -146,10 +148,11 @@ fn run(launch: LaunchOptions) {
                                 WorkspacePresentation::new(workspace),
                                 Rc::new(MatrixHomeserverDiscovery),
                                 services,
-                                appearance_store,
+                                appearance_store.clone(),
                                 window,
                                 cx,
                             )
+                            .with_navigation_preferences(appearance_store, cx)
                             .with_gif_integration(
                                 Rc::new(matrix_workspace_matrix::GiphyIntegration::default()),
                                 window,

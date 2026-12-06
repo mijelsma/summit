@@ -1,14 +1,14 @@
 use matrix_workspace_matrix::BrowserStorageLocks;
 
 use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
-    MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, PRIVATE_MESSAGE_ALERT_TITLE,
+    AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
+    MessageAlertFuture, MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
+    MessageAlertScheduleField, MessageAlertSound,
 };
 use matrix_workspace_matrix::account_storage_key;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{Notification, NotificationPermission};
+use web_sys::{Notification, NotificationOptions, NotificationPermission};
 
 use crate::{browser_storage::local_storage, message_alert_preferences};
 
@@ -121,11 +121,28 @@ impl MessageAlertBackend for BrowserMessageAlerts {
         })
     }
 
-    fn show(&self) {
-        if self.permission() == MessageAlertPermission::Granted {
-            let _ = Notification::new(PRIVATE_MESSAGE_ALERT_TITLE);
-        }
+    fn show(&self, alert: MessageAlert<'_>) {
+        submit_browser_notification(alert);
     }
+
+    fn show_example(&self, alert: MessageAlert<'static>) -> MessageAlertFuture<bool> {
+        let submitted = submit_browser_notification(alert);
+        Box::pin(async move { submitted })
+    }
+}
+
+fn submit_browser_notification(alert: MessageAlert<'_>) -> bool {
+    if BrowserMessageAlerts.permission() != MessageAlertPermission::Granted {
+        return false;
+    }
+    let options = NotificationOptions::new();
+    if alert.sound() == MessageAlertSound::Silent {
+        options.set_silent(Some(true));
+    }
+    if let Some(preview) = alert.preview() {
+        options.set_body(preview);
+    }
+    Notification::new_with_options(alert.title(), &options).is_ok()
 }
 
 fn read_preferences(account: &AuthenticatedAccount) -> MessageAlertPreferencesRead {

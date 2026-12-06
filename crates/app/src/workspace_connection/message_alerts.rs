@@ -1,27 +1,21 @@
 use std::rc::Rc;
 
-use chrono::{DateTime, Local, Timelike as _};
+use chrono::{DateTime, Datelike as _, Local, Timelike as _};
 
-use gpui_kit::{
-    AnyElement, App, Context, Entity, IntoElement, Role, Task, TestSupportExt as _,
-    component::{
-        ActiveTheme as _, Disableable as _,
-        button::{Button, ButtonVariants as _},
-    },
-    div,
-    prelude::*,
-    px, rgb,
-};
+use gpui_kit::{Context, Task};
 use matrix_workspace_core::{
-    AuthenticatedAccount, MessageAlertBackend, MessageAlertChange, MessageAlertFuture,
-    MessageAlertPermission, MessageAlertPreferences, MessageAlertPreferencesRead,
-    MessageAlertReadError, MessageAlertScheduleField,
+    AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
+    MessageAlertFuture, MessageAlertKind, MessageAlertPermission, MessageAlertPreferences,
+    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField,
 };
 
 use super::WorkspaceConnection;
-use crate::design::tokens::{color, space, typography};
+mod controls;
 
-const LOCAL_ALERTS_UNAVAILABLE: &str = "Message alerts are unavailable on this device.";
+pub(crate) use controls::MessageAlertControls;
+
+const LOCAL_ALERTS_UNAVAILABLE: &str =
+    "Use a desktop app or browser with system notifications enabled.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MessageAlertChangeFailure {
@@ -36,6 +30,12 @@ enum MessageAlertWriteOutcome {
     NotSaved(MessageAlertPreferencesRead),
 }
 
+enum ExampleAlert {
+    Sending { _task: Task<()> },
+    Submitted { show_preview: bool },
+    Failed,
+}
+
 pub(super) struct MessageAlerts {
     backend: Rc<dyn MessageAlertBackend>,
     account: Option<AuthenticatedAccount>,
@@ -43,6 +43,7 @@ pub(super) struct MessageAlerts {
     repair_status: Option<&'static str>,
     operation: Option<Task<()>>,
     failure: Option<MessageAlertChangeFailure>,
+    example: Option<ExampleAlert>,
 }
 
 impl MessageAlerts {
@@ -54,6 +55,7 @@ impl MessageAlerts {
             repair_status: None,
             operation: None,
             failure: None,
+            example: None,
         }
     }
 
@@ -69,17 +71,67 @@ impl MessageAlerts {
         self.current_read().ok()
     }
 
-    fn show_if_allowed(&self, account: &AuthenticatedAccount, now: DateTime<Local>) {
+    fn show_if_allowed(
+        &self,
+        account: &AuthenticatedAccount,
+        now: DateTime<Local>,
+        kind: MessageAlertKind,
+        build_preview: impl FnOnce() -> Option<String>,
+    ) {
         if self.account.as_ref() == Some(account)
             && let Some(preferences) = self.current_preferences()
             && preferences.enabled
+            && preferences.scope.includes(kind)
             && self.operation.is_none()
             && self.failed_change().is_none()
             && self.backend.permission() == MessageAlertPermission::Granted
             && !preferences.is_paused_at(now.timestamp())
             && !outside_working_hours(preferences, now)
         {
-            self.backend.show();
+            let preview = preferences.show_preview.then(build_preview).flatten();
+            self.backend.show(MessageAlert::NewMessage {
+                sound: preferences.effective_sound(),
+                preview: preview.as_deref(),
+            });
+            if let Some(mode) = preferences.dock.bounce_mode()
+                && let Some(dock) = self.backend.dock()
+            {
+                dock.bounce(mode);
+            }
+        }
+    }
+
+    fn stop_dock_bounce(&self) {
+        if let Some(dock) = self.backend.dock() {
+            dock.stop_bounce();
+        }
+    }
+
+    fn can_show_example(&self, permission: MessageAlertPermission) -> bool {
+        self.operation.is_none()
+            && self.failed_change().is_none()
+            && !matches!(self.example, Some(ExampleAlert::Sending { .. }))
+            && permission == MessageAlertPermission::Granted
+    }
+
+    fn example_status(&self) -> Option<&'static str> {
+        match self.example {
+            Some(ExampleAlert::Sending { .. }) => Some("Sending example…"),
+            Some(ExampleAlert::Submitted { show_preview: true }) => {
+                Some("Example sent with message text.")
+            }
+            Some(ExampleAlert::Submitted {
+                show_preview: false,
+            }) => Some("Example sent with message text hidden."),
+            Some(ExampleAlert::Failed) => Some(
+                "Couldn’t send the example. Check your device or browser’s notification settings.",
+            ),
+            None => match self.backend.permission() {
+                MessageAlertPermission::Requestable => {
+                    Some("Turn on notifications above to show an example.")
+                }
+                _ => None,
+            },
         }
     }
 
@@ -211,13 +263,10 @@ impl MessageAlerts {
                 "Blocked",
                 "Notifications are blocked in your device or browser settings.",
             ),
-            (_, _, _, MessageAlertPermission::RequiresInstalledApp) => (
-                "Unavailable",
-                "Open the installed Mac app to enable notifications.",
-            ),
-            (_, _, _, MessageAlertPermission::Unavailable) => {
-                ("Unavailable", LOCAL_ALERTS_UNAVAILABLE)
+            (_, _, _, MessageAlertPermission::RequiresInstalledApp) => {
+                ("Off", "Open the installed Mac app to enable notifications.")
             }
+            (_, _, _, MessageAlertPermission::Unavailable) => ("Off", LOCAL_ALERTS_UNAVAILABLE),
             (_, _, Ok(preferences), MessageAlertPermission::Granted) if preferences.enabled => {
                 let now = Local::now();
                 if preferences.is_paused_at(now.timestamp()) {
@@ -246,7 +295,7 @@ fn outside_working_hours(preferences: MessageAlertPreferences, now: DateTime<Loc
     let minute = (now.hour() * 60 + now.minute()) as u16;
     preferences
         .working_hours
-        .is_some_and(|hours| !hours.includes(minute))
+        .is_some_and(|hours| !hours.includes(now.weekday().num_days_from_monday(), minute))
 }
 
 impl WorkspaceConnection {
@@ -258,12 +307,10 @@ impl WorkspaceConnection {
     }
 
     pub(super) fn message_alert_summary(&self) -> &'static str {
-        self.active_message_alerts()
-            .map_or("Unavailable", |alerts| {
-                let (summary, _) =
-                    alerts.status(alerts.backend.permission(), alerts.current_read());
-                summary
-            })
+        self.active_message_alerts().map_or("Off", |alerts| {
+            let (summary, _) = alerts.status(alerts.backend.permission(), alerts.current_read());
+            summary
+        })
     }
 
     pub(super) fn message_alert_preferences(&self) -> Option<MessageAlertPreferences> {
@@ -343,11 +390,13 @@ impl WorkspaceConnection {
         else {
             return;
         };
+        alerts.stop_dock_bounce();
         alerts.account = account;
         alerts.preferences = Err(MessageAlertReadError::Unavailable);
         alerts.repair_status = None;
         alerts.operation = None;
         alerts.failure = None;
+        alerts.example = None;
         self.load_message_alerts(cx);
     }
 
@@ -492,6 +541,13 @@ impl WorkspaceConnection {
                         Some(MessageAlertWriteOutcome::Saved(preferences)) => {
                             alerts.preferences = preferences;
                             alerts.failure = None;
+                            if matches!(
+                                change,
+                                MessageAlertChange::DockBounce(false)
+                                    | MessageAlertChange::Enabled(false)
+                            ) {
+                                alerts.stop_dock_bounce();
+                            }
                         }
                         Some(MessageAlertWriteOutcome::NotSaved(current)) => {
                             alerts.preferences = current;
@@ -561,12 +617,76 @@ impl WorkspaceConnection {
         cx.notify();
     }
 
-    pub(crate) fn show_message_alert(&self, account: &AuthenticatedAccount) {
+    pub(crate) fn show_message_alert(
+        &self,
+        account: &AuthenticatedAccount,
+        kind: MessageAlertKind,
+        build_preview: impl FnOnce() -> Option<String>,
+    ) {
         if self.managed_account() == Some(account)
             && let Some(alerts) = &self.message_alerts
         {
-            alerts.show_if_allowed(account, Local::now());
+            alerts.show_if_allowed(account, Local::now(), kind, build_preview);
         }
+    }
+
+    fn show_message_alert_example(
+        &mut self,
+        account: &AuthenticatedAccount,
+        cx: &mut Context<Self>,
+    ) {
+        if self.managed_account() != Some(account) {
+            return;
+        }
+        let Some(alerts) = self.message_alerts.as_mut().filter(|alerts| {
+            alerts.account.as_ref() == Some(account)
+                && alerts.can_show_example(alerts.backend.permission())
+        }) else {
+            return;
+        };
+        let Some(preferences) = alerts.current_preferences() else {
+            return;
+        };
+        // This explicit action tests platform delivery even during quiet hours.
+        let show_preview = preferences.show_preview;
+        let submit = alerts.backend.show_example(MessageAlert::Example {
+            sound: preferences.effective_sound(),
+            show_preview,
+        });
+        let account = account.clone();
+        let task = cx.spawn(async move |connection, cx| {
+            let submitted = submit.await;
+            let _ = connection.update(cx, |connection, cx| {
+                if let Some(alerts) = connection
+                    .message_alerts
+                    .as_mut()
+                    .filter(|alerts| alerts.account.as_ref() == Some(&account))
+                {
+                    alerts.example = Some(if submitted {
+                        ExampleAlert::Submitted { show_preview }
+                    } else {
+                        ExampleAlert::Failed
+                    });
+                    cx.notify();
+                }
+            });
+        });
+        alerts.example = Some(ExampleAlert::Sending { _task: task });
+        cx.notify();
+    }
+
+    pub(crate) fn update_dock_badge(&self, has_unread: impl FnOnce() -> bool) {
+        let Some(dock) = self
+            .message_alerts
+            .as_ref()
+            .and_then(|alerts| alerts.backend.dock())
+        else {
+            return;
+        };
+        let show_badge = self
+            .message_alert_preferences()
+            .is_some_and(|preferences| preferences.dock.badge);
+        dock.set_unread_badge(show_badge && has_unread());
     }
 
     pub(super) fn cached_alert_permission_refresh(
@@ -592,187 +712,6 @@ impl WorkspaceConnection {
         })
         .detach();
     }
-
-    pub(crate) fn message_alert_settings(
-        connection: Option<&Entity<Self>>,
-        cx: &App,
-    ) -> AnyElement {
-        let palette = color::for_dark_mode(cx.theme().is_dark());
-        let Some((connection, account)) = connection.and_then(|connection| {
-            connection
-                .read(cx)
-                .managed_account()
-                .cloned()
-                .map(|account| (connection, account))
-        }) else {
-            return div()
-                .child("Sign in to a Matrix account to manage its alerts.")
-                .into_any_element();
-        };
-        let Some(alerts) = connection.read(cx).active_message_alerts() else {
-            return div().child(LOCAL_ALERTS_UNAVAILABLE).into_any_element();
-        };
-        let permission = alerts.backend.permission();
-        let read = alerts.current_read();
-        let preferences = read.ok();
-        let invalid_schedule = match read {
-            Err(MessageAlertReadError::InvalidSchedule(problem)) => Some(problem),
-            _ => None,
-        };
-        let failed_change = alerts.failed_change();
-        let discard = alerts.discardable_pause();
-        let enabled = preferences.is_some_and(|preferences| preferences.enabled);
-        let working = alerts.operation.is_some();
-        let (_, status) = alerts.status(permission, read);
-        let unavailable = matches!(
-            permission,
-            MessageAlertPermission::Blocked
-                | MessageAlertPermission::Unavailable
-                | MessageAlertPermission::RequiresInstalledApp
-        );
-        let retry_load = preferences.is_none() && failed_change.is_none();
-        let resume = enabled && permission == MessageAlertPermission::Requestable;
-        let turn_on = resume || !enabled;
-        let repair_connection = connection.clone();
-        let repair_account = account.clone();
-        let repairs = [
-            (
-                MessageAlertScheduleField::Pause,
-                "repair-notification-pause",
-                "Reset saved pause",
-            ),
-            (
-                MessageAlertScheduleField::WorkingHours,
-                "repair-notification-hours",
-                "Reset working hours",
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(field, id, label)| {
-            invalid_schedule
-                .filter(|problem| problem.contains(field))
-                .map(|_| {
-                    let connection = repair_connection.clone();
-                    let account = repair_account.clone();
-                    Button::new(id)
-                        .outline()
-                        .label(label)
-                        .disabled(working)
-                        .on_click(move |_, _, cx| {
-                            connection.update(cx, |connection, cx| {
-                                connection.repair_message_alert_schedule(&account, field, cx);
-                            })
-                        })
-                })
-        });
-        let stop = connection.clone();
-        let connection = connection.clone();
-        let stop_account = account.clone();
-        let button = Button::new("toggle-message-alerts")
-            .primary()
-            .label(if let Some((_, label)) = discard {
-                label
-            } else if retry_load || failed_change.is_some() {
-                "Try again"
-            } else if resume {
-                "Allow notifications"
-            } else if enabled {
-                "Turn off alerts"
-            } else {
-                "Enable alerts"
-            })
-            .disabled(
-                working || (!retry_load && failed_change.is_none() && !enabled && unavailable),
-            )
-            .on_click(move |_, _, cx| {
-                connection.update(cx, |connection, cx| {
-                    if connection.managed_account() != Some(&account) {
-                        return;
-                    }
-                    // A stale Retry button cannot grant consent to discard.
-                    if connection.failed_message_alert_change() != failed_change
-                        || connection.discardable_pause() != discard
-                    {
-                        cx.notify();
-                        return;
-                    }
-                    if let Some((change, _)) = discard {
-                        connection.discard_unsaved_pause(&account, change, cx);
-                    } else if let Some(change) = failed_change {
-                        connection.change_message_alerts(&account, change, cx);
-                    } else if retry_load {
-                        connection.load_message_alerts(cx);
-                    } else {
-                        connection.change_message_alerts(
-                            &account,
-                            MessageAlertChange::Enabled(turn_on),
-                            cx,
-                        );
-                    }
-                })
-            });
-        let retry_opt_out = matches!(
-            alerts.failure,
-            Some(MessageAlertChangeFailure::OptOutFailedWithConflictedPause(
-                _
-            ))
-        );
-        let disable =
-            (retry_opt_out || (enabled && (resume || failed_change.is_some()))).then(|| {
-                Button::new("disable-message-alerts")
-                    .outline()
-                    .label("Turn off alerts")
-                    .disabled(working)
-                    .on_click(move |_, _, cx| {
-                        stop.update(cx, |connection, cx| {
-                            connection.change_message_alerts(
-                                &stop_account,
-                                MessageAlertChange::Enabled(false),
-                                cx,
-                            );
-                        })
-                    })
-            });
-        div()
-            .id("message-alert-settings")
-            .test_support()
-            .flex()
-            .flex_col()
-            .gap(px(space::MD))
-            .text_size(px(typography::BODY))
-            .child(
-                "Alerts say only that a new Matrix message arrived while this workspace is open.",
-            )
-            .child(
-                div()
-                    .id("message-alert-setting-status")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(status)
-                    .text_color(rgb(palette.text_muted))
-                    .child(status),
-            )
-            .children(alerts.repair_status.map(|repair_status| {
-                div()
-                    .id("notification-repair-status")
-                    .test_support()
-                    .role(Role::Status)
-                    .aria_label(repair_status)
-                    .text_color(rgb(palette.text_muted))
-                    .child(repair_status)
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_end()
-                    .gap(px(space::SM))
-                    .children(disable)
-                    .children(repairs)
-                    .children((invalid_schedule.is_none() || discard.is_some()).then_some(button)),
-            )
-            .into_any_element()
-    }
 }
 
 #[cfg(test)]
@@ -780,12 +719,19 @@ mod tests {
     use std::cell::Cell;
 
     use chrono::TimeZone as _;
-    use matrix_workspace_core::WorkingHours;
+    use matrix_workspace_core::{
+        DockBounce, MessageAlertScope, MessageAlertSound, NotificationDock, WorkingHours,
+    };
 
     use super::*;
 
     #[derive(Default)]
-    struct RecordingAlerts(Cell<u32>);
+    struct RecordingAlerts {
+        delivered: Cell<u32>,
+        sound: Cell<Option<MessageAlertSound>>,
+        preview: std::cell::RefCell<Option<String>>,
+        bounce: Cell<Option<DockBounce>>,
+    }
 
     impl MessageAlertBackend for RecordingAlerts {
         fn load_preferences(
@@ -811,9 +757,71 @@ mod tests {
             Box::pin(async { MessageAlertPermission::Granted })
         }
 
-        fn show(&self) {
-            self.0.set(self.0.get() + 1);
+        fn dock(&self) -> Option<&dyn NotificationDock> {
+            Some(self)
         }
+
+        fn show(&self, alert: MessageAlert<'_>) {
+            self.sound.set(Some(alert.sound()));
+            self.preview.replace(alert.preview().map(str::to_owned));
+            self.delivered.set(self.delivered.get() + 1);
+        }
+        fn show_example(&self, alert: MessageAlert<'static>) -> MessageAlertFuture<bool> {
+            self.show(alert);
+            Box::pin(async { true })
+        }
+    }
+
+    impl NotificationDock for RecordingAlerts {
+        fn set_unread_badge(&self, _: bool) {}
+
+        fn bounce(&self, mode: DockBounce) {
+            self.bounce.set(Some(mode));
+        }
+
+        fn stop_bounce(&self) {
+            self.bounce.set(None);
+        }
+    }
+
+    #[test]
+    fn dock_bounce_uses_the_same_delivery_policy_as_message_alerts() {
+        let now = Local.with_ymd_and_hms(2099, 1, 16, 11, 0, 0).unwrap();
+        let account =
+            AuthenticatedAccount::new("@sam:example.test".into(), "https://example.test".into());
+        let backend = Rc::new(RecordingAlerts::default());
+        let mut alerts = MessageAlerts::new(backend.clone());
+        alerts.account = Some(account.clone());
+        let mut preferences = MessageAlertPreferences {
+            enabled: true,
+            scope: MessageAlertScope::MentionsAndDirectMessages,
+            ..Default::default()
+        };
+        preferences.dock.bounce = true;
+        alerts.preferences = Ok(preferences);
+        alerts.show_if_allowed(&account, now, MessageAlertKind::ChannelMessage, || None);
+        assert_eq!(backend.bounce.get(), None);
+        alerts.preferences = Ok(MessageAlertPreferences {
+            paused_until: Some(now.timestamp() + 60),
+            ..preferences
+        });
+        alerts.show_if_allowed(
+            &account,
+            now,
+            MessageAlertKind::MentionOrDirectMessage,
+            || None,
+        );
+        assert_eq!(backend.bounce.get(), None);
+        assert_eq!(backend.delivered.get(), 0);
+        alerts.preferences = Ok(preferences);
+        alerts.show_if_allowed(
+            &account,
+            now,
+            MessageAlertKind::MentionOrDirectMessage,
+            || None,
+        );
+        assert_eq!(backend.bounce.get(), Some(DockBounce::Once));
+        assert_eq!(backend.delivered.get(), 1);
     }
 
     #[test]
@@ -831,18 +839,25 @@ mod tests {
         let preferences = MessageAlertPreferences {
             enabled: true,
             working_hours: WorkingHours::new(9 * 60, 17 * 60),
+            sound: MessageAlertSound::SystemDefault,
             ..MessageAlertPreferences::default()
         };
         alerts.preferences = Ok(preferences);
         let awaiting_submission = |alerts: &MessageAlerts| {
-            alerts.show_if_allowed(&account, clock.get());
+            alerts.show_if_allowed(
+                &account,
+                clock.get(),
+                MessageAlertKind::ChannelMessage,
+                || None,
+            );
         };
         awaiting_submission(&alerts);
-        assert_eq!(backend.0.get(), 1);
+        assert_eq!(backend.delivered.get(), 1);
+        assert_eq!(backend.sound.get(), Some(MessageAlertSound::SystemDefault));
 
         clock.set(quiet);
         awaiting_submission(&alerts);
-        assert_eq!(backend.0.get(), 1);
+        assert_eq!(backend.delivered.get(), 1);
 
         clock.set(eligible);
         alerts.preferences = Ok(MessageAlertPreferences {
@@ -850,14 +865,93 @@ mod tests {
             ..preferences
         });
         awaiting_submission(&alerts);
-        assert_eq!(backend.0.get(), 1);
+        assert_eq!(backend.delivered.get(), 1);
 
         alerts.preferences = Ok(preferences);
         alerts.account = Some(next.clone());
         awaiting_submission(&alerts);
-        assert_eq!(backend.0.get(), 1);
-        alerts.show_if_allowed(&next, clock.get());
-        assert_eq!(backend.0.get(), 2);
+        assert_eq!(backend.delivered.get(), 1);
+        alerts.show_if_allowed(&next, clock.get(), MessageAlertKind::ChannelMessage, || {
+            None
+        });
+        assert_eq!(backend.delivered.get(), 2);
+    }
+
+    #[test]
+    fn incoming_message_privacy_and_mute_apply_at_delivery() {
+        let now = Local.with_ymd_and_hms(2099, 1, 16, 11, 0, 0).unwrap();
+        let account =
+            AuthenticatedAccount::new("@sam:example.test".into(), "https://example.test".into());
+        let backend = Rc::new(RecordingAlerts::default());
+        let mut alerts = MessageAlerts::new(backend.clone());
+        alerts.account = Some(account.clone());
+        let preferences = MessageAlertPreferences {
+            enabled: true,
+            sound: MessageAlertSound::SystemDefault,
+            ..Default::default()
+        };
+        alerts.preferences = Ok(preferences);
+        alerts.show_if_allowed(&account, now, MessageAlertKind::ChannelMessage, || {
+            panic!("a private banner must not request the excerpt")
+        });
+        assert_eq!(backend.delivered.get(), 1);
+        assert_eq!(backend.sound.get(), Some(MessageAlertSound::SystemDefault));
+        assert!(backend.preview.borrow().is_none());
+
+        alerts.preferences = Ok(MessageAlertPreferences {
+            show_preview: true,
+            mute_sounds: true,
+            ..preferences
+        });
+        alerts.show_if_allowed(&account, now, MessageAlertKind::ChannelMessage, || {
+            Some("Synthetic preview".into())
+        });
+        assert_eq!(backend.delivered.get(), 2);
+        assert_eq!(backend.sound.get(), Some(MessageAlertSound::Silent));
+        assert_eq!(
+            backend.preview.borrow().as_deref(),
+            Some("Synthetic preview")
+        );
+
+        alerts.show_if_allowed(&account, now, MessageAlertKind::ChannelMessage, || None);
+        assert_eq!(backend.delivered.get(), 3);
+        assert!(backend.preview.borrow().is_none());
+    }
+
+    #[test]
+    fn local_scope_filters_channel_messages_without_overriding_the_on_off_switch() {
+        let now = Local.with_ymd_and_hms(2099, 1, 16, 11, 0, 0).unwrap();
+        let account =
+            AuthenticatedAccount::new("@sam:first.test".into(), "https://first.test".into());
+        let backend = Rc::new(RecordingAlerts::default());
+        let mut alerts = MessageAlerts::new(backend.clone());
+        alerts.account = Some(account.clone());
+        let filtered = MessageAlertPreferences {
+            enabled: true,
+            scope: MessageAlertScope::MentionsAndDirectMessages,
+            ..Default::default()
+        };
+        alerts.preferences = Ok(filtered);
+        alerts.show_if_allowed(&account, now, MessageAlertKind::ChannelMessage, || None);
+        assert_eq!(backend.delivered.get(), 0);
+        alerts.show_if_allowed(
+            &account,
+            now,
+            MessageAlertKind::MentionOrDirectMessage,
+            || None,
+        );
+        assert_eq!(backend.delivered.get(), 1);
+        alerts.preferences = Ok(MessageAlertPreferences {
+            enabled: false,
+            ..filtered
+        });
+        alerts.show_if_allowed(
+            &account,
+            now,
+            MessageAlertKind::MentionOrDirectMessage,
+            || None,
+        );
+        assert_eq!(backend.delivered.get(), 1);
     }
 
     #[test]
@@ -890,12 +984,12 @@ mod tests {
             alerts.discardable_pause(),
             Some((original, "Discard unsaved pause"))
         );
-        alerts.show_if_allowed(&account, after);
-        assert_eq!(backend.0.get(), 0);
+        alerts.show_if_allowed(&account, after, MessageAlertKind::ChannelMessage, || None);
+        assert_eq!(backend.delivered.get(), 0);
         assert_eq!(alerts.failed_change(), Some(original));
         alerts.failure = None;
-        alerts.show_if_allowed(&account, after);
-        assert_eq!(backend.0.get(), 1);
+        alerts.show_if_allowed(&account, after, MessageAlertKind::ChannelMessage, || None);
+        assert_eq!(backend.delivered.get(), 1);
         assert_eq!(
             alerts.current_preferences().unwrap().paused_until,
             Some(stored_deadline)
