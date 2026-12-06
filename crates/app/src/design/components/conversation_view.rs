@@ -15,6 +15,7 @@ use crate::design::tokens::{color::Palette, dimension, radius, space, typography
 pub(crate) enum ConversationView {
     #[default]
     Messages,
+    Pins,
     Details,
 }
 
@@ -22,6 +23,7 @@ impl ConversationView {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Messages => "Messages",
+            Self::Pins => "Pins",
             Self::Details => "Details",
         }
     }
@@ -51,7 +53,12 @@ impl ConversationView {
                 "Bookmarks",
                 IconName::Bookmark,
             ),
-            (None, "conversation-pins-tab", "Pins", IconName::Pin),
+            (
+                Some(Self::Pins),
+                "conversation-pins-tab",
+                "Pins",
+                IconName::Pin,
+            ),
             (
                 Some(Self::Details),
                 "conversation-details-tab",

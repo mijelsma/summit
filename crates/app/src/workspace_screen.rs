@@ -8,6 +8,7 @@ mod conversation_dialog;
 mod conversation_finder;
 mod conversation_message_search;
 mod conversation_notifications;
+mod conversation_pins;
 mod direct_message_filter;
 mod draft_persistence;
 mod gif_picker;
@@ -53,7 +54,7 @@ use crate::{
     WorkspaceStatus,
     appearance_settings::AppearanceSettings,
     conversation_avatars::ConversationAvatars,
-    demo::{demo_presentation, demo_spaces},
+    demo::{demo_spaces, demo_workspace_preview},
     design::{
         WorkspaceChromeTransition,
         components::{
@@ -109,6 +110,7 @@ pub struct WorkspaceScreen {
     sidebar_destination: SidebarDestination,
     direct_message_filter: DirectMessageFilter,
     conversation_view: ConversationView,
+    conversation_pins: conversation_pins::ConversationPins,
     new_message: Option<Entity<ConversationFinder>>,
     new_message_focus: FocusHandle,
     space_navigation: SpaceNavigation,
@@ -203,7 +205,7 @@ impl WorkspaceScreen {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut screen = Self::build(
-            demo_presentation(),
+            demo_workspace_preview(),
             None,
             None,
             None,
@@ -337,6 +339,7 @@ impl WorkspaceScreen {
             sidebar_destination: SidebarDestination::Home,
             direct_message_filter: DirectMessageFilter::new(cx),
             conversation_view: ConversationView::Messages,
+            conversation_pins: Default::default(),
             new_message: None,
             new_message_focus: cx.focus_handle(),
             space_navigation: SpaceNavigation::default(),
@@ -423,15 +426,17 @@ impl WorkspaceScreen {
             return;
         }
         self.conversation_view = view;
+        self.conversation_pins = Default::default();
         match view {
             ConversationView::Messages => self.schedule_read_to_bottom(window, cx),
-            ConversationView::Details => {
+            ConversationView::Details | ConversationView::Pins => {
                 self.stop_editor_typing();
                 if let Some(live) = &mut self.live_rooms {
                     live.mention_picker = None;
                 }
             }
         }
+        self.refresh_pinned_messages(cx);
         cx.notify();
     }
 
@@ -1075,6 +1080,14 @@ impl Render for WorkspaceScreen {
                                     )
                                     .into_any_element()
                                 }
+                                Some(room) if conversation_view == ConversationView::Pins => self
+                                    .render_pinned_messages(
+                                        &room,
+                                        is_narrow,
+                                        timeline_width,
+                                        palette,
+                                        cx,
+                                    ),
                                 Some(room) => {
                                     if let Some(reveal) = reveal {
                                         self.apply_message_reveal(reveal, cx);

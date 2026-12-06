@@ -223,6 +223,7 @@ impl WorkspaceScreen {
         self.workspace.replace_rooms(Vec::new());
         self.new_message = None;
         self.conversation_view = Default::default();
+        self.conversation_pins = Default::default();
         self.composer_reply_to = None;
         self.drafts = ConversationDrafts::default();
         if let Some(resume) = resume {
@@ -362,6 +363,7 @@ impl WorkspaceScreen {
         }
         let RoomSyncBatch {
             directory,
+            pin_updates,
             timelines,
             read_updates,
             typing_updates,
@@ -376,6 +378,7 @@ impl WorkspaceScreen {
             self.space_navigation.reconcile(directory.spaces);
             if let Some(room_id) = removed_selection {
                 self.conversation_view = Default::default();
+                self.conversation_pins = Default::default();
                 live.history.clear();
                 live.mention_picker = None;
                 live.clear_attachment_transfers();
@@ -398,6 +401,8 @@ impl WorkspaceScreen {
             }
             changed = true;
         }
+        let pins_changed = self.workspace.update_room_pins(pin_updates);
+        changed |= pins_changed;
         let unread_changed = self.workspace.update_room_read_states(read_updates);
         changed |= unread_changed;
         let visible_room = if messages_visible {
@@ -422,6 +427,16 @@ impl WorkspaceScreen {
         {
             changed |= live.typing.update_peers(update, account, window, cx);
         }
+        let pin_messages_changed = self.conversation_view
+            == crate::design::components::ConversationView::Pins
+            && self.workspace.selected_room().is_some_and(|room| {
+                timelines.iter().any(|update| {
+                    update.room_id == room.id
+                        && (!update.timeline.edits.is_empty()
+                            || !update.timeline.redactions.is_empty())
+                })
+            });
+        changed |= pin_messages_changed;
         if let Some(room) = self.workspace.selected_room()
             && let Some(update) = timelines
                 .into_iter()
@@ -438,6 +453,9 @@ impl WorkspaceScreen {
                 self.scroll_to_message(last);
             }
             changed = true;
+        }
+        if directory_changed || pins_changed || pin_messages_changed {
+            self.refresh_pinned_messages(cx);
         }
         if changed {
             cx.notify();

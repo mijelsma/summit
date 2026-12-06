@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::{Room, RoomReadUpdate, SelectRoomError};
 
@@ -98,6 +98,19 @@ impl WorkspaceSnapshot {
             {
                 room.read_state = state;
                 changed = true;
+            }
+        }
+        changed
+    }
+
+    pub fn update_room_pins(&mut self, mut updates: BTreeMap<String, Vec<String>>) -> bool {
+        if updates.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        for room in &mut self.rooms {
+            if let Some(pins) = updates.remove(&room.id) {
+                changed |= room.set_pinned_event_ids(pins);
             }
         }
         changed

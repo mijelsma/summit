@@ -25,6 +25,7 @@ use crate::{
         CACHE_FALLBACK_DEADLINE, homeserver_unavailable, local_store_unavailable,
     },
     message_authors::{cached_member, member_avatar},
+    room_pins::project_pin_ids,
     session_refresh::session_was_rejected,
     space_directory::project_spaces,
 };
@@ -185,6 +186,7 @@ pub(crate) async fn project_joined_room(
         Vec::new(),
     )
     .with_kind(kind)
+    .with_pinned_event_ids(project_pin_ids(room))
     .with_direct_peer_avatar(avatar);
     projected.read_state = crate::room_read::project_room_read_state(room).await;
     projected

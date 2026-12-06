@@ -45,21 +45,24 @@ use matrix_workspace_core::{
     MessageAlertPreferences, MessageAlertPreferencesRead, MessageAlertReadError,
     MessageAlertScheduleField, MessageEdit, MessageMention, MessageReaction, NotificationDock,
     OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction,
-    OutgoingText, PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture, ProfileError,
-    ProfilePicture, ProfilePictureEdit, ReactionError, ReactionFuture, RedactMessageError,
-    RedactMessageFuture, RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture,
-    Room, RoomAccess, RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomHistoryError,
-    RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
-    RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
-    RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
-    RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate,
-    SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture, SavedAccountsFuture,
-    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, SessionRestoreError,
-    SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt, SignInCapabilities,
-    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInError,
-    SsoSignInFuture, SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture,
-    VerificationEmoji, WorkspaceSnapshot,
+    OutgoingText, PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture,
+    PinnedMessagesFuture, ProfileError, ProfilePicture, ProfilePictureEdit, ReactionError,
+    ReactionFuture, RedactMessageError, RedactMessageFuture, RemoteSignOutStatus,
+    RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess, RoomDirectory,
+    RoomDirectoryError, RoomDirectoryFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryPage,
+    RoomHistoryRequest, RoomInvitation, RoomMentionTargets, RoomMentionTargetsFuture,
+    RoomNotificationError, RoomNotificationFuture, RoomNotificationMode, RoomNotificationRules,
+    RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch, RoomSyncError, RoomSyncFuture,
+    RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate, SaveDisplayNameFuture, SaveDraftFuture,
+    SaveProfilePictureFuture, SavedAccountsFuture, SendAttachmentError, SendAttachmentFuture,
+    SendTextError, SendTextFuture, SessionRestoreError, SessionRestoreFuture, SessionRestorer,
+    SessionSignOut, SignInAttempt, SignInCapabilities, SignInProvider, SignOutError, SignOutFuture,
+    SignOutOutcome, SsoAuthenticator, SsoSignInError, SsoSignInFuture, SsoSignInOutcome,
+    StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji, WorkspaceSnapshot,
 };
+
+#[path = "workspace_screen/pins.rs"]
+mod pins;
 
 #[path = "workspace_screen/giphy.rs"]
 mod giphy;
@@ -1053,6 +1056,9 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
         window.click("conversation-messages-tab", cx);
         window.press("right", cx);
         window.render_frame(cx);
+        assert_eq!(window.find("conversation-pins-tab").focused(), Some(true));
+        window.press("right", cx);
+        window.render_frame(cx);
         assert_eq!(
             window.find("conversation-details-tab").focused(),
             Some(true)
@@ -1106,10 +1112,8 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
         }
         window.click("conversation-pins-tab", cx);
         window.render_frame(cx);
-        assert_eq!(
-            window.find("conversation-details-tab").selected(),
-            Some(true)
-        );
+        assert_eq!(window.find("conversation-pins-tab").selected(), Some(true));
+        window.find("pins-empty");
         window.click("conversation-messages-tab", cx);
         window.render_frame(cx);
         assert_eq!(
@@ -11639,6 +11643,7 @@ struct RoomRequests {
     reacted: RefCell<Vec<OutgoingReaction>>,
     sent: RefCell<Vec<OutgoingText>>,
     updates: RefCell<VecDeque<RoomSyncFuture>>,
+    pin_requests: RefCell<VecDeque<(Vec<String>, PinnedMessagesFuture)>>,
     read_receipts: RefCell<VecDeque<MarkRoomReadFuture>>,
     marked_read: RefCell<Vec<(String, String)>>,
     typing_notices: RefCell<Vec<(String, bool)>>,
@@ -11658,6 +11663,23 @@ struct RoomRequests {
 }
 
 impl RoomAccess for RoomRequests {
+    fn load_pinned_messages(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        event_ids: Vec<String>,
+    ) -> PinnedMessagesFuture {
+        assert!(self.expected_accounts.borrow().contains(&account));
+        assert_eq!(room_id, "!studio:example.org");
+        let (expected_ids, result) = self
+            .pin_requests
+            .borrow_mut()
+            .pop_front()
+            .expect("expected a pinned message request");
+        assert_eq!(event_ids, expected_ids);
+        result
+    }
+
     fn load_room_directory(&self, account: AuthenticatedAccount) -> RoomDirectoryFuture {
         assert!(self.expected_accounts.borrow().contains(&account));
         let rooms = self
@@ -11894,6 +11916,7 @@ fn room_requests(requests: impl IntoIterator<Item = FixtureRoomListFuture>) -> R
         reacted: RefCell::default(),
         sent: RefCell::default(),
         updates: RefCell::default(),
+        pin_requests: RefCell::default(),
         read_receipts: RefCell::default(),
         marked_read: RefCell::default(),
         typing_notices: RefCell::default(),

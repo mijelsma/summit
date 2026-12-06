@@ -41,6 +41,7 @@ mod room_directory;
 mod room_history;
 mod room_invitations;
 mod room_mention_targets;
+mod room_pins;
 mod room_read;
 mod room_sync;
 mod room_typing;

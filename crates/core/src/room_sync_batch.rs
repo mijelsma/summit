@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use crate::{
     IncomingMessageAlert, RoomDirectory, RoomReadUpdate, RoomTimelineUpdate, RoomTypingUpdate,
 };
@@ -5,6 +7,7 @@ use crate::{
 #[derive(Default)]
 pub struct RoomSyncBatch {
     pub directory: Option<RoomDirectory>,
+    pub pin_updates: BTreeMap<String, Vec<String>>,
     pub timelines: Vec<RoomTimelineUpdate>,
     pub read_updates: Vec<RoomReadUpdate>,
     pub typing_updates: Vec<RoomTypingUpdate>,

@@ -40,6 +40,16 @@ pub(crate) fn demo_spaces() -> Vec<MatrixSpace> {
     .collect()
 }
 
+pub(crate) fn demo_workspace_preview() -> WorkspacePresentation {
+    let mut presentation = demo_presentation();
+    if let Some(room) = presentation.workspace.selected_room().cloned() {
+        presentation.workspace.upsert_room(
+            room.with_pinned_event_ids(vec!["$welcome".into(), "$review-followup".into()]),
+        );
+    }
+    presentation
+}
+
 pub fn demo_presentation() -> WorkspacePresentation {
     let morning = |minute: u64| {
         let short = format!("09:{minute:02}");
