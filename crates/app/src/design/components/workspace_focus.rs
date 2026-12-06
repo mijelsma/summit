@@ -8,7 +8,7 @@ use gpui_kit::{
     assets::IconName,
     base::Popup,
     component::{
-        Icon, Placement, ThemeStyled as _,
+        Icon, Placement, Selectable as _, ThemeStyled as _,
         button::{Button, ButtonCustomVariant, ButtonVariants as _},
         menu::{DropdownMenu as _, PopupMenuItem},
     },
@@ -24,8 +24,7 @@ use crate::{
     workspace_screen::OpenAvailabilityPreferences,
 };
 
-// A filled companion to the shared outline moon icon.
-const FILLED_MOON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12.4 2.5a9.5 9.5 0 1 0 9.1 12.2c.2-.6-.4-1.1-.9-.9-1 .4-1.9.5-2.9.5a7.3 7.3 0 0 1-4.9-10.9c.3-.5.1-.9-.4-.9Z"/></svg>"#;
+const FOCUS_MOON: &[u8] = include_bytes!("workspace_focus/moon-and-stars.svg");
 
 pub(crate) fn workspace_focus_control(
     focus: &FocusHandle,
@@ -50,9 +49,7 @@ pub(crate) fn workspace_focus_control(
         .compact()
         .custom(if active {
             nav_button
-                .color(rgb(palette.nav_active).into())
                 .foreground(rgb(palette.nav_active_text).into())
-                .hover(rgb(palette.nav_active).into())
                 .active(rgb(palette.nav_active).into())
         } else {
             nav_button.color(rgb(palette.nav_search).into())
@@ -62,6 +59,7 @@ pub(crate) fn workspace_focus_control(
         .rounded_full()
         .child(focus_symbol(active, hovered))
         .accessibility_label("Focus mode")
+        .selected(active)
         .toggled(active)
         .aria_expanded(visible)
         .when(!active, |trigger| {
@@ -145,18 +143,10 @@ fn focus_symbol(active: bool, hovered: bool) -> impl IntoElement {
                         .opacity(fill)
                         .child(
                             Icon::default()
-                                .data(FILLED_MOON)
+                                .data(FOCUS_MOON)
                                 .size(px(19.))
                                 .transform(tilt),
                         ),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(-3.))
-                        .right(px(-5. + 2. * (1. - hover)))
-                        .opacity(hover)
-                        .child(Icon::new(IconName::Sparkles).size(px(9.))),
                 )
         },
     )
