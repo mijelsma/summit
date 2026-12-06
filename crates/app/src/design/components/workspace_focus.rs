@@ -24,7 +24,9 @@ use crate::{
     workspace_screen::OpenAvailabilityPreferences,
 };
 
-const FOCUS_MOON: &[u8] = include_bytes!("workspace_focus/moon-and-stars.svg");
+const MOON_OUTLINE: &[u8] = include_bytes!("workspace_focus/moon-outline.svg");
+const MOON_FILL: &[u8] = include_bytes!("workspace_focus/moon-fill.svg");
+const FOCUS_STARS: &[u8] = include_bytes!("workspace_focus/stars.svg");
 
 pub(crate) fn workspace_focus_control(
     focus: &FocusHandle,
@@ -112,42 +114,41 @@ pub(crate) fn workspace_focus_control(
 }
 
 fn focus_symbol(active: bool, hovered: bool) -> impl IntoElement {
-    let target = if hovered {
-        2.
-    } else if active {
-        1.
-    } else {
-        0.
-    };
-    div().relative().size(px(19.)).with_spring(
-        "focus-symbol-transition",
-        SpringAnimation::new(SpringConfig::new(440., 38., 1.)).to(target),
-        |symbol, progress: f32| {
-            let fill = progress.clamp(0., 1.);
-            let hover = (progress - 1.).clamp(0., 1.);
-            let tilt = Transformation::rotate(radians(-0.2 * hover));
-            symbol
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(-space::XS * fill))
-                        .left_0()
-                        .opacity(1. - fill)
-                        .child(Icon::new(IconName::Moon).size(px(19.))),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(space::XS * (1. - fill) - 2. * hover))
-                        .left_0()
-                        .opacity(fill)
-                        .child(
+    let spring = SpringAnimation::new(SpringConfig::new(440., 38., 1.));
+    let hover_spring = spring.clone().to(if hovered { 1. } else { 0. });
+    div().with_spring(
+        "focus-moon-fill",
+        spring.to(if active { 1. } else { 0. }),
+        move |symbol, fill: f32| {
+            symbol.child(div().relative().size(px(19.)).with_spring(
+                "focus-moon-hover",
+                hover_spring,
+                move |glyph, hover: f32| {
+                    let fill = fill.clamp(0., 1.);
+                    let hover = hover.clamp(0., 1.);
+                    // Both moon layers share the circle's pivot. The stars stay
+                    // at their own positions and appear as the moon turns.
+                    let rotation = Transformation::rotate(radians(-0.42 * hover));
+                    let stars = ((hover - 0.2) / 0.8).clamp(0., 1.).max(fill);
+                    glyph.children(
+                        [
+                            (MOON_FILL, rotation.with_alpha(fill)),
+                            (MOON_OUTLINE, rotation),
+                            (FOCUS_STARS, Transformation::alpha(stars)),
+                        ]
+                        .into_iter()
+                        .map(|(data, transform)| {
                             Icon::default()
-                                .data(FOCUS_MOON)
+                                .data(data)
+                                .absolute()
+                                .top_0()
+                                .left_0()
                                 .size(px(19.))
-                                .transform(tilt),
-                        ),
-                )
+                                .transform(transform)
+                        }),
+                    )
+                },
+            ))
         },
     )
 }
