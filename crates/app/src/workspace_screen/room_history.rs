@@ -498,7 +498,9 @@ impl WorkspaceScreen {
                 .ghost()
                 .label(label)
                 .on_click(cx.listener(|screen, _: &ClickEvent, window, cx| {
-                    if screen.timeline_scroll.bounds().size.height > px(0.) {
+                    if screen.conversation_timeline_visible()
+                        && screen.timeline_scroll.bounds().size.height > px(0.)
+                    {
                         screen.timeline_focus.focus(window, cx);
                     }
                     screen.load_earlier_history(false, window, cx);
@@ -568,6 +570,19 @@ impl WorkspaceScreen {
             .into_any_element()
     }
 
+    pub(super) fn has_earlier_history_control(&self, cx: &App) -> bool {
+        self.current_live_rooms(cx).is_some_and(|live| {
+            let HistoryPhase::Loaded(loaded) = &live.history.phase else {
+                return false;
+            };
+            match loaded.earlier {
+                EarlierHistory::Exhausted => false,
+                EarlierHistory::Cached { refresh: None } => live.sync_status.is_none(),
+                _ => true,
+            }
+        })
+    }
+
     pub(super) fn render_room_history(
         &self,
         narrow: bool,
@@ -625,16 +640,7 @@ impl WorkspaceScreen {
             },
             _ => WorkspaceEmptyState::HistoryLoading,
         };
-        let has_earlier = self.current_live_rooms(cx).is_some_and(|live| {
-            let HistoryPhase::Loaded(loaded) = &live.history.phase else {
-                return false;
-            };
-            match loaded.earlier {
-                EarlierHistory::Exhausted => false,
-                EarlierHistory::Cached { refresh: None } => live.sync_status.is_none(),
-                _ => true,
-            }
-        });
+        let has_earlier = self.has_earlier_history_control(cx);
         div()
             .min_h(px(0.))
             .flex_1()

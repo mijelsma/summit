@@ -11,6 +11,8 @@ use matrix_workspace_core::{
 };
 
 use super::WorkspaceConnection;
+use crate::focus_mode::FocusMode;
+
 mod call_ringing;
 mod controls;
 mod sound_preview;
@@ -699,9 +701,11 @@ impl WorkspaceConnection {
         &self,
         account: &AuthenticatedAccount,
         kind: MessageAlertKind,
+        cx: &App,
         build_preview: impl FnOnce() -> Option<String>,
     ) -> bool {
-        self.managed_account() == Some(account)
+        !FocusMode::is_active(cx)
+            && self.managed_account() == Some(account)
             && self.message_alerts.as_ref().is_some_and(|alerts| {
                 alerts.show_if_allowed(account, Local::now(), kind, build_preview)
             })
@@ -713,7 +717,7 @@ impl WorkspaceConnection {
         event: NotificationSoundEvent,
         cx: &App,
     ) {
-        if self.managed_account() != Some(account) {
+        if FocusMode::is_active(cx) || self.managed_account() != Some(account) {
             return;
         }
         if let Some(alerts) = &self.message_alerts
@@ -772,7 +776,13 @@ impl WorkspaceConnection {
         cx.notify();
     }
 
-    pub(crate) fn update_dock_badge(&self, has_unread: impl FnOnce() -> bool) {
+    pub(crate) fn stop_message_alert_bounce(&self) {
+        if let Some(alerts) = &self.message_alerts {
+            alerts.stop_dock_bounce();
+        }
+    }
+
+    pub(crate) fn update_dock_badge(&self, cx: &App, has_unread: impl FnOnce() -> bool) {
         let Some(dock) = self
             .message_alerts
             .as_ref()
@@ -783,7 +793,7 @@ impl WorkspaceConnection {
         let show_badge = self
             .message_alert_preferences()
             .is_some_and(|preferences| preferences.dock.badge);
-        dock.set_unread_badge(show_badge && has_unread());
+        dock.set_unread_badge(show_badge && !FocusMode::is_active(cx) && has_unread());
     }
 
     pub(super) fn cached_alert_permission_refresh(

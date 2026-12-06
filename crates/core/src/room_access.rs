@@ -1,18 +1,22 @@
-use std::{future::Future, pin::Pin};
+use std::{collections::BTreeMap, future::Future, pin::Pin};
 
 use crate::{
     AuthenticatedAccount, ChannelCreationError, ChannelJoinError, DirectChatError,
     DownloadAttachmentError, EditMessageError, GroupCreationError, InvitationError,
     InvitationResponse, MarkRoomReadError, Message, MessageEdit, MessageReaction,
     OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction,
-    OutgoingText, ReactionError, RedactMessageError, Room, RoomDirectory, RoomDirectoryError,
-    RoomHistoryError, RoomHistoryPage, RoomHistoryRequest, RoomMentionTargets,
-    RoomMentionTargetsError, RoomSyncBatch, RoomSyncError, SendAttachmentError, SendTextError,
-    TypingNoticeError,
+    OutgoingText, PinnedMessageError, ReactionError, RedactMessageError, Room, RoomDirectory,
+    RoomDirectoryError, RoomFavoriteError, RoomHistoryError, RoomHistoryPage, RoomHistoryRequest,
+    RoomMentionTargets, RoomMentionTargetsError, RoomSyncBatch, RoomSyncError, SendAttachmentError,
+    SendTextError, TypingNoticeError,
 };
 
 pub type RoomDirectoryFuture =
     Pin<Box<dyn Future<Output = Result<RoomDirectory, RoomDirectoryError>>>>;
+pub type PinnedMessages = BTreeMap<String, Result<Message, PinnedMessageError>>;
+pub type PinnedMessagesFuture =
+    Pin<Box<dyn Future<Output = Result<PinnedMessages, PinnedMessageError>>>>;
+pub type RoomFavoriteFuture = Pin<Box<dyn Future<Output = Result<(), RoomFavoriteError>>>>;
 pub type RoomHistoryFuture =
     Pin<Box<dyn Future<Output = Result<RoomHistoryPage, RoomHistoryError>>>>;
 pub type RoomMentionTargetsFuture =
@@ -40,12 +44,26 @@ pub type GroupCreationFuture = Pin<Box<dyn Future<Output = Result<Room, GroupCre
 pub trait RoomAccess {
     fn load_room_directory(&self, account: AuthenticatedAccount) -> RoomDirectoryFuture;
 
+    fn set_room_favorite(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        favorite: bool,
+    ) -> RoomFavoriteFuture;
+
     fn load_room_history(
         &self,
         account: AuthenticatedAccount,
         room_id: String,
         request: RoomHistoryRequest,
     ) -> RoomHistoryFuture;
+
+    fn load_pinned_messages(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        event_ids: Vec<String>,
+    ) -> PinnedMessagesFuture;
 
     fn load_room_mention_targets(
         &self,

@@ -5,9 +5,12 @@ mod attachment_thumbnail;
 mod composer_emoji;
 mod composer_mentions;
 mod conversation_dialog;
+mod conversation_favorites;
 mod conversation_finder;
 mod conversation_message_search;
 mod conversation_notifications;
+mod conversation_pins;
+mod conversation_shared_items;
 mod direct_message_filter;
 mod draft_persistence;
 mod gif_picker;
@@ -53,18 +56,20 @@ use crate::{
     WorkspaceStatus,
     appearance_settings::AppearanceSettings,
     conversation_avatars::ConversationAvatars,
-    demo::{demo_presentation, demo_spaces},
+    demo::{demo_spaces, demo_workspace_preview},
     design::{
+        WorkspaceChromeTransition,
         components::{
             AvatarStyle, ConversationView, MessageBodyFormat, MessageHeader, MessageRowAccessories,
             MessageRowStyle, SelectRoom, SidebarDestination, SidebarLayout, SidebarNavigation,
             WorkspaceEmptyState, WorkspaceHeading, avatar, composer, conversation_details,
             conversation_sidebar, message_body_width, message_row, status_banner, timeline_date,
-            unread_divider, workspace_empty_state, workspace_header, workspace_mark,
-            workspace_rail, workspace_top_bar,
+            unread_divider, workspace_empty_state, workspace_focus_control, workspace_header,
+            workspace_mark, workspace_rail, workspace_top_bar,
         },
         tokens::{breakpoint, color, dimension, space, typography},
     },
+    focus_mode::FocusMode,
     narrow_navigation::NarrowNavigation,
     navigation_settings::NavigationSettings,
     presentation::{conversation_label, message_prompt},
@@ -87,6 +92,9 @@ pub struct WorkspaceScreen {
     appearance: Entity<AppearanceSettings>,
     navigation_settings: Entity<NavigationSettings>,
     _navigation_preferences: Subscription,
+    focus_mode_button: FocusHandle,
+    chrome_transition: WorkspaceChromeTransition,
+    _focus_mode: Subscription,
     gif_settings: Option<Entity<GifSettings>>,
     gif_settings_subscription: Option<Subscription>,
     narrow_navigation: NarrowNavigation,
@@ -104,6 +112,8 @@ pub struct WorkspaceScreen {
     sidebar_destination: SidebarDestination,
     direct_message_filter: DirectMessageFilter,
     conversation_view: ConversationView,
+    conversation_pins: conversation_pins::ConversationPins,
+    shared_items: conversation_shared_items::SharedItemsView,
     new_message: Option<Entity<ConversationFinder>>,
     new_message_focus: FocusHandle,
     space_navigation: SpaceNavigation,
@@ -198,7 +208,7 @@ impl WorkspaceScreen {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut screen = Self::build(
-            demo_presentation(),
+            demo_workspace_preview(),
             None,
             None,
             None,
@@ -292,10 +302,30 @@ impl WorkspaceScreen {
             })
         });
 
+        let focus_mode = cx.observe_global::<FocusMode>(|screen, cx| {
+            let focus_active = FocusMode::is_active(cx);
+            if focus_active && let Some(connection) = &screen.connection {
+                connection.update(cx, |connection, cx| {
+                    connection.stop_message_alert_bounce();
+                    if let Some(event_id) = connection.ringing_call_id().map(str::to_owned) {
+                        connection.silence_call(&event_id, cx);
+                    }
+                });
+            }
+            screen.update_dock_badge(cx);
+            cx.notify();
+        });
+
         Self {
             appearance,
             navigation_settings,
             _navigation_preferences: navigation_preferences,
+            focus_mode_button: cx.focus_handle().tab_stop(true),
+            chrome_transition: WorkspaceChromeTransition::new(
+                FocusMode::is_active(cx),
+                cx.background_executor().now(),
+            ),
+            _focus_mode: focus_mode,
             gif_settings: None,
             gif_settings_subscription: None,
             narrow_navigation: NarrowNavigation::new(cx),
@@ -317,6 +347,8 @@ impl WorkspaceScreen {
             sidebar_destination: SidebarDestination::Home,
             direct_message_filter: DirectMessageFilter::new(cx),
             conversation_view: ConversationView::Messages,
+            conversation_pins: Default::default(),
+            shared_items: Default::default(),
             new_message: None,
             new_message_focus: cx.focus_handle(),
             space_navigation: SpaceNavigation::default(),
@@ -343,6 +375,7 @@ impl WorkspaceScreen {
             return;
         }
         self.new_message = None;
+        self.shared_items = Default::default();
         self.set_conversation_view(ConversationView::Messages, window, cx);
         self.update_notification_scope(false, cx);
         if let Some(room) = self.workspace.selected_room() {
@@ -403,15 +436,19 @@ impl WorkspaceScreen {
             return;
         }
         self.conversation_view = view;
+        self.conversation_pins = Default::default();
         match view {
             ConversationView::Messages => self.schedule_read_to_bottom(window, cx),
-            ConversationView::Details => {
+            ConversationView::Details
+            | ConversationView::FilesAndLinks
+            | ConversationView::Pins => {
                 self.stop_editor_typing();
                 if let Some(live) = &mut self.live_rooms {
                     live.mention_picker = None;
                 }
             }
         }
+        self.refresh_pinned_messages(cx);
         cx.notify();
     }
 
@@ -667,17 +704,16 @@ impl WorkspaceScreen {
             return;
         }
         let mut offset = self.timeline_scroll.offset();
-        let visible_height = self.timeline_scroll.bounds().size.height;
         let oldest_row = offset.y >= -px(2.);
-        match event.keystroke.key.as_str() {
-            "home" => offset.y = px(0.),
-            "end" => offset.y = -self.timeline_scroll.max_offset().y,
-            "pageup" => offset.y = (offset.y + visible_height).min(px(0.)),
-            "pagedown" => {
-                offset.y = (offset.y - visible_height).max(-self.timeline_scroll.max_offset().y)
-            }
-            _ => return,
-        }
+        let Some(y) = page_offset(
+            &event.keystroke.key,
+            offset.y,
+            self.timeline_scroll.bounds().size.height,
+            self.timeline_scroll.max_offset().y,
+        ) else {
+            return;
+        };
+        offset.y = y;
         self.timeline_scroll.set_offset(offset);
         if oldest_row && matches!(event.keystroke.key.as_str(), "home" | "pageup") {
             self.load_earlier_history(true, window, cx);
@@ -691,10 +727,23 @@ impl WorkspaceScreen {
     }
 }
 
+fn page_offset(key: &str, y: Pixels, viewport: Pixels, limit: Pixels) -> Option<Pixels> {
+    match key {
+        "home" => Some(px(0.)),
+        "end" => Some(-limit),
+        "pageup" => Some((y + viewport).min(px(0.))),
+        "pagedown" => Some((y - viewport).max(-limit)),
+        _ => None,
+    }
+}
+
 impl Render for WorkspaceScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = window.viewport_size().width;
-        let palette = color::for_dark_mode(cx.theme().is_dark());
+        let focus_active = FocusMode::is_active(cx);
+        let palette =
+            self.chrome_transition
+                .palette(cx.theme().is_dark(), focus_active, window, cx);
         let nav_button = ButtonCustomVariant::new(cx)
             .foreground(rgb(palette.nav_text).into())
             .hover(rgb(palette.nav_hover).into())
@@ -725,11 +774,12 @@ impl Render for WorkspaceScreen {
             });
         });
         let navigation_preferences = self.navigation_settings.read(cx).preferences;
-        let unread_count = if show_conversations && !navigation_preferences.icons_only {
-            self.workspace.total_unread_count()
-        } else {
-            0
-        };
+        let unread_count =
+            if show_conversations && !navigation_preferences.icons_only && !focus_active {
+                self.workspace.total_unread_count()
+            } else {
+                0
+            };
         let account_menu = self.connection.as_ref().and_then(|connection| {
             let anchor = if is_wide {
                 Anchor::BottomLeft
@@ -929,6 +979,15 @@ impl Render for WorkspaceScreen {
                     workspace,
                     rail_account,
                     self.rail_create_menu(nav_button.color(rgb(palette.nav_search).into()), cx),
+                    workspace_focus_control(
+                        &self.focus_mode_button,
+                        nav_button,
+                        palette,
+                        focus_active,
+                        Anchor::LeftCenter,
+                        window,
+                        cx,
+                    ),
                     rail_navigation,
                 ))
             })
@@ -983,6 +1042,9 @@ impl Render for WorkspaceScreen {
                         heading,
                         is_narrow,
                         navigation_control,
+                        selected_room
+                            .as_ref()
+                            .and_then(|room| self.room_favorite_control(room, palette, cx)),
                         [
                             self.conversation_notifications
                                 .as_ref()
@@ -999,6 +1061,11 @@ impl Render for WorkspaceScreen {
                         palette,
                     ))
                     .children(conversation_tabs)
+                    .children(
+                        selected_room
+                            .as_ref()
+                            .and_then(|room| self.room_favorite_notice(room, palette, cx)),
+                    )
                     .children(
                         self.conversation_notifications
                             .as_ref()
@@ -1042,6 +1109,26 @@ impl Render for WorkspaceScreen {
                                     )
                                     .into_any_element()
                                 }
+                                Some(room)
+                                    if conversation_view == ConversationView::FilesAndLinks =>
+                                {
+                                    self.render_shared_items(
+                                        &room,
+                                        is_narrow,
+                                        timeline_width,
+                                        palette,
+                                        window,
+                                        cx,
+                                    )
+                                }
+                                Some(room) if conversation_view == ConversationView::Pins => self
+                                    .render_pinned_messages(
+                                        &room,
+                                        is_narrow,
+                                        timeline_width,
+                                        palette,
+                                        cx,
+                                    ),
                                 Some(room) => {
                                     if let Some(reveal) = reveal {
                                         self.apply_message_reveal(reveal, cx);
@@ -1106,6 +1193,17 @@ impl Render for WorkspaceScreen {
             .text_color(rgb(palette.text))
             .child(workspace_top_bar(
                 global_search,
+                (!is_wide && can_navigate).then(|| {
+                    workspace_focus_control(
+                        &self.focus_mode_button,
+                        nav_button,
+                        palette,
+                        focus_active,
+                        Anchor::TopRight,
+                        window,
+                        cx,
+                    )
+                }),
                 window.is_window_active(),
                 palette,
             ))

@@ -10,6 +10,7 @@ use super::WorkspaceConnection;
 use crate::{
     WorkspaceStatus,
     design::{components::status_banner, tokens::color::Palette},
+    focus_mode::FocusMode,
 };
 
 pub(super) struct CallRinging {
@@ -41,6 +42,9 @@ impl WorkspaceConnection {
             }
             return false;
         };
+        if FocusMode::is_active(cx) {
+            return false;
+        }
         let Some(alerts) = self.message_alerts.as_mut() else {
             return false;
         };
@@ -93,7 +97,7 @@ impl WorkspaceConnection {
             .map(|ringing| ringing.event_id.as_str())
     }
 
-    fn silence_call(&mut self, event_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn silence_call(&mut self, event_id: &str, cx: &mut Context<Self>) {
         if self.ringing_call_id() == Some(event_id)
             && let Some(alerts) = &mut self.message_alerts
         {

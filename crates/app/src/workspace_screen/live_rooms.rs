@@ -13,10 +13,10 @@ use matrix_workspace_core::{
 use super::{
     WorkspaceScreen, attachment_delivery::AttachmentDelivery,
     attachment_download::AttachmentDownload, composer_mentions::ComposerMentionPicker,
-    draft_persistence::PersistentDrafts, message_alert_history::MessageAlertHistory,
-    message_delivery::MessageDelivery, message_reactions::MessageReactions,
-    read_progress::ReadProgress, room_history::RoomHistory, room_invitations::RoomInvitations,
-    typing_presence::TypingPresence,
+    conversation_favorites::FavoriteChanges, draft_persistence::PersistentDrafts,
+    message_alert_history::MessageAlertHistory, message_delivery::MessageDelivery,
+    message_reactions::MessageReactions, read_progress::ReadProgress, room_history::RoomHistory,
+    room_invitations::RoomInvitations, typing_presence::TypingPresence,
 };
 use crate::{
     WorkspaceStatus,
@@ -31,6 +31,7 @@ pub(super) struct LiveRooms {
     pub(super) member_avatars: Option<Rc<dyn MemberAvatars>>,
     pub(super) persistent_drafts: Option<PersistentDrafts>,
     pub(super) mention_picker: Option<Entity<ComposerMentionPicker>>,
+    pub(super) favorites: FavoriteChanges,
     pub(super) history: RoomHistory,
     pub(super) delivery: MessageDelivery,
     pub(super) attachments: AttachmentDelivery,
@@ -95,6 +96,7 @@ impl LiveRooms {
             member_avatars,
             persistent_drafts: draft_store.map(PersistentDrafts::new),
             mention_picker: None,
+            favorites: FavoriteChanges::default(),
             history: RoomHistory::default(),
             delivery: MessageDelivery::default(),
             attachments: AttachmentDelivery::Idle,
@@ -147,9 +149,9 @@ impl WorkspaceScreen {
         self.live_rooms.is_none() || self.current_live_rooms(cx).is_some()
     }
 
-    fn update_dock_badge(&self, cx: &App) {
+    pub(super) fn update_dock_badge(&self, cx: &App) {
         if let Some(connection) = &self.connection {
-            connection.read(cx).update_dock_badge(|| {
+            connection.read(cx).update_dock_badge(cx, || {
                 self.current_live_rooms(cx).is_some()
                     && self
                         .workspace
@@ -212,6 +214,7 @@ impl WorkspaceScreen {
         live.sync_status = None;
         live.message_alerts = MessageAlertHistory::default();
         live.history.clear();
+        live.favorites = FavoriteChanges::default();
         live.delivery = MessageDelivery::default();
         live.clear_attachment_transfers();
         live.read_progress = ReadProgress::Idle;
@@ -223,6 +226,8 @@ impl WorkspaceScreen {
         self.workspace.replace_rooms(Vec::new());
         self.new_message = None;
         self.conversation_view = Default::default();
+        self.conversation_pins = Default::default();
+        self.shared_items = Default::default();
         self.composer_reply_to = None;
         self.drafts = ConversationDrafts::default();
         if let Some(resume) = resume {
@@ -362,6 +367,8 @@ impl WorkspaceScreen {
         }
         let RoomSyncBatch {
             directory,
+            pin_updates,
+            favorite_updates,
             timelines,
             read_updates,
             typing_updates,
@@ -377,6 +384,7 @@ impl WorkspaceScreen {
             self.space_navigation.reconcile(directory.spaces);
             if let Some(room_id) = removed_selection {
                 self.conversation_view = Default::default();
+                self.conversation_pins = Default::default();
                 live.history.clear();
                 live.mention_picker = None;
                 live.clear_attachment_transfers();
@@ -398,6 +406,12 @@ impl WorkspaceScreen {
                     .update(cx, |state, cx| state.set_placeholder(prompt, window, cx));
             }
             changed = true;
+        }
+        let pins_changed = self.workspace.update_room_pins(pin_updates);
+        changed |= pins_changed;
+        if directory_changed || !favorite_updates.is_empty() {
+            changed |= self.workspace.update_room_favorites(favorite_updates);
+            changed |= live.favorites.reconcile(self.workspace.rooms());
         }
         let unread_changed = self.workspace.update_room_read_states(read_updates);
         changed |= unread_changed;
@@ -444,8 +458,9 @@ impl WorkspaceScreen {
             let connection = connection.read(cx);
             let notification_has_sound = call_has_sound
                 || alerts.notification.is_some_and(|alert| {
-                    connection
-                        .show_message_alert(account, alert.kind, || alert.preview_from(&timelines))
+                    connection.show_message_alert(account, alert.kind, cx, || {
+                        alert.preview_from(&timelines)
+                    })
                 });
             // A batch makes at most one sound. Call and off-screen alerts take
             // precedence over feedback in the open conversation.
@@ -464,6 +479,16 @@ impl WorkspaceScreen {
         {
             changed |= live.typing.update_peers(update, account, window, cx);
         }
+        let pin_messages_changed = self.conversation_view
+            == crate::design::components::ConversationView::Pins
+            && self.workspace.selected_room().is_some_and(|room| {
+                timelines.iter().any(|update| {
+                    update.room_id == room.id
+                        && (!update.timeline.edits.is_empty()
+                            || !update.timeline.redactions.is_empty())
+                })
+            });
+        changed |= pin_messages_changed;
         if let Some(room) = self.workspace.selected_room()
             && let Some(update) = timelines
                 .into_iter()
@@ -480,6 +505,9 @@ impl WorkspaceScreen {
                 self.scroll_to_message(last);
             }
             changed = true;
+        }
+        if directory_changed || pins_changed || pin_messages_changed {
+            self.refresh_pinned_messages(cx);
         }
         if changed {
             cx.notify();

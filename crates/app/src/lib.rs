@@ -6,6 +6,7 @@ mod component_gallery;
 mod conversation_avatars;
 mod demo;
 mod design;
+mod focus_mode;
 mod homeserver_connection_state;
 mod local_file_picker;
 mod narrow_navigation;

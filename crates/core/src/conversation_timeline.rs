@@ -20,6 +20,23 @@ impl ConversationTimeline {
         &self.messages
     }
 
+    pub fn is_event_redacted(&self, event_id: &str) -> bool {
+        self.redacted_events.contains(event_id)
+    }
+
+    /// Apply changes observed while this message was outside the loaded timeline.
+    pub fn reconcile_unloaded_message(&self, mut message: Message) -> Message {
+        let redacted = self.is_event_redacted(&message.id);
+        let edits = self
+            .pending_edits
+            .get(&message.id)
+            .into_iter()
+            .flatten()
+            .cloned();
+        apply_message_state(&mut message, redacted, edits);
+        message
+    }
+
     pub fn has_unavailable_encrypted_events(&self) -> bool {
         self.has_unavailable_encrypted_events
     }
@@ -224,15 +241,29 @@ impl ConversationTimeline {
             });
         }
         for message in &mut messages {
-            if self.redacted_events.contains(&message.id) {
-                message.redact();
-            } else if let Some(edits) = self.pending_edits.remove(&message.id) {
-                for edit in edits {
-                    message.apply_edit(edit);
-                }
-            }
+            let redacted = self.is_event_redacted(&message.id);
+            let edits = if redacted {
+                None
+            } else {
+                self.pending_edits.remove(&message.id)
+            };
+            apply_message_state(message, redacted, edits.into_iter().flatten());
         }
         (messages, changed)
+    }
+}
+
+fn apply_message_state(
+    message: &mut Message,
+    redacted: bool,
+    edits: impl Iterator<Item = MessageEdit>,
+) {
+    if redacted {
+        message.redact();
+    } else {
+        for edit in edits {
+            message.apply_edit(edit);
+        }
     }
 }
 

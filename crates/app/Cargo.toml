@@ -11,6 +11,7 @@ chrono = { version = "=0.4.45", default-features = false, features = ["clock", "
 gpui-kit = { workspace = true, features = ["syntect"] }
 image = { version = "=0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 matrix-workspace-core.workspace = true
+web-time = "=1.1.0"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 directories.workspace = true
