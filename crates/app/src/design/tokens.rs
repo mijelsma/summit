@@ -167,6 +167,8 @@ pub mod dimension {
     pub(crate) const PREFERENCES_HEIGHT: f32 = 616.;
     pub(crate) const PREFERENCES_NAV_ROW: f32 = 30.;
     pub(crate) const PREFERENCES_NAV_ICON: f32 = 16.;
+    pub(crate) const PREFERENCES_NAV_CHOICE_WIDTH: f32 = 200.;
+    pub(crate) const PREFERENCES_NAV_PREVIEW_HEIGHT: f32 = 66.;
     pub(crate) const THEME_SWATCH: f32 = 28.;
     pub(crate) const THEME_PRESET_WIDTH: f32 = 132.;
     pub(crate) const PREFERENCES_SELECT_WIDTH: f32 = 284.;

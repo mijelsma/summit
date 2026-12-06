@@ -1,5 +1,5 @@
 use gpui_kit::{
-    App, Context, Div, Entity, IntoElement, Render, Role, TestSupportExt as _, Window,
+    App, Context, Div, Entity, FontWeight, IntoElement, Render, Role, TestSupportExt as _, Window,
     assets::IconName,
     component::{
         Disableable as _, Icon, Sizable as _,
@@ -11,7 +11,7 @@ use gpui_kit::{
     prelude::*,
     px, rgb,
 };
-use matrix_workspace_core::SidebarDestination;
+use matrix_workspace_core::{NavigationPreferences, SidebarDestination};
 
 use crate::{
     design::{
@@ -19,7 +19,7 @@ use crate::{
             destination_label_icon,
             preference_form::{heading, hint, section},
         },
-        tokens::{color::Palette, dimension, radius, space},
+        tokens::{color::Palette, dimension, radius, space, typography},
     },
     navigation_settings::NavigationSettings,
 };
@@ -73,35 +73,12 @@ pub(super) fn navigation(settings: &Entity<NavigationSettings>, palette: Palette
                 ),
         )
         .child(
-            section("Navigation tab appearance").children(
-                [
-                    ("nav-icons-text", "Icons & text", false),
-                    ("nav-icons-only", "Icons only", true),
-                ]
-                .map(|(id, label, icons_only)| {
-                    let settings = settings.clone();
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(space::XS))
-                        .child(
-                            Radio::new(id)
-                                .small()
-                                .label(label)
-                                .checked(preferences.icons_only == icons_only)
-                                .disabled(!editable)
-                                .on_click(move |_, _, cx| {
-                                    settings.update(cx, |settings, cx| {
-                                        settings.change(|prefs| prefs.icons_only = icons_only, cx)
-                                    });
-                                }),
-                        )
-                        .children(icons_only.then(|| {
-                            hint("Hide tab labels and numerical workspace badges.", palette)
-                                .pl(px(space::XL))
-                        }))
-                }),
-            ),
+            section("Navigation tab appearance").child(appearance_choices(
+                settings,
+                preferences,
+                editable,
+                palette,
+            )),
         )
         .children(state.save_failed.then(|| {
             div()
@@ -123,6 +100,108 @@ pub(super) fn navigation(settings: &Entity<NavigationSettings>, palette: Palette
                         }),
                 )
         }))
+}
+
+fn appearance_choices(
+    settings: &Entity<NavigationSettings>,
+    preferences: NavigationPreferences,
+    editable: bool,
+    palette: Palette,
+) -> Div {
+    div().flex().flex_wrap().gap(px(space::SM)).children(
+        [
+            ("nav-icons-text", "Icons & text", false),
+            ("nav-icons-only", "Icons only", true),
+        ]
+        .map(|(id, label, icons_only)| {
+            let selected = preferences.icons_only == icons_only;
+            let settings = settings.clone();
+            Radio::new(id)
+                .small()
+                .accessibility_label(label)
+                .checked(selected)
+                .disabled(!editable)
+                .flex_1()
+                .flex_basis(px(dimension::PREFERENCES_NAV_CHOICE_WIDTH))
+                .min_w_0()
+                .p(px(space::MD))
+                .rounded(px(radius::MD))
+                .border_1()
+                .border_color(rgb(if selected {
+                    palette.accent
+                } else {
+                    palette.border_strong
+                }))
+                .bg(rgb(if selected {
+                    palette.accent_soft
+                } else {
+                    palette.surface
+                }))
+                .when(editable && !selected, |card| {
+                    card.hover(|style| style.bg(rgb(palette.surface_hover)))
+                })
+                .focus_visible(|style| style.border_color(rgb(palette.nav_active_focus)))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
+                .child(navigation_preview(preferences, icons_only, palette))
+                .children(
+                    icons_only.then(|| hint("Hide tab labels and numerical badges.", palette)),
+                )
+                .on_change(move |_, _, cx| {
+                    settings.update(cx, |settings, cx| {
+                        settings.change(|prefs| prefs.icons_only = icons_only, cx)
+                    });
+                })
+        }),
+    )
+}
+
+fn navigation_preview(
+    preferences: NavigationPreferences,
+    icons_only: bool,
+    palette: Palette,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(space::SM))
+        .min_h(px(dimension::PREFERENCES_NAV_PREVIEW_HEIGHT))
+        .px(px(space::XS))
+        .mt(px(space::XS))
+        .rounded(px(radius::SM))
+        .bg(rgb(palette.nav_rail))
+        .text_color(rgb(palette.nav_text))
+        .children(
+            preferences
+                .order()
+                .into_iter()
+                .filter(|destination| preferences.shows(*destination))
+                .map(|destination| {
+                    let (label, icon) = destination_label_icon(destination);
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(space::XS))
+                        .child(
+                            div()
+                                .size(px(dimension::WORKSPACE_TOP_BAR_ACTION))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(radius::SM))
+                                .when(destination == SidebarDestination::Home, |mark| {
+                                    mark.bg(rgb(palette.nav_active))
+                                        .text_color(rgb(palette.nav_active_text))
+                                })
+                                .child(Icon::new(icon).size(px(dimension::PREFERENCES_NAV_ICON))),
+                        )
+                        .children(
+                            (!icons_only)
+                                .then(|| div().text_size(px(typography::SECTION)).child(label)),
+                        )
+                }),
+        )
 }
 
 fn tab_row(

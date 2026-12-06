@@ -1027,6 +1027,7 @@ fn navigation_preferences_reorder_hide_and_restore_the_workspace_tabs(cx: &mut T
         )
     };
     let window = open(cx);
+    cx.simulate_window_resize(window, size(px(980.), px(760.)));
     cx.run_until_parked();
     let labelled_height = cx
         .update_window(window, |_, window, cx| {
@@ -1047,6 +1048,13 @@ fn navigation_preferences_reorder_hide_and_restore_the_workspace_tabs(cx: &mut T
                 Some(true)
             );
             assert_eq!(window.find("nav-files").disabled(), Some(true));
+            let labeled_choice = window.find("nav-icons-text");
+            let compact_choice = window.find("nav-icons-only");
+            assert_eq!(labeled_choice.label(), Some("Icons & text"));
+            assert_eq!(labeled_choice.checked(), Some(true));
+            assert_eq!(compact_choice.checked(), Some(false));
+            assert_eq!(labeled_choice.bounds().top(), compact_choice.bounds().top());
+            assert!(labeled_choice.bounds().right() <= compact_choice.bounds().left());
             let from = window.find("navigation-drag-activity").bounds().center();
             let to = window.find("navigation-tab-home").bounds().center();
             window.drag(from, to, cx);
@@ -1097,6 +1105,7 @@ fn navigation_preferences_reorder_hide_and_restore_the_workspace_tabs(cx: &mut T
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("nav-icons-only").checked(), Some(true));
+        assert_eq!(window.find("nav-icons-text").checked(), Some(false));
         window.click("close", cx);
         window.render_frame(cx);
         assert!(window.try_find("rail-dms").is_none());
@@ -1127,6 +1136,15 @@ fn navigation_preferences_reorder_hide_and_restore_the_workspace_tabs(cx: &mut T
         let last = window.find("navigation-down-home").bounds();
         assert!(last.right() <= px(620.));
         assert_eq!(window.find("nav-icons-only").checked(), Some(true));
+    })
+    .unwrap();
+    cx.simulate_window_resize(reopened, size(px(360.), px(760.)));
+    cx.update_window(reopened, |_, window, cx| {
+        window.render_frame(cx);
+        let labeled_choice = window.find("nav-icons-text").bounds();
+        let compact_choice = window.find("nav-icons-only").bounds();
+        assert!(labeled_choice.bottom() <= compact_choice.top());
+        assert!(compact_choice.right() <= px(360.));
     })
     .unwrap();
 }
