@@ -21,10 +21,12 @@ use matrix_workspace_core::{
 use self::checkboxes::{MUTE_SOUNDS, SHOW_PREVIEW, dock_checkboxes};
 use super::{LOCAL_ALERTS_UNAVAILABLE, MessageAlertChangeFailure, WorkspaceConnection};
 use crate::design::{
-    components::preference_form::{heading, hint, select_button, unavailable_checkbox},
+    components::preference_form::{
+        heading, hint, select_button, select_width, unavailable_checkbox,
+    },
     tokens::{
         color::{self, Palette},
-        dimension, radius, space,
+        dimension, radius, space, typography,
     },
 };
 
@@ -394,60 +396,74 @@ impl AlertSelector {
             .iter()
             .find(|choice| Some(choice.change) == saved)
             .map_or(self.placeholder, |choice| choice.label);
-        let button = select_button(self.id, value, palette)
-            .accessibility_label(format!("{}: {value}", self.title))
-            .when_some(self.icon, |button, icon| button.icon(icon));
+        let button = select_button(self.id, value, self.icon, palette)
+            .accessibility_label(format!("{}: {value}", self.title));
         let Some((connection, account)) = editor else {
             return button.disabled(true).into_any_element();
         };
         let connection = connection.clone();
         let account = account.clone();
         button
-            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, window, _| {
-                let width = (window.viewport_size().width - px(space::XL + space::LG))
-                    .clamp(px(1.), px(dimension::PREFERENCES_SELECT_WIDTH));
+            .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, window, cx| {
+                // On compact windows the dialog clamps to the theme's edge margins.
+                let margins = (cx.theme().spacing_tokens().lg * 2.).max(px(space::XL));
+                let page_gutters = px(2. * dimension::PREFERENCES_HEADER_GUTTER + space::MD + 2.);
+                let width = (window.viewport_size().width - margins - page_gutters)
+                    .clamp(px(1.), select_width(self.icon));
                 self.choices.iter().fold(
                     menu.accessibility_label(self.title)
                         .min_w(width)
                         .max_w(width)
-                        .check_side(Side::Right),
-                    |menu, choice| {
-                        let item = if let Some(detail) = choice.detail {
-                            PopupMenuItem::element(move |_, _| {
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .py(px(space::XS))
-                                    .child(choice.label)
-                                    .child(
-                                        div()
-                                            .text_size(px(crate::design::tokens::typography::META))
-                                            .child(detail),
-                                    )
-                            })
-                            .accessibility_label(choice.label)
+                        .check_side(if self.icon.is_some() {
+                            Side::Left
                         } else {
-                            PopupMenuItem::new(choice.label)
-                        };
+                            Side::Right
+                        }),
+                    |menu, choice| {
+                        let item = self.icon.map_or_else(
+                            || PopupMenuItem::new(choice.label),
+                            |icon| {
+                                PopupMenuItem::element(move |_, _| {
+                                    div()
+                                        .flex()
+                                        .min_w_0()
+                                        .items_start()
+                                        .gap(px(space::SM))
+                                        .py(px(space::XS))
+                                        .child(
+                                            Icon::new(icon)
+                                                .size(px(dimension::PREFERENCES_SELECT_ICON))
+                                                .flex_shrink_0(),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .min_w_0()
+                                                .text_size(px(typography::BODY))
+                                                .child(choice.label)
+                                                .children(choice.detail.map(|detail| {
+                                                    div()
+                                                        .text_size(px(typography::META))
+                                                        .child(detail)
+                                                })),
+                                        )
+                                })
+                                .accessibility_label(choice.label)
+                            },
+                        );
                         let connection = connection.clone();
                         let account = account.clone();
-                        menu.item(
-                            item.when_some(self.icon, |item, icon| item.icon(Icon::new(icon)))
-                                .checked(Some(choice.change) == saved)
-                                .on_click(move |_, _, cx| {
-                                    connection.update(cx, |state, cx| {
-                                        let current =
-                                            state.message_alert_preferences().map(self.get);
-                                        if current == saved && current != Some(choice.change) {
-                                            state.change_message_alerts(
-                                                &account,
-                                                choice.change,
-                                                cx,
-                                            );
-                                        }
-                                    });
-                                }),
-                        )
+                        menu.item(item.checked(Some(choice.change) == saved).on_click(
+                            move |_, _, cx| {
+                                connection.update(cx, |state, cx| {
+                                    let current = state.message_alert_preferences().map(self.get);
+                                    if current == saved && current != Some(choice.change) {
+                                        state.change_message_alerts(&account, choice.change, cx);
+                                    }
+                                });
+                            },
+                        ))
                     },
                 )
             })

@@ -18,6 +18,7 @@ pub mod color {
         pub surface_hover: u32,
         pub border: u32,
         pub border_strong: u32,
+        pub control_border: u32,
         pub text: u32,
         pub text_muted: u32,
         pub accent: u32,
@@ -55,6 +56,7 @@ pub mod color {
         surface_hover: 0xf4f1f5,
         border: 0xe7e3e8,
         border_strong: 0xc9c3cb,
+        control_border: 0x827c85,
         text: 0x1d1c1d,
         text_muted: 0x6f6871,
         accent: 0x5b4ab3,
@@ -92,6 +94,7 @@ pub mod color {
         surface_hover: 0x2b2e33,
         border: 0x35383d,
         border_strong: 0x565960,
+        control_border: 0x777a81,
         text: 0xe8e8e8,
         text_muted: 0xababad,
         accent: 0xa89cf0,
@@ -167,6 +170,8 @@ pub mod dimension {
     pub(crate) const THEME_SWATCH: f32 = 28.;
     pub(crate) const THEME_PRESET_WIDTH: f32 = 132.;
     pub(crate) const PREFERENCES_SELECT_WIDTH: f32 = 284.;
+    pub(crate) const PREFERENCES_ICON_SELECT_WIDTH: f32 = 300.;
+    pub(crate) const PREFERENCES_SELECT_ICON: f32 = 18.;
     pub(crate) const WORKING_DAY_LABEL_WIDTH: f32 = 106.;
     pub(crate) const WORKING_DAYS_WIDTH: f32 = 152.;
     pub(crate) const WORKING_TIME_WIDTH: f32 = 124.;

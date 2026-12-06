@@ -960,6 +960,58 @@ impl matrix_workspace_core::NavigationPreferenceStore for FixtureNavigationPrefe
 }
 
 #[gpui_kit::test]
+fn notification_scope_menu_matches_the_field_and_fits_compact_preferences(cx: &mut TestAppContext) {
+    use matrix_workspace_core::MessageAlertScope;
+
+    let backend = Rc::new(FixtureMessageAlerts::new(MessageAlertPermission::Granted));
+    let rooms =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let window = open_restored_workspace_with_services(cx, rooms, |services| {
+        services.with_message_alerts(backend.clone())
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-notifications", cx);
+        window.render_frame(cx);
+        let field = window.find("notify-default").bounds();
+        assert_eq!(field.size.width, px(300.));
+        assert_eq!(field.size.height, px(36.));
+    })
+    .unwrap();
+    cx.simulate_window_resize(window, size(px(360.), px(760.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let field = window.find("notify-default").bounds();
+        assert!(field.size.width < px(300.));
+        window.click("notify-default", cx);
+        window.render_frame(cx);
+        let menu = window.find("popup-menu").bounds();
+        assert!(
+            (menu.size.width - field.size.width).abs() <= px(2.),
+            "field {field:?}, menu {menu:?}"
+        );
+        assert!(menu.left() >= px(0.) && menu.right() <= px(360.));
+        let current = window.within("popup-menu").find_by_label("Everything");
+        assert_eq!(current.checked(), Some(true));
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        backend
+            .read_preferences(&authenticated_account())
+            .unwrap()
+            .scope,
+        MessageAlertScope::MentionsAndDirectMessages
+    );
+}
+
+#[gpui_kit::test]
 fn navigation_preferences_reorder_hide_and_restore_the_workspace_tabs(cx: &mut TestAppContext) {
     use matrix_workspace_core::SidebarDestination::{Activity, DirectMessages, Home};
 

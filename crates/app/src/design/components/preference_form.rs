@@ -1,6 +1,9 @@
 use gpui_kit::{
-    Div, FontWeight, SharedString,
-    component::{Disableable as _, Sizable as _, button::Button, checkbox::Checkbox, radio::Radio},
+    Div, FontWeight, Pixels, SharedString,
+    assets::IconName,
+    component::{
+        Disableable as _, Icon, Sizable as _, button::Button, checkbox::Checkbox, radio::Radio,
+    },
     div,
     prelude::*,
     px, relative, rgb,
@@ -77,12 +80,11 @@ pub(crate) fn radio_choices(
         }))
 }
 
-fn field_button(id: &'static str, label: impl Into<SharedString>, palette: Palette) -> Button {
+fn field_button(id: &'static str, palette: Palette) -> Button {
     Button::new(id)
         .outline()
         .compact()
         .self_start()
-        .label(label)
         .border_color(rgb(palette.border))
 }
 
@@ -91,7 +93,8 @@ pub(crate) fn unavailable_button(
     label: impl Into<SharedString>,
     palette: Palette,
 ) -> Button {
-    field_button(id, label, palette)
+    field_button(id, palette)
+        .label(label)
         .text_color(rgb(palette.text_muted))
         .disabled(true)
 }
@@ -101,7 +104,7 @@ pub(crate) fn unavailable_select(
     label: impl Into<SharedString>,
     palette: Palette,
 ) -> Button {
-    select_button(id, label, palette)
+    select_button(id, label, None, palette)
         .text_color(rgb(palette.text_muted))
         .disabled(true)
 }
@@ -109,13 +112,49 @@ pub(crate) fn unavailable_select(
 pub(crate) fn select_button(
     id: &'static str,
     label: impl Into<SharedString>,
+    icon: Option<IconName>,
     palette: Palette,
 ) -> Button {
-    field_button(id, label, palette)
+    let label = label.into();
+    let button = field_button(id, palette)
         .w_full()
-        .max_w(px(dimension::PREFERENCES_SELECT_WIDTH))
+        .max_w(select_width(icon))
         .h(px(dimension::PREFERENCES_FIELD_HEIGHT))
-        .dropdown_caret(true)
+        .dropdown_caret(true);
+    if let Some(icon) = icon {
+        button
+            .rounded(px(radius::MD))
+            .px(px(space::MD))
+            .pr(px(space::LG))
+            .bg(rgb(palette.surface))
+            .border_color(rgb(palette.control_border))
+            .accessibility_label(label.clone())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::MD))
+                    .text_size(px(typography::BODY))
+                    .child(
+                        Icon::new(icon)
+                            .size(px(dimension::PREFERENCES_SELECT_ICON))
+                            .flex_shrink_0(),
+                    )
+                    .child(div().min_w_0().truncate().child(label)),
+            )
+    } else {
+        button.label(label)
+    }
+}
+
+pub(crate) fn select_width(icon: Option<IconName>) -> Pixels {
+    px(if icon.is_some() {
+        dimension::PREFERENCES_ICON_SELECT_WIDTH
+    } else {
+        dimension::PREFERENCES_SELECT_WIDTH
+    })
 }
 
 pub(crate) fn inactive_field(label: impl Into<SharedString>, palette: Palette) -> Div {
