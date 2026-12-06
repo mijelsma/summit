@@ -157,6 +157,7 @@ pub mod dimension {
     pub(crate) const READ_STATUS_HEIGHT: f32 = 34.;
     pub const WORKSPACE_RAIL: f32 = 64.;
     pub(crate) const WORKSPACE_MARK: f32 = 42.;
+    pub(crate) const WORKSPACE_UNREAD_BADGE: f32 = 17.;
     pub(crate) const WORKSPACE_PICKER_WIDTH: f32 = 304.;
     pub(crate) const WORKSPACE_SEARCH_MAX_WIDTH: f32 = 560.;
     pub(crate) const WORKSPACE_TOP_BAR: f32 = 42.;

@@ -6,6 +6,7 @@ mod composer;
 mod composer_format;
 mod composer_toolbar;
 mod conversation_view;
+mod count_badge;
 mod emoji_choices;
 mod homeserver_connection;
 mod image_thumbnail;
@@ -40,6 +41,7 @@ pub use account_session_panel::{
 pub(crate) use avatar::{AvatarStyle, avatar};
 pub(crate) use composer::{ComposerDelivery, ComposerSubmission, composer};
 pub(crate) use conversation_view::{ConversationView, conversation_details};
+pub(crate) use count_badge::count_badge;
 pub(crate) use emoji_choices::{QUICK_REACTIONS, emoji_button, emoji_choices, emoji_trigger};
 pub use homeserver_connection::homeserver_connection;
 pub(crate) use image_thumbnail::{ImageThumbnailContent, image_thumbnail_frame};

@@ -7,10 +7,16 @@ use gpui_kit::{
     px,
 };
 
-use crate::design::components::preference_form::{
-    checks, description, divider, heading, icon_checkbox, radios, section, unavailable_checkbox,
+use crate::design::{
+    components::{
+        count_badge,
+        preference_form::{
+            check, checks, description, divider, heading, hint, icon_checkbox, radio_choice,
+            radio_choices, section, unavailable_checkbox,
+        },
+    },
+    tokens::{color::Palette, dimension, space},
 };
-use crate::design::tokens::{color::Palette, space};
 
 pub(super) fn availability(working_hours: AnyElement, palette: Palette) -> Div {
     div()
@@ -117,40 +123,84 @@ pub(super) fn home(palette: Palette) -> Div {
             ),
         )
         .child(divider(palette))
-        .child(section("Filter conversations by").child(radios(&[
-            ("home-filter-active", "Active in the last 30 days"),
-            ("home-filter-unread", "Unread messages"),
-            ("home-filter-mentions", "Mentions"),
-            ("home-filter-all", "All conversations"),
-        ])))
+        .child(
+            section("Filter conversations by")
+                .pb(px(space::SM))
+                .children([
+                    radio_choice("home-filter-active", "Active only", true).child(hint(
+                        "Conversations with new messages in the last 30 days",
+                        palette,
+                    )),
+                    radio_choice("home-filter-unread", "Unread messages", false),
+                    radio_choice("home-filter-mentions", "Mentions", false),
+                    radio_choice("home-filter-all", "All", false),
+                ]),
+        )
         .child(divider(palette))
-        .child(section("Sort conversations by").child(radios(&[
-            ("home-sort-name", "A–Z"),
-            ("home-sort-recent", "Most recent"),
-            (
-                "home-sort-mixed",
-                "Channels alphabetically and DMs by recent activity",
-            ),
-        ])))
+        .child(
+            section("Sort conversations by")
+                .pb(px(space::SM))
+                .child(radio_choices(
+                    &[
+                        ("home-sort-name", "A–Z"),
+                        ("home-sort-recent", "Most recent"),
+                        (
+                            "home-sort-mixed",
+                            "Channels alphabetically and DMs by recent activity",
+                        ),
+                    ],
+                    Some("home-sort-name"),
+                )),
+        )
         .child(divider(palette))
-        .child(section("Sidebar organization").child(checks(&[
-            ("home-dm-photos", "Show profile photos next to DMs"),
-            (
-                "home-private-channels",
-                "Separate private channels from public ones",
-            ),
-            (
-                "home-separate-dms",
-                "Separate direct messages and apps from channels",
-            ),
-            (
-                "home-mentions-first",
-                "Move conversations with unread mentions to the top",
-            ),
-            (
-                "home-external-conversations",
-                "Group conversations that include external participants",
-            ),
-            ("home-hide-muted", "Hide muted channels"),
-        ])))
+        .child(sidebar_organization(palette))
+}
+
+fn sidebar_organization(palette: Palette) -> Div {
+    const MENTIONS: &str = "Move conversations with unread mentions";
+    const ORDER: &str = "to the top of each section";
+
+    section("Sidebar organization")
+        .children(
+            [
+                ("home-dm-photos", "Show profile photos next to DMs", true),
+                (
+                    "home-private-channels",
+                    "Separate private channels from public ones",
+                    false,
+                ),
+                (
+                    "home-separate-dms",
+                    "Separate direct messages and apps from channels",
+                    false,
+                ),
+            ]
+            .map(|(id, label, checked)| check(id, label, checked)),
+        )
+        .child(
+            unavailable_checkbox("home-mentions-first")
+                .checked(true)
+                .accessibility_label(format!("{MENTIONS} {ORDER}"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x(px(space::XS))
+                        .child(div().min_w_0().child(MENTIONS))
+                        .child(count_badge(
+                            1,
+                            px(dimension::WORKSPACE_UNREAD_BADGE),
+                            palette.danger_soft,
+                            palette.danger,
+                        ))
+                        .child(ORDER),
+                ),
+        )
+        .child(check(
+            "home-external-conversations",
+            "Group conversations that include external participants",
+            true,
+        ))
+        .child(check("home-hide-muted", "Hide muted channels", true))
 }

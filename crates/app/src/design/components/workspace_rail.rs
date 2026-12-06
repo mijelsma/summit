@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use gpui_kit::{AnyElement, IntoElement, RenderImage, div, prelude::*, px, rgb};
 
-use super::{AvatarStyle, SidebarNavigation, avatar};
-use crate::design::tokens::{color::Palette, dimension, space, typography};
+use super::{AvatarStyle, SidebarNavigation, avatar, count_badge};
+use crate::design::tokens::{color::Palette, dimension, space};
 
 pub(crate) fn workspace_rail(
     palette: Palette,
@@ -47,21 +47,15 @@ pub(crate) fn workspace_mark(
         ))
         .when(unread_count > 0, |mark| {
             mark.child(
-                div()
-                    .absolute()
-                    .top(px(-3.))
-                    .right(px(-3.))
-                    .min_w(px(17.))
-                    .h(px(17.))
-                    .px(px(space::XS))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(rgb(palette.danger_soft))
-                    .text_color(rgb(palette.danger))
-                    .text_size(px(typography::SECTION))
-                    .child(unread_count.to_string()),
+                count_badge(
+                    unread_count,
+                    px(dimension::WORKSPACE_UNREAD_BADGE),
+                    palette.danger_soft,
+                    palette.danger,
+                )
+                .absolute()
+                .top(px(-3.))
+                .right(px(-3.)),
             )
         })
 }

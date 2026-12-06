@@ -310,7 +310,26 @@ fn preferences_keep_navigation_visible_while_the_page_scrolls(cx: &mut TestAppCo
         window.render_frame(cx);
         assert_eq!(window.find("preferences-navigation").bounds(), nav);
         assert!(window.find("home-hide-muted").visible());
-        assert_eq!(window.find("home-hide-muted").disabled(), Some(true));
+        for (id, checked) in [
+            ("home-filter-active", true),
+            ("home-filter-all", false),
+            ("home-sort-name", true),
+            ("home-sort-recent", false),
+            ("home-dm-photos", true),
+            ("home-private-channels", false),
+            ("home-separate-dms", false),
+            ("home-mentions-first", true),
+            ("home-external-conversations", true),
+            ("home-hide-muted", true),
+        ] {
+            let option = window.find(id);
+            assert_eq!(option.checked(), Some(checked));
+            assert_eq!(option.disabled(), Some(true));
+        }
+        assert_eq!(
+            window.find("home-mentions-first").label(),
+            Some("Move conversations with unread mentions to the top of each section"),
+        );
         window.click("preferences-category-language-and-region", cx);
         window.render_frame(cx);
         assert!(window.try_find("home-hide-muted").is_none());

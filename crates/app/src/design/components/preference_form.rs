@@ -83,17 +83,20 @@ pub(crate) fn radio_choices(
     choices: &[(&'static str, &'static str)],
     current: Option<&str>,
 ) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(space::SM))
-        .children(choices.iter().copied().map(|(id, label)| {
-            Radio::new(id)
-                .small()
-                .label(label)
-                .checked(current == Some(id))
-                .disabled(true)
-        }))
+    div().flex().flex_col().gap(px(space::SM)).children(
+        choices
+            .iter()
+            .copied()
+            .map(|(id, label)| radio_choice(id, label, current == Some(id))),
+    )
+}
+
+pub(crate) fn radio_choice(id: &'static str, label: &'static str, checked: bool) -> Radio {
+    Radio::new(id)
+        .small()
+        .label(label)
+        .checked(checked)
+        .disabled(true)
 }
 
 fn field_button(id: impl Into<ElementId>, palette: Palette) -> Button {
