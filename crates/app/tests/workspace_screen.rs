@@ -64,6 +64,9 @@ use matrix_workspace_core::{
 #[path = "workspace_screen/favorites.rs"]
 mod favorites;
 
+#[path = "workspace_screen/shared_items.rs"]
+mod shared_items;
+
 #[path = "workspace_screen/giphy.rs"]
 mod giphy;
 
@@ -1054,6 +1057,9 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
         window.within("message-composer").click(input, cx);
         window.input(draft, cx);
         window.click("conversation-messages-tab", cx);
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("conversation-files-tab").focused(), Some(true));
         window.press("right", cx);
         window.render_frame(cx);
         assert_eq!(
