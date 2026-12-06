@@ -16,9 +16,11 @@ use gpui_kit::{
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlertChange, MessageAlertPermission, MessageAlertPreferences,
     MessageAlertReadError, MessageAlertScheduleField, MessageAlertScope, MessageAlertSound,
+    SummitSound,
 };
 
 use self::checkboxes::{MUTE_SOUNDS, SHOW_PREVIEW, dock_checkboxes};
+use super::sound_preview::{SoundPreview, previewable_sound};
 use super::{
     LOCAL_ALERTS_UNAVAILABLE, MessageAlertChangeFailure, MessageAlerts, WorkspaceConnection,
 };
@@ -135,7 +137,7 @@ impl WorkspaceConnection {
                 })
         });
         let editor = alerts.editor(preferences, connection, &account);
-        let sound = SOUND_SELECTOR.render(preferences, editor, palette);
+        let sound = sound_controls(preferences, editor, alerts.sound_preview.as_ref(), palette);
         let scope = SCOPE_SELECTOR.render(preferences, editor, palette);
         let show_preview = SHOW_PREVIEW.render(preferences, editor);
         let mute_sounds = MUTE_SOUNDS.render(preferences, editor);
@@ -378,6 +380,65 @@ struct AlertChoice {
     detail: Option<&'static str>,
 }
 
+impl AlertChoice {
+    const fn custom_sound(sound: SummitSound) -> Self {
+        Self {
+            change: MessageAlertChange::Sound(MessageAlertSound::Custom(sound)),
+            label: sound.name(),
+            detail: None,
+        }
+    }
+}
+
+fn sound_controls(
+    preferences: Option<MessageAlertPreferences>,
+    editor: Option<(&Entity<WorkspaceConnection>, &AuthenticatedAccount)>,
+    preview: Option<&SoundPreview>,
+    palette: Palette,
+) -> AnyElement {
+    let select = SOUND_SELECTOR.render(preferences, editor, palette);
+    let Some((connection, account, sound)) = editor.and_then(|(connection, account)| {
+        preferences
+            .and_then(previewable_sound)
+            .map(|sound| (connection.clone(), account.clone(), sound))
+    }) else {
+        return select;
+    };
+    let audition = Button::new("preview-notification-sound")
+        .outline()
+        .compact()
+        .label("Play sound")
+        .accessibility_label(format!("Play {}", sound.name()))
+        .disabled(matches!(preview, Some(SoundPreview::Starting { .. })))
+        .on_click(move |_, _, cx| {
+            connection.update(cx, |connection, cx| {
+                connection.preview_message_alert_sound(&account, sound, cx);
+            });
+        });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(space::XS))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(space::SM))
+                .child(select)
+                .child(audition),
+        )
+        .children(matches!(preview, Some(SoundPreview::Failed)).then(|| {
+            const MESSAGE: &str = "Couldn’t play the sound.";
+            hint(MESSAGE, palette)
+                .id("notification-sound-preview-error")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(MESSAGE)
+        }))
+        .into_any_element()
+}
+
 #[derive(Clone, Copy)]
 struct AlertSelector {
     id: &'static str,
@@ -400,6 +461,10 @@ const SOUND_SELECTOR: AlertSelector = AlertSelector {
             label: "System default",
             detail: None,
         },
+        AlertChoice::custom_sound(SummitSound::Signature),
+        AlertChoice::custom_sound(SummitSound::Pebble),
+        AlertChoice::custom_sound(SummitSound::Drift),
+        AlertChoice::custom_sound(SummitSound::Beacon),
         AlertChoice {
             change: MessageAlertChange::Sound(MessageAlertSound::Silent),
             label: "Silent",

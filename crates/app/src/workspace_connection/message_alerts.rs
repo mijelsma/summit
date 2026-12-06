@@ -11,6 +11,9 @@ use matrix_workspace_core::{
 
 use super::WorkspaceConnection;
 mod controls;
+mod sound_preview;
+
+use sound_preview::SoundPreview;
 
 pub(crate) use controls::MessageAlertControls;
 
@@ -44,6 +47,7 @@ pub(super) struct MessageAlerts {
     operation: Option<Task<()>>,
     failure: Option<MessageAlertChangeFailure>,
     example: Option<ExampleAlert>,
+    sound_preview: Option<SoundPreview>,
 }
 
 impl MessageAlerts {
@@ -56,6 +60,7 @@ impl MessageAlerts {
             operation: None,
             failure: None,
             example: None,
+            sound_preview: None,
         }
     }
 
@@ -397,6 +402,7 @@ impl WorkspaceConnection {
         alerts.operation = None;
         alerts.failure = None;
         alerts.example = None;
+        alerts.sound_preview = None;
         self.load_message_alerts(cx);
     }
 
@@ -477,6 +483,12 @@ impl WorkspaceConnection {
             }
             Some(Err(_)) => return false,
         };
+        if matches!(
+            change,
+            MessageAlertChange::Sound(_) | MessageAlertChange::MuteSounds(_)
+        ) {
+            alerts.sound_preview = None;
+        }
         let permission = matches!(change, MessageAlertChange::Enabled(true))
             .then(|| alerts.backend.request_permission());
         let account = account.clone();
@@ -887,7 +899,7 @@ mod tests {
         alerts.account = Some(account.clone());
         let preferences = MessageAlertPreferences {
             enabled: true,
-            sound: MessageAlertSound::SystemDefault,
+            sound: MessageAlertSound::Custom(matrix_workspace_core::SummitSound::Beacon),
             ..Default::default()
         };
         alerts.preferences = Ok(preferences);
@@ -895,7 +907,12 @@ mod tests {
             panic!("a private banner must not request the excerpt")
         });
         assert_eq!(backend.delivered.get(), 1);
-        assert_eq!(backend.sound.get(), Some(MessageAlertSound::SystemDefault));
+        assert_eq!(
+            backend.sound.get(),
+            Some(MessageAlertSound::Custom(
+                matrix_workspace_core::SummitSound::Beacon
+            ))
+        );
         assert!(backend.preview.borrow().is_none());
 
         alerts.preferences = Ok(MessageAlertPreferences {

@@ -1,5 +1,5 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     fs,
     path::{Path, PathBuf},
     rc::Rc,
@@ -12,10 +12,12 @@ use mac_usernotifications::{
 use matrix_workspace_core::{
     AuthenticatedAccount, MessageAlert, MessageAlertBackend, MessageAlertChange,
     MessageAlertFuture, MessageAlertPermission, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, MessageAlertSound, NotificationDock,
+    MessageAlertScheduleField, MessageAlertSound, NotificationDock, SummitSound,
 };
 use matrix_workspace_matrix::account_storage_key;
-use objc2_foundation::NSString;
+use objc2::{AnyThread as _, rc::Retained};
+use objc2_app_kit::NSSound;
+use objc2_foundation::{NSData, NSString};
 use objc2_user_notifications::{
     UNMutableNotificationContent, UNNotificationRequest, UNNotificationSound,
     UNUserNotificationCenter,
@@ -25,6 +27,7 @@ use crate::{
     macos_notification_dock::MacNotificationDock,
     message_alert_preferences,
     native_preference_file::{preferences_directory, write_value},
+    notification_sound_assets::NotificationSoundAsset,
 };
 
 pub(crate) struct MacMessageAlerts {
@@ -32,6 +35,7 @@ pub(crate) struct MacMessageAlerts {
     directory: Option<PathBuf>,
     permission: Rc<Cell<(u64, MessageAlertPermission)>>,
     dock: Option<MacNotificationDock>,
+    sound_preview: RefCell<Option<Retained<NSSound>>>,
 }
 
 impl MacMessageAlerts {
@@ -41,6 +45,7 @@ impl MacMessageAlerts {
             directory: preferences_directory().map(|directory| directory.join("message-alerts")),
             permission: Rc::new(Cell::new((0, MessageAlertPermission::Requestable))),
             dock: MacNotificationDock::new(),
+            sound_preview: RefCell::default(),
         }
     }
 
@@ -163,6 +168,17 @@ impl MessageAlertBackend for MacMessageAlerts {
             .addNotificationRequest_withCompletionHandler(&message_alert_request(alert), None);
     }
 
+    fn play_sound_preview(&self, sound: SummitSound) -> MessageAlertFuture<bool> {
+        if let Some(previous) = self.sound_preview.borrow_mut().take() {
+            previous.stop();
+        }
+        let bytes = NotificationSoundAsset::for_sound(sound).bytes;
+        let sample = NSSound::initWithData(NSSound::alloc(), &NSData::with_bytes(bytes));
+        let started = sample.as_ref().is_some_and(|sample| sample.play());
+        self.sound_preview.replace(sample);
+        Box::pin(async move { started })
+    }
+
     fn show_example(&self, alert: MessageAlert<'static>) -> MessageAlertFuture<bool> {
         let notification = example_notification(alert);
         Box::pin(self.executor.spawn(async move {
@@ -195,13 +211,16 @@ fn with_preference_write(directory: &Path, key: &str, write: impl FnOnce() -> bo
 }
 
 fn example_notification(alert: MessageAlert<'static>) -> Notification {
-    let mut notification = Notification::new()
+    let notification = Notification::new()
         .title(alert.title())
         .message(alert.preview().unwrap_or_default());
-    if alert.sound() == MessageAlertSound::SystemDefault {
-        notification = notification.default_sound();
+    match alert.sound() {
+        MessageAlertSound::Silent => notification,
+        MessageAlertSound::SystemDefault => notification.default_sound(),
+        MessageAlertSound::Custom(sound) => {
+            notification.sound(NotificationSoundAsset::for_sound(sound).filename)
+        }
     }
-    notification
 }
 
 fn message_alert_request(
@@ -210,9 +229,14 @@ fn message_alert_request(
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(alert.title()));
     content.setBody(&NSString::from_str(alert.preview().unwrap_or_default()));
-    if alert.sound() == MessageAlertSound::SystemDefault {
-        content.setSound(Some(&UNNotificationSound::defaultSound()));
-    }
+    let sound = match alert.sound() {
+        MessageAlertSound::Silent => None,
+        MessageAlertSound::SystemDefault => Some(UNNotificationSound::defaultSound()),
+        MessageAlertSound::Custom(sound) => Some(UNNotificationSound::soundNamed(
+            &NSString::from_str(NotificationSoundAsset::for_sound(sound).filename),
+        )),
+    };
+    content.setSound(sound.as_deref());
     UNNotificationRequest::requestWithIdentifier_content_trigger(
         &NSString::from_str("matrix-workspace-message"),
         &content,
@@ -308,6 +332,22 @@ mod tests {
             "Synthetic message"
         );
         assert!(with_preview.content().sound().is_some());
+    }
+
+    #[test]
+    fn original_sounds_are_playable_and_attach_to_native_notifications() {
+        for sound in SummitSound::ALL {
+            let asset = NotificationSoundAsset::for_sound(sound);
+            let preview = NSSound::initWithData(NSSound::alloc(), &NSData::with_bytes(asset.bytes))
+                .expect("AppKit recognizes the bundled sound");
+            assert!((0.2..0.8).contains(&preview.duration()));
+
+            let request = message_alert_request(MessageAlert::NewMessage {
+                sound: MessageAlertSound::Custom(sound),
+                preview: None,
+            });
+            assert!(request.content().sound().is_some());
+        }
     }
 
     #[test]

@@ -7185,6 +7185,8 @@ struct FixtureMessageAlerts {
     requests: Cell<usize>,
     delivered: Cell<usize>,
     reject_next_example: Cell<bool>,
+    previewed_sound: Cell<Option<matrix_workspace_core::SummitSound>>,
+    reject_next_sound: Cell<bool>,
     dock: Option<FixtureNotificationDock>,
     last_delivery: RefCell<
         Option<(
@@ -7304,6 +7306,15 @@ impl MessageAlertBackend for FixtureMessageAlerts {
         )));
     }
 
+    fn play_sound_preview(
+        &self,
+        sound: matrix_workspace_core::SummitSound,
+    ) -> MessageAlertFuture<bool> {
+        self.previewed_sound.set(Some(sound));
+        let started = !self.reject_next_sound.replace(false);
+        Box::pin(async move { started })
+    }
+
     fn show_example(
         &self,
         alert: matrix_workspace_core::MessageAlert<'static>,
@@ -7330,6 +7341,8 @@ impl FixtureMessageAlerts {
             requests: Cell::new(0),
             delivered: Cell::new(0),
             reject_next_example: Cell::new(false),
+            previewed_sound: Cell::new(None),
+            reject_next_sound: Cell::new(false),
             dock: None,
             last_delivery: RefCell::default(),
         }

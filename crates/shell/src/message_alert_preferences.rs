@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use matrix_workspace_core::{
     DockAlertPreferences, InvalidMessageAlertSchedule, MessageAlertChange, MessageAlertPreferences,
     MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField,
-    MessageAlertScope, MessageAlertSound, WorkingDays, WorkingHours, WorkingTimeRange,
+    MessageAlertScope, MessageAlertSound, SummitSound, WorkingDays, WorkingHours, WorkingTimeRange,
 };
 
 const OPT_IN: &str = "";
@@ -83,7 +83,13 @@ pub(crate) fn load(
                 bounce_once: !matches!(read(DOCK_BOUNCE_ONCE), Ok(Some(value)) if value == "false"),
             },
             sound: match read(SOUND) {
-                Ok(Some(value)) if value == "system" => MessageAlertSound::SystemDefault,
+                Ok(Some(value)) => match value.as_str() {
+                    "system" => MessageAlertSound::SystemDefault,
+                    key => SummitSound::ALL
+                        .into_iter()
+                        .find(|sound| sound.preference_key() == key)
+                        .map_or(MessageAlertSound::Silent, MessageAlertSound::Custom),
+                },
                 // Missing settings preserve the legacy platform behavior.
                 Ok(None) if cfg!(target_family = "wasm") => MessageAlertSound::SystemDefault,
                 // Sound settings cannot make otherwise valid preferences unreadable.
@@ -216,6 +222,7 @@ fn record(change: MessageAlertChange) -> (&'static str, String) {
             match sound {
                 MessageAlertSound::Silent => "silent",
                 MessageAlertSound::SystemDefault => "system",
+                MessageAlertSound::Custom(sound) => sound.preference_key(),
             }
             .into(),
         ),
@@ -328,6 +335,17 @@ mod tests {
         assert!(prefs.enabled);
         assert_eq!(records.borrow()[OPT_IN], "enabled");
         assert_eq!(records.borrow()[SCOPE], "mentions-and-dms");
+    }
+
+    #[test]
+    fn original_sounds_round_trip_through_the_existing_sound_record() {
+        for sound in SummitSound::ALL {
+            let sound = MessageAlertSound::Custom(sound);
+            let (key, saved) = record(MessageAlertChange::Sound(sound));
+            assert_eq!(key, SOUND);
+            let prefs = load(|suffix| Ok((suffix == SOUND).then(|| saved.clone()))).unwrap();
+            assert_eq!(prefs.effective_sound(), sound);
+        }
     }
 
     #[test]
