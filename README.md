@@ -67,7 +67,9 @@ after a restart. Accounts with an unavailable photo use initials. **Add
 workspace** opens the sign-in dialog for another account.
 
 Select your avatar to open **Profile and account**, edit your display name or
-profile picture, and manage your Matrix account. Open **Preferences** from your
+profile picture, and manage your Matrix account. **Edit status** lets you change
+availability or set and clear a status message on homeservers that support it.
+Open **Preferences** from your
 avatar, the workspace header, or with Command+, on macOS and Ctrl+, on other
 platforms. **Availability** lets you choose notification days and hours for the
 active account on this device. **Notifications**

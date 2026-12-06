@@ -1222,6 +1222,48 @@ fn isolates_multiline_drafts_and_undo_across_channels(cx: &mut TestAppContext) {
     .expect("each channel should retain only its own draft");
 }
 
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+#[should_panic(expected = "not implemented")]
+fn dragging_the_title_bar_with_preferences_open_reaches_the_window_move(cx: &mut TestAppContext) {
+    // GPUI's headless platform panics on a window move. This checks the
+    // real event route up to the platform call, without moving a native window.
+    cx.update(gpui_kit::init);
+    let handle = open_test_workspace(cx, 1180., demo_presentation(), Rc::default());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.find("preferences-content");
+        let bar = window.find("workspace-top-bar").bounds();
+        let start = point(bar.right() - px(24.), bar.top() + px(18.));
+        window.drag(start, start + point(px(40.), px(20.)), cx);
+    })
+    .unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+fn dragging_inside_preferences_does_not_move_the_window(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let handle = open_test_workspace(cx, 620., demo_presentation(), Rc::default());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        let start = window.find("preferences-content").bounds().center();
+        window.drag(start, start + point(px(20.), px(40.)), cx);
+        window.render_frame(cx);
+        window.find("preferences-content");
+        window.click("close", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("preferences-content").is_none());
+    })
+    .unwrap();
+}
+
 fn open_test_workspace(
     cx: &mut TestAppContext,
     width: f32,
