@@ -397,6 +397,9 @@ fn narrow_channel_list_returns_focus_and_keeps_each_draft(cx: &mut TestAppContex
         assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
         window.press("enter", cx);
         window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.press("down", cx);
+        window.render_frame(cx);
         window.find("focus-mode-panel");
         window.press("escape", cx);
         window.render_frame(cx);
@@ -7636,9 +7639,6 @@ fn focus_mode_uses_the_same_session_across_windows_and_preserves_a_narrow_draft(
     .unwrap();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.find("focus-mode-panel");
-        window.press("escape", cx);
-        window.render_frame(cx);
         assert!(window.try_find("focus-mode-panel").is_none());
         window.find_by_label("Open #review, 4 unread messages");
         window.click("rail-activity", cx);
@@ -7778,7 +7778,8 @@ fn focus_mode_suppresses_alerts_across_accounts_without_changing_their_policy(
     assert_eq!(dock.attention.get(), None);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window.click("focus-turn-off", cx);
+        window.click("workspace-focus-mode", cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
         window.render_frame(cx);
         assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
     })
@@ -7789,8 +7790,6 @@ fn focus_mode_suppresses_alerts_across_accounts_without_changing_their_policy(
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("workspace-focus-mode", cx);
-        window.render_frame(cx);
-        window.press("escape", cx);
         window.render_frame(cx);
         open_account_picker(window, cx);
         window.press("down", cx);
@@ -7836,6 +7835,88 @@ fn focus_mode_suppresses_alerts_across_accounts_without_changing_their_policy(
 }
 
 #[gpui_kit::test]
+fn focus_mode_click_toggles_and_hover_keeps_the_duration_menu_available(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        demo_presentation(),
+        Rc::new(TestAppearanceStore::default()),
+    );
+    let wait = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(700));
+        cx.run_until_parked();
+    };
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-focus-mode", cx);
+    })
+    .unwrap();
+    wait(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Open #product, 4 unread messages");
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.hover("rail-home", cx);
+        window.hover("workspace-focus-mode", cx);
+    })
+    .unwrap();
+    wait(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("focus-mode-panel");
+        assert_eq!(window.find("workspace-focus-mode").focused(), Some(true));
+        window.hover("focus-duration", cx);
+    })
+    .unwrap();
+    wait(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("focus-duration", cx);
+        window.render_frame(cx);
+        let option = window
+            .find_by_label("2 hours")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.hover(option, cx);
+    })
+    .unwrap();
+    wait(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("focus-mode-panel");
+        let option = window
+            .find_by_label("2 hours")
+            .path()
+            .last()
+            .unwrap()
+            .clone();
+        window.click(option, cx);
+        window.render_frame(cx);
+        window.click("workspace-focus-mode", cx);
+    })
+    .unwrap();
+    wait(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Open #product");
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.hover("rail-home", cx);
+        window.hover("workspace-focus-mode", cx);
+    })
+    .unwrap();
+    wait(cx);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn focus_mode_duration_replaces_the_timer_and_expires_in_a_compact_window(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     cx.update(|cx| cx.set_reduce_motion(true));
@@ -7855,6 +7936,9 @@ fn focus_mode_duration_replaces_the_timer_and_expires_in_a_compact_window(cx: &m
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("workspace-focus-mode", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.press("down", cx);
         window.render_frame(cx);
         assert_eq!(
             window.find("focus-duration").label(),
@@ -7894,6 +7978,9 @@ fn focus_mode_duration_replaces_the_timer_and_expires_in_a_compact_window(cx: &m
         window.render_frame(cx);
         assert!(window.try_find("focus-mode-panel").is_none());
         window.click("workspace-focus-mode", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("focus-mode-panel").is_none());
+        window.press("down", cx);
         window.render_frame(cx);
         assert_eq!(
             window.find("focus-duration").label(),

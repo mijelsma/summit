@@ -1,17 +1,20 @@
+mod panel_state;
+
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, Context, FocusHandle, FontWeight, IntoElement,
+    Anchor, AnimationExt, AnyElement, App, Entity, FocusHandle, FontWeight, IntoElement, Role,
     SpringAnimation, SpringConfig, TestSupportExt as _, Window,
     assets::IconName,
+    base::Popup,
     component::{
-        Icon, Placement,
+        Icon, Placement, ThemeStyled as _,
         button::{Button, ButtonCustomVariant, ButtonVariants as _},
         menu::{DropdownMenu as _, PopupMenuItem},
-        popover::{Popover, PopoverState},
     },
     div, linear_color_stop, linear_gradient,
     prelude::*,
     px, rgb,
 };
+use panel_state::{HoverArea, PanelState};
 
 use crate::{
     design::tokens::{color::Palette, dimension, radius, space, typography},
@@ -28,8 +31,12 @@ pub(crate) fn workspace_focus_control(
     palette: Palette,
     active: bool,
     anchor: Anchor,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let focus = focus.clone();
+    let state = window.use_keyed_state("workspace-focus-state", cx, |_, cx| PanelState::new(cx));
+    let visible = active && state.read(cx).visible;
     let placement = if anchor == Anchor::LeftCenter {
         Placement::Right
     } else {
@@ -53,28 +60,53 @@ pub(crate) fn workspace_focus_control(
         .child(focus_symbol(active))
         .accessibility_label("Focus mode")
         .toggled(active)
-        .tooltip(if active {
-            "Focus is on · Manage Focus mode"
-        } else {
-            "Turn on Focus mode\nPause notifications and soften unread indicators."
+        .aria_expanded(visible)
+        .when(!active, |trigger| {
+            trigger
+                .tooltip("Turn on Focus mode\nPause notifications and soften unread indicators.")
+                .tooltip_placement(placement)
         })
-        .tooltip_placement(placement)
-        .track_focus(&focus);
+        .track_focus(&focus)
+        .on_click(window.listener_for(&state, {
+            let focus = focus.clone();
+            move |state, event: &gpui_kit::ClickEvent, window, cx| {
+                state.toggle_clicked(event.mouse_position().is_some(), cx);
+                if FocusMode::is_active(cx) {
+                    FocusMode::stop(cx);
+                } else {
+                    FocusMode::start(cx);
+                }
+                focus.focus(window, cx);
+            }
+        }));
+    let trigger = div()
+        .id("focus-trigger-hover")
+        .child(trigger)
+        .when(active, |holder| {
+            holder.aria_description("Press Down Arrow for Focus options")
+        })
+        .on_hover(window.listener_for(&state, |state, over, window, cx| {
+            state.hover(HoverArea::Button, *over, window, cx)
+        }));
 
-    Popover::new("workspace-focus-panel")
+    Popup::new("workspace-focus-panel", trigger)
         .anchor(anchor)
         .offset(px(space::SM))
-        .bg(rgb(palette.surface))
-        .border_color(rgb(palette.border_strong))
-        .rounded(px(radius::LG))
-        .trigger(trigger)
-        .when(!active, |popover| popover.open(false))
-        .on_open_change(|open, _, cx| {
-            if *open {
-                FocusMode::start(cx);
-            }
+        .when(active, |popup| {
+            popup.on_key_down(window.listener_for(&state, {
+                let focus = focus.clone();
+                move |state, event: &gpui_kit::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "down" && focus.is_focused(window) {
+                        state.show_with_keyboard(window, cx);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
+                }
+            }))
         })
-        .content(move |_, window, cx| focus_panel(palette, &focus, window, cx))
+        .when(visible, |popup| {
+            popup.content(focus_panel(palette, &focus, &state, window, cx))
+        })
         .into_any_element()
 }
 
@@ -108,43 +140,71 @@ fn focus_symbol(active: bool) -> impl IntoElement {
 fn focus_panel(
     palette: Palette,
     trigger_focus: &FocusHandle,
-    window: &Window,
-    cx: &Context<PopoverState>,
+    state: &Entity<PanelState>,
+    window: &mut Window,
+    cx: &App,
 ) -> AnyElement {
     let duration = FocusMode::duration(cx).unwrap_or_default();
-    let state = cx.weak_entity();
     let preferences = Button::new("focus-availability-preferences")
         .ghost()
         .compact()
         .icon(IconName::Settings)
         .accessibility_label("Availability preferences")
         .tooltip("Availability preferences")
-        .on_click({
-            let state = state.clone();
+        .on_click(window.listener_for(state, {
             let focus = trigger_focus.clone();
-            move |_, window, cx| {
-                let _ = state.update(cx, |state, cx| state.dismiss(window, cx));
+            move |panel, _, window, cx| {
+                panel.dismiss(cx);
                 focus.focus(window, cx);
                 let focus = focus.clone();
                 window.defer(cx, move |window, cx| {
                     focus.dispatch_action(&OpenAvailabilityPreferences, window, cx);
                 });
             }
-        });
+        }));
     let focus = trigger_focus.clone();
     let turn_off = Button::new("focus-turn-off")
         .ghost()
         .compact()
         .label("Turn off Focus mode")
-        .on_click(move |_, window, cx| {
-            let _ = state.update(cx, |state, cx| state.dismiss(window, cx));
+        .on_click(window.listener_for(state, move |panel, _, window, cx| {
+            panel.dismiss(cx);
             FocusMode::stop(cx);
             focus.focus(window, cx);
-        });
+        }));
     div()
         .id("focus-mode-panel")
         .test_support()
-        .w(px(dimension::FOCUS_PANEL_WIDTH).min(window.viewport_size().width - px(2. * space::XL)))
+        .role(Role::Dialog)
+        .aria_label("Focus options")
+        .tab_group()
+        .track_focus(&state.read(cx).focus)
+        .popover_style(cx)
+        .bg(rgb(palette.surface))
+        .border_color(rgb(palette.border_strong))
+        .rounded(px(radius::LG))
+        .p(px(space::MD))
+        .on_hover(window.listener_for(state, |panel, hovered, window, cx| {
+            panel.hover(HoverArea::Panel, *hovered, window, cx)
+        }))
+        .on_mouse_down_out(window.listener_for(state, |panel, _, _, cx| {
+            if !panel.duration_open {
+                panel.dismiss(cx);
+            }
+        }))
+        .on_key_down(window.listener_for(state, {
+            let focus = trigger_focus.clone();
+            move |panel, event: &gpui_kit::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && !panel.duration_open {
+                    panel.dismiss(cx);
+                    focus.focus(window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            }
+        }))
+        .w(px(dimension::FOCUS_PANEL_WIDTH + 2. * space::MD)
+            .min(window.viewport_size().width - px(2. * space::XL)))
         .flex()
         .flex_col()
         .gap(px(space::MD))
@@ -225,7 +285,10 @@ fn focus_panel(
                                     )
                                 },
                             )
-                        }),
+                        })
+                        .on_open_change(window.listener_for(state, |panel, open, window, cx| {
+                            panel.duration_changed(*open, window, cx);
+                        })),
                 ),
         )
         .child(div().flex().justify_end().child(turn_off))

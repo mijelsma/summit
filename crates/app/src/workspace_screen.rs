@@ -951,6 +951,8 @@ impl Render for WorkspaceScreen {
                         palette,
                         focus_active,
                         Anchor::LeftCenter,
+                        window,
+                        cx,
                     ),
                     rail_navigation,
                 ))
@@ -1136,6 +1138,8 @@ impl Render for WorkspaceScreen {
                         palette,
                         focus_active,
                         Anchor::TopRight,
+                        window,
+                        cx,
                     )
                 }),
                 window.is_window_active(),
