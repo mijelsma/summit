@@ -104,6 +104,7 @@ mod pinned_message_error;
 mod presence_availability;
 mod presence_error;
 mod presence_snapshot;
+mod presence_update;
 mod profile_error;
 mod profile_picture;
 mod profile_picture_edit;
@@ -166,7 +167,7 @@ pub use account_devices::{
     AccountDevices, DeviceChangeFuture, DeviceListFuture, DeviceRevocationFuture,
 };
 pub use account_directory::{AccountActivationFuture, AccountDirectory, SavedAccountsFuture};
-pub use account_presence::{AccountPresence, AccountPresenceFuture};
+pub use account_presence::{AccountPresence, AccountPresenceFuture, SavePresenceFuture};
 pub use account_profile::{
     AccountProfile, LoadDisplayNameFuture, LoadProfilePictureFuture, LoadWorkspaceThumbnailFuture,
     SaveDisplayNameFuture, SaveProfilePictureFuture,
@@ -262,6 +263,7 @@ pub use pinned_message_error::PinnedMessageError;
 pub use presence_availability::PresenceAvailability;
 pub use presence_error::PresenceError;
 pub use presence_snapshot::PresenceSnapshot;
+pub use presence_update::PresenceUpdate;
 pub use profile_error::ProfileError;
 pub use profile_picture::{PROFILE_PICTURE_EDGE, PROFILE_PICTURE_FILE_LIMIT, ProfilePicture};
 pub use profile_picture_edit::ProfilePictureEdit;
