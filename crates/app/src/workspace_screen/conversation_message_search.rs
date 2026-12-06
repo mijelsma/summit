@@ -3,7 +3,7 @@ use gpui_kit::{
     Subscription, Task, TestSupportExt as _, WeakEntity, Window,
     assets::IconName,
     component::{
-        IndexPath, WindowExt as _,
+        ActiveTheme as _, IndexPath, WindowExt as _,
         button::Button,
         list::{List, ListDelegate, ListEvent, ListItem, ListState},
         menu::{DropdownMenu as _, PopupMenuItem},
@@ -18,7 +18,7 @@ use super::WorkspaceScreen;
 use crate::{
     design::{
         components::ConversationView,
-        tokens::{dimension, space, typography},
+        tokens::{color, dimension, space, typography},
     },
     presentation::conversation_label,
 };
@@ -184,6 +184,8 @@ impl MessageSearch {
                 .read(cx)
                 .current_live_rooms(cx)
                 .map(|live| live.history.message_revision());
+            // The pager also changes state when no messages are added.
+            cx.notify();
             if search.message_revision == revision {
                 return;
             }
@@ -200,13 +202,12 @@ impl MessageSearch {
                 // Resolve against current messages so edits and redactions also
                 // invalidate matches while the dialog is open.
                 list.delegate_mut().refresh_matches(cx);
-                let selection = selected.and_then(|selected| {
-                    let row = list
-                        .delegate()
-                        .matches
-                        .iter()
-                        .position(|hit| hit.event_id == selected)?;
-                    Some(IndexPath::new(row))
+                let matches = &list.delegate().matches;
+                let selection = (!matches.is_empty()).then(|| {
+                    let row = selected
+                        .and_then(|id| matches.iter().position(|hit| hit.event_id == id))
+                        .unwrap_or_default();
+                    IndexPath::new(row)
                 });
                 list.set_selected_index(selection, window, cx);
                 cx.notify();
@@ -241,12 +242,33 @@ impl MessageSearch {
 }
 
 impl Render for MessageSearch {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().id("room-message-search-dialog").test_support().child(
-            List::new(&self.results)
-                .search_placeholder("Search loaded messages")
-                .max_h(window.viewport_size().height * 0.48),
-        )
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let list = self.results.read(cx);
+        let results = list.delegate();
+        let history = results.screen.upgrade().and_then(|entity| {
+            let screen = entity.read(cx);
+            let live = screen.current_live_rooms(cx)?;
+            (results.is_current(screen, cx) && live.history.timeline().is_some()).then(|| {
+                screen.render_earlier_history(
+                    color::for_dark_mode(cx.theme().is_dark()),
+                    entity.downgrade(),
+                    Some(list.focus_handle(cx)),
+                    cx,
+                )
+            })
+        });
+        div()
+            .id("room-message-search-dialog")
+            .test_support()
+            .flex()
+            .flex_col()
+            .child(
+                List::new(&self.results)
+                    .h_auto()
+                    .search_placeholder("Search loaded messages")
+                    .max_h(window.viewport_size().height * 0.48),
+            )
+            .children(history)
     }
 }
 

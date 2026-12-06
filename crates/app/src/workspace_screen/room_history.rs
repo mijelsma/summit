@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, IntoElement, Pixels, Role, ScrollStrategy, Task,
-    TestSupportExt as _, Window,
+    AnyElement, App, ClickEvent, Context, FocusHandle, IntoElement, Pixels, Role, ScrollStrategy,
+    Task, TestSupportExt as _, WeakEntity, Window,
     component::button::{Button, ButtonVariants as _},
     div,
     prelude::*,
@@ -485,31 +485,50 @@ impl WorkspaceScreen {
     pub(super) fn render_earlier_history(
         &self,
         palette: Palette,
-        cx: &Context<Self>,
+        screen: WeakEntity<Self>,
+        return_focus: Option<FocusHandle>,
+        cx: &App,
     ) -> AnyElement {
         let live = self.current_live_rooms(cx);
         let earlier = live.and_then(|live| match &live.history.phase {
             HistoryPhase::Loaded(loaded) => Some(&loaded.earlier),
             _ => None,
         });
-        let action = |id, label| {
+        let action = |id, label, request: Option<RoomHistoryRequest>| {
+            let account = self.active_account(cx).cloned();
+            let room_id = self.workspace.selected_room().map(|room| room.id.clone());
             Button::new(id)
                 .compact()
                 .ghost()
                 .label(label)
-                .on_click(cx.listener(|screen, _: &ClickEvent, window, cx| {
-                    if screen.conversation_timeline_visible()
-                        && screen.timeline_scroll.bounds().size.height > px(0.)
-                    {
-                        screen.timeline_focus.focus(window, cx);
-                    }
-                    screen.load_earlier_history(false, window, cx);
-                }))
+                .on_click(move |_: &ClickEvent, window, cx| {
+                    let _ = screen.update(cx, |screen, cx| {
+                        if !room_id.as_ref().is_some_and(|room_id| {
+                            screen.is_selected_conversation(account.as_ref(), room_id, cx)
+                        }) {
+                            return;
+                        }
+                        if let Some(focus) = &return_focus {
+                            focus.focus(window, cx);
+                        }
+                        if let Some(request) = request.clone() {
+                            screen.load_room_history(request, window, cx);
+                        } else {
+                            if return_focus.is_none()
+                                && screen.conversation_timeline_visible()
+                                && screen.timeline_scroll.bounds().size.height > px(0.)
+                            {
+                                screen.timeline_focus.focus(window, cx);
+                            }
+                            screen.load_earlier_history(false, window, cx);
+                        }
+                    });
+                })
                 .into_any_element()
         };
         let item = match earlier {
             Some(EarlierHistory::Available(_)) => {
-                action("load-earlier-history", "Load earlier messages")
+                action("load-earlier-history", "Load earlier messages", None)
             }
             Some(EarlierHistory::Loading { .. }) => div()
                 .id("earlier-history-loading")
@@ -521,6 +540,7 @@ impl WorkspaceScreen {
             Some(EarlierHistory::Failed(_)) => action(
                 "retry-earlier-history",
                 "Couldn’t load earlier messages. Retry",
+                None,
             ),
             Some(EarlierHistory::Cached { refresh: Some(_) }) => div()
                 .id("cached-history-refreshing")
@@ -532,14 +552,11 @@ impl WorkspaceScreen {
             Some(EarlierHistory::Cached { .. })
                 if live.is_some_and(|live| live.sync_status.is_none()) =>
             {
-                Button::new("refresh-cached-history")
-                    .compact()
-                    .ghost()
-                    .label("Refresh from homeserver")
-                    .on_click(cx.listener(|screen, _: &ClickEvent, window, cx| {
-                        screen.load_room_history(RoomHistoryRequest::Refresh, window, cx)
-                    }))
-                    .into_any_element()
+                action(
+                    "refresh-cached-history",
+                    "Refresh from homeserver",
+                    Some(RoomHistoryRequest::Refresh),
+                )
             }
             Some(EarlierHistory::Cached { .. }) => div()
                 .id("cached-room-history")
@@ -646,7 +663,10 @@ impl WorkspaceScreen {
             .flex_1()
             .flex()
             .flex_col()
-            .children(has_earlier.then(|| self.render_earlier_history(palette, cx)))
+            .children(
+                has_earlier
+                    .then(|| self.render_earlier_history(palette, cx.weak_entity(), None, cx)),
+            )
             .child(workspace_empty_state(state, palette))
             .into_any_element()
     }

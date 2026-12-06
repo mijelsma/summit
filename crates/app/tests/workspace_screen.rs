@@ -728,6 +728,110 @@ fn searches_messages_in_only_the_selected_conversation(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn conversation_search_loads_earlier_matches_on_request(cx: &mut TestAppContext) {
+    let adapter =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let room = "!studio:example.org";
+    let waiting = Rc::new(Cell::new(None));
+    let released = Rc::new(Cell::new(false));
+    let waiter = waiting.clone();
+    let ready = released.clone();
+    let pages: [(&str, RoomHistoryFuture); 3] = [
+        (
+            room,
+            Box::pin(async { Ok(history_fixture_page(10..30, Some("before-10"))) }),
+        ),
+        (
+            room,
+            Box::pin(async { Err(RoomHistoryError::RequestFailed) }),
+        ),
+        (
+            room,
+            Box::pin(poll_fn(move |cx| {
+                if ready.get() {
+                    Poll::Ready(Ok(history_fixture_page(0..10, None)))
+                } else {
+                    waiter.set(Some(cx.waker().clone()));
+                    Poll::Pending
+                }
+            })),
+        ),
+    ];
+    adapter.history.borrow_mut().extend(pages);
+    let window = open_restored_workspace(cx, adapter.clone());
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.click(("room", 0usize), cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("room-message-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.input("History entry 4", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(adapter.requested_history.borrow().len(), 1);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let mut search = window.within("room-message-search-dialog");
+        assert!(search.try_find("message-search-empty").is_some());
+        search.click("load-earlier-history", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.resize(size(px(430.), px(610.)));
+        window.render_frame(cx);
+        let mut search = window.within("room-message-search-dialog");
+        search.click("retry-earlier-history", cx);
+        window.render_frame(cx);
+        let search = window.within("room-message-search-dialog");
+        assert!(search.try_find("earlier-history-loading").is_some());
+        assert_eq!(
+            window.find_by_label("Search loaded messages").focused(),
+            Some(true)
+        );
+        window.press("cmd-a", cx);
+        window.input("History entry 5", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        &*adapter.requested_history.borrow(),
+        &[
+            (room.into(), RoomHistoryRequest::Recent),
+            (room.into(), RoomHistoryRequest::Before("before-10".into())),
+            (room.into(), RoomHistoryRequest::Before("before-10".into())),
+        ]
+    );
+
+    released.set(true);
+    waiting.take().expect("earlier page is pending").wake();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("message-search-result", 0usize)).is_some());
+        assert_eq!(
+            window.find_by_label("Search loaded messages").value(),
+            Some("History entry 5")
+        );
+        let search = window.within("room-message-search-dialog");
+        assert!(search.try_find("earlier-history-end").is_some());
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("room-message-search-dialog").is_none());
+        assert!(window.try_find(("message-content", 5usize)).is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
     cx: &mut TestAppContext,
 ) {

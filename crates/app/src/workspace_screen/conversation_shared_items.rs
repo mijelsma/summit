@@ -344,7 +344,7 @@ impl WorkspaceScreen {
             })
             .children(
                 self.has_earlier_history_control(cx)
-                    .then(|| self.render_earlier_history(palette, cx)),
+                    .then(|| self.render_earlier_history(palette, cx.weak_entity(), None, cx)),
             )
             .into_any_element()
     }
