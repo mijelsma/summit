@@ -44,23 +44,23 @@ use matrix_workspace_core::{
     MessageAlertBackend, MessageAlertChange, MessageAlertFuture, MessageAlertPermission,
     MessageAlertPreferences, MessageAlertPreferencesRead, MessageAlertReadError,
     MessageAlertScheduleField, MessageEdit, MessageMention, MessagePermalinkFuture,
-    MessageReaction, MessageReferenceSource, NotificationDock, OutgoingAttachment,
-    OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction, OutgoingText,
-    PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture, PendingNotificationPause,
-    PinChangeFuture, ProfileError, ProfilePicture, ProfilePictureEdit, ReactionError,
-    ReactionFuture, RedactMessageError, RedactMessageFuture, ReferencedMessagesFuture,
-    RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess,
-    RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError,
-    RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
-    RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
-    RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
-    RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate,
-    SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture, SavedAccountsFuture,
-    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, SessionRestoreError,
-    SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt, SignInCapabilities,
-    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInError,
-    SsoSignInFuture, SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture,
-    VerificationEmoji, WorkspaceSnapshot,
+    MessageReaction, MessageReferenceSource, MessageThreadFuture, NotificationDock,
+    OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction,
+    OutgoingText, PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture,
+    PendingNotificationPause, PinChangeFuture, ProfileError, ProfilePicture, ProfilePictureEdit,
+    ReactionError, ReactionFuture, RedactMessageError, RedactMessageFuture,
+    ReferencedMessagesFuture, RemoteSignOutStatus, RetainedMatrixAccount,
+    RetainedMatrixAccountsFuture, Room, RoomAccess, RoomDirectory, RoomDirectoryError,
+    RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryPage,
+    RoomHistoryRequest, RoomInvitation, RoomMentionTargets, RoomMentionTargetsFuture,
+    RoomNotificationError, RoomNotificationFuture, RoomNotificationMode, RoomNotificationRules,
+    RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch, RoomSyncError, RoomSyncFuture,
+    RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate, SaveDisplayNameFuture, SaveDraftFuture,
+    SaveProfilePictureFuture, SavedAccountsFuture, SendAttachmentError, SendAttachmentFuture,
+    SendTextError, SendTextFuture, SessionRestoreError, SessionRestoreFuture, SessionRestorer,
+    SessionSignOut, SignInAttempt, SignInCapabilities, SignInProvider, SignOutError, SignOutFuture,
+    SignOutOutcome, SsoAuthenticator, SsoSignInError, SsoSignInFuture, SsoSignInOutcome,
+    StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji, WorkspaceSnapshot,
 };
 
 #[path = "workspace_screen/favorites.rs"]
@@ -77,6 +77,9 @@ mod bookmarks;
 
 #[path = "workspace_screen/pins.rs"]
 mod pins;
+
+#[path = "workspace_screen/threads.rs"]
+mod threads;
 
 #[path = "workspace_screen/giphy.rs"]
 mod giphy;
@@ -12495,6 +12498,7 @@ struct RoomRequests {
     message_permalink_requests:
         RefCell<VecDeque<(&'static str, &'static str, MessagePermalinkFuture)>>,
     pin_requests: RefCell<VecDeque<(Vec<String>, ReferencedMessagesFuture)>>,
+    thread_requests: RefCell<VecDeque<(&'static str, Option<&'static str>, MessageThreadFuture)>>,
     pin_changes: RefCell<VecDeque<(&'static str, bool, PinChangeFuture)>>,
     favorites: RefCell<VecDeque<(&'static str, bool, RoomFavoriteFuture)>>,
     read_receipts: RefCell<VecDeque<MarkRoomReadFuture>>,
@@ -12567,6 +12571,25 @@ impl RoomAccess for RoomRequests {
             .pop_front()
             .expect("expected a pinned message request");
         assert_eq!(event_ids, expected_ids);
+        result
+    }
+
+    fn load_message_thread(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        root_id: String,
+        before: Option<String>,
+    ) -> MessageThreadFuture {
+        assert!(self.expected_accounts.borrow().contains(&account));
+        assert_eq!(room_id, "!studio:example.org");
+        let (expected_root, expected_before, result) = self
+            .thread_requests
+            .borrow_mut()
+            .pop_front()
+            .expect("expected a thread request");
+        assert_eq!(root_id, expected_root);
+        assert_eq!(before.as_deref(), expected_before);
         result
     }
 
@@ -12825,6 +12848,7 @@ fn room_requests(requests: impl IntoIterator<Item = FixtureRoomListFuture>) -> R
         updates: RefCell::default(),
         message_permalink_requests: RefCell::default(),
         pin_requests: RefCell::default(),
+        thread_requests: RefCell::default(),
         pin_changes: RefCell::default(),
         favorites: RefCell::default(),
         read_receipts: RefCell::default(),

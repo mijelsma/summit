@@ -192,6 +192,7 @@ impl WorkspaceScreen {
         let bookmark = self.bookmark_state(&target.message_id);
         let bookmark_pending = self.bookmarks.pending();
         let pin_pending = self.pin_change_pending();
+        let thread_root = message.thread_root().unwrap_or(&message.id).to_owned();
         let screen = cx.weak_entity();
         let label = "Message actions";
         action_button(
@@ -273,6 +274,22 @@ impl WorkspaceScreen {
                     move |_, _, cx| {
                         let _ = screen.update(cx, |screen, cx| {
                             screen.set_message_pinned(target.clone(), !pinned, cx)
+                        });
+                    },
+                ));
+            }
+            if target.message_id.starts_with('$') {
+                let mut thread = target.clone();
+                thread.message_id = thread_root.clone();
+                let thread_screen = screen.clone();
+                menu = menu.item(PopupMenuItem::new("View thread").on_click(
+                    move |_, window, cx| {
+                        let thread = thread.clone();
+                        let screen = thread_screen.clone();
+                        window.defer(cx, move |window, cx| {
+                            let _ = screen.update(cx, |screen, cx| {
+                                screen.open_message_thread(thread, window, cx);
+                            });
                         });
                     },
                 ));
