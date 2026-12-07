@@ -26,41 +26,42 @@ use matrix_workspace_core::{
     AppearancePreference, AppearancePreferenceStore, AppearanceStorageFuture,
     AppearanceStorageUnavailable, AttachmentInfo, AttachmentKind, AuthenticatedAccount,
     ChannelCreationError, ChannelCreationFuture, ChannelJoinError, ChannelJoinFuture,
-    ConversationDraft, ConversationDraftStore, DeviceChangeFuture, DeviceListFuture, DeviceName,
-    DeviceRequestError, DeviceRevocation, DeviceRevocationAuthorization, DeviceRevocationChallenge,
-    DeviceRevocationFuture, DeviceRevocationProgress, DeviceVerification,
-    DeviceVerificationAttempt, DeviceVerificationDecision, DeviceVerificationDecisionFuture,
-    DeviceVerificationNotice, DeviceVerificationNoticeFuture, DeviceVerificationProgress,
-    DeviceVerificationProgressFuture, DeviceVerifier, DirectChatError, DirectChatFuture,
-    DisplayNameEdit, DockBounce, DownloadAttachmentError, DownloadAttachmentFuture,
-    DraftStorageError, EditMessageError, EditMessageFuture, EncryptionRecovery,
-    FormattedMessageBody, GroupCreationError, GroupCreationFuture, HistoryRecoveryError,
-    HistoryRecoveryFuture, HistoryRecoveryOutcome, HistoryRecoveryRequest, HomeserverDiscovery,
-    HomeserverDiscoveryError, HomeserverDiscoveryFuture, HomeserverDiscoveryResult,
-    IncomingDeviceVerification, InvalidMessageAlertSchedule, InvitationError, InvitationFuture,
-    InvitationResponse, LoadDisplayNameFuture, LoadDraftFuture, LoadProfilePictureFuture,
-    LocalMatrixData, LocalMatrixDataError, LocalMatrixDataFuture, MarkRoomReadError,
-    MarkRoomReadFuture, MatrixDataSource, MatrixSpace, MemberAvatar, MemberAvatars, Message,
-    MessageAlertBackend, MessageAlertChange, MessageAlertFuture, MessageAlertPermission,
-    MessageAlertPreferences, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, MessageContextFuture, MessageEdit, MessageMention,
-    MessagePermalinkFuture, MessageReaction, MessageReferenceSource, MessageThreadFuture,
-    NotificationDock, OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction,
-    OutgoingReaction, OutgoingText, PasswordAuthenticator, PasswordSignInError,
-    PasswordSignInFuture, PendingNotificationPause, PinChangeFuture, ProfileError, ProfilePicture,
-    ProfilePictureEdit, ReactionError, ReactionFuture, RedactMessageError, RedactMessageFuture,
-    ReferencedMessagesFuture, RemoteSignOutStatus, RetainedMatrixAccount,
-    RetainedMatrixAccountsFuture, Room, RoomAccess, RoomDirectory, RoomDirectoryError,
-    RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryPage,
-    RoomHistoryRequest, RoomInvitation, RoomMentionTargets, RoomMentionTargetsFuture,
-    RoomNotificationError, RoomNotificationFuture, RoomNotificationMode, RoomNotificationRules,
-    RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch, RoomSyncError, RoomSyncFuture,
-    RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate, SaveDisplayNameFuture, SaveDraftFuture,
-    SaveProfilePictureFuture, SavedAccountsFuture, SendAttachmentError, SendAttachmentFuture,
-    SendTextError, SendTextFuture, SessionRestoreError, SessionRestoreFuture, SessionRestorer,
-    SessionSignOut, SignInAttempt, SignInCapabilities, SignInProvider, SignOutError, SignOutFuture,
-    SignOutOutcome, SsoAuthenticator, SsoSignInError, SsoSignInFuture, SsoSignInOutcome,
-    StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji, WorkspaceSnapshot,
+    ConversationDraft, ConversationDraftStore, ConversationSearchFuture, ConversationSearchPage,
+    DeviceChangeFuture, DeviceListFuture, DeviceName, DeviceRequestError, DeviceRevocation,
+    DeviceRevocationAuthorization, DeviceRevocationChallenge, DeviceRevocationFuture,
+    DeviceRevocationProgress, DeviceVerification, DeviceVerificationAttempt,
+    DeviceVerificationDecision, DeviceVerificationDecisionFuture, DeviceVerificationNotice,
+    DeviceVerificationNoticeFuture, DeviceVerificationProgress, DeviceVerificationProgressFuture,
+    DeviceVerifier, DirectChatError, DirectChatFuture, DisplayNameEdit, DockBounce,
+    DownloadAttachmentError, DownloadAttachmentFuture, DraftStorageError, EditMessageError,
+    EditMessageFuture, EncryptionRecovery, FormattedMessageBody, GroupCreationError,
+    GroupCreationFuture, HistoryRecoveryError, HistoryRecoveryFuture, HistoryRecoveryOutcome,
+    HistoryRecoveryRequest, HomeserverDiscovery, HomeserverDiscoveryError,
+    HomeserverDiscoveryFuture, HomeserverDiscoveryResult, IncomingDeviceVerification,
+    InvalidMessageAlertSchedule, InvitationError, InvitationFuture, InvitationResponse,
+    LoadDisplayNameFuture, LoadDraftFuture, LoadProfilePictureFuture, LocalMatrixData,
+    LocalMatrixDataError, LocalMatrixDataFuture, MarkRoomReadError, MarkRoomReadFuture,
+    MatrixDataSource, MatrixSpace, MemberAvatar, MemberAvatars, Message, MessageAlertBackend,
+    MessageAlertChange, MessageAlertFuture, MessageAlertPermission, MessageAlertPreferences,
+    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField,
+    MessageContextFuture, MessageEdit, MessageMention, MessagePermalinkFuture, MessageReaction,
+    MessageReferenceSource, MessageThreadFuture, NotificationDock, OutgoingAttachment,
+    OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction, OutgoingText,
+    PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture, PendingNotificationPause,
+    PinChangeFuture, ProfileError, ProfilePicture, ProfilePictureEdit, ReactionError,
+    ReactionFuture, RedactMessageError, RedactMessageFuture, ReferencedMessagesFuture,
+    RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess,
+    RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError,
+    RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
+    RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
+    RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
+    RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate,
+    SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture, SavedAccountsFuture,
+    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, SessionRestoreError,
+    SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt, SignInCapabilities,
+    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInError,
+    SsoSignInFuture, SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture,
+    VerificationEmoji, WorkspaceSnapshot,
 };
 
 #[path = "workspace_screen/favorites.rs"]
@@ -798,6 +799,7 @@ fn searches_messages_in_only_the_selected_conversation(cx: &mut TestAppContext) 
             Some(true)
         );
         window.input("research notes", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -825,6 +827,7 @@ fn searches_messages_in_only_the_selected_conversation(cx: &mut TestAppContext) 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.input("research notes", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -845,44 +848,46 @@ fn searches_messages_in_only_the_selected_conversation(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn conversation_search_loads_earlier_matches_and_retries_the_failed_page(cx: &mut TestAppContext) {
+fn conversation_search_finds_history_before_the_timeline_and_ignores_stale_queries(
+    cx: &mut TestAppContext,
+) {
     let adapter =
         room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
     let room = "!studio:example.org";
-    let waiting = Rc::new(Cell::new(None));
-    let released = Rc::new(Cell::new(false));
-    let waiter = waiting.clone();
-    let ready = released.clone();
-    let pages: [(&str, RoomHistoryFuture); 4] = [
-        (
-            room,
-            Box::pin(async { Ok(history_fixture_page(20..30, Some("before-20"))) }),
-        ),
-        (
-            room,
-            Box::pin(async { Err(RoomHistoryError::RequestFailed) }),
-        ),
-        (
-            room,
-            Box::pin(async { Ok(history_fixture_page(10..20, Some("before-10"))) }),
-        ),
-        (
-            room,
-            Box::pin(poll_fn(move |cx| {
-                if ready.get() {
-                    Poll::Ready(Ok(history_fixture_page(0..10, None)))
-                } else {
-                    waiter.set(Some(cx.waker().clone()));
-                    Poll::Pending
-                }
-            })),
-        ),
-    ];
-    adapter.history.borrow_mut().extend(pages);
+    adapter.history.borrow_mut().push_back((
+        room,
+        Box::pin(async { Ok(history_fixture_page(10..30, Some("before-10"))) }),
+    ));
+    adapter.searches.borrow_mut().extend([
+        Box::pin(pending()) as ConversationSearchFuture,
+        Box::pin(async {
+            Ok(ConversationSearchPage {
+                messages: vec![history_fixture_message(5)],
+                next: Some("second-page".into()),
+            })
+        }) as ConversationSearchFuture,
+        Box::pin(async {
+            Ok(ConversationSearchPage {
+                messages: vec![history_fixture_message(4)],
+                next: None,
+            })
+        }) as ConversationSearchFuture,
+    ]);
+    adapter.context_requests.borrow_mut().push_back((
+        "$history-entry-5",
+        Box::pin(async {
+            Ok(matrix_workspace_core::MessageContextPage {
+                messages: (4..7).map(history_fixture_message).collect(),
+                missing_keys: false,
+            })
+        }),
+    ));
     let window = open_restored_workspace(cx, adapter.clone());
     cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| window.click(("room", 0usize), cx))
-        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -890,135 +895,59 @@ fn conversation_search_loads_earlier_matches_and_retries_the_failed_page(cx: &mu
     })
     .unwrap();
     cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| window.input("History entry 4", cx))
-        .unwrap();
-    cx.run_until_parked();
-    assert_eq!(adapter.requested_history.borrow().len(), 2);
     cx.update_window(window, |_, window, cx| {
-        window.resize(size(px(430.), px(610.)));
-        window.render_frame(cx);
-        let mut search = window.within("room-message-search-dialog");
-        search.click("retry-earlier-history", cx);
-        window.render_frame(cx);
-        let search = window.within("room-message-search-dialog");
-        assert!(search.try_find("earlier-history-loading").is_some());
-        assert_eq!(
-            window.find_by_label("Search messages").focused(),
-            Some(true)
-        );
-        window.press("cmd-a", cx);
-        window.input("History entry 5", cx);
+        window.input("Outdated", cx);
+        assert!(adapter.requested_searches.borrow().is_empty());
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
-    assert_eq!(
-        &*adapter.requested_history.borrow(),
-        &[
-            (room.into(), RoomHistoryRequest::Recent),
-            (room.into(), RoomHistoryRequest::Before("before-20".into())),
-            (room.into(), RoomHistoryRequest::Before("before-20".into())),
-            (room.into(), RoomHistoryRequest::Before("before-10".into())),
-        ]
-    );
-
-    released.set(true);
-    waiting.take().expect("earlier page is pending").wake();
-    cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
+        window.resize(size(px(430.), px(610.)));
         window.render_frame(cx);
-        assert!(window.try_find(("message-search-result", 0usize)).is_some());
-        assert_eq!(
-            window.find_by_label("Search messages").value(),
-            Some("History entry 5")
-        );
-        let search = window.within("room-message-search-dialog");
-        assert!(search.try_find("earlier-history-end").is_some());
+        window.click("room-message-search-input", cx);
+        window.press("cmd-a", cx);
+        window.input("History entry", cx);
         window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("room-message-search-dialog").is_none());
-        assert!(window.try_find(("message-content", 5usize)).is_some());
-    })
-    .unwrap();
-}
-
-#[gpui_kit::test]
-fn conversation_search_limits_each_browse_and_stops_paging_after_close(cx: &mut TestAppContext) {
-    let room = "!studio:example.org";
-    let adapter =
-        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
-    for first in (2..=6).rev() {
-        adapter.history.borrow_mut().push_back((
-            room,
-            Box::pin(async move {
-                let cursor = format!("before-{first}");
-                Ok(history_fixture_page(first..first + 1, Some(&cursor)))
-            }),
-        ));
-    }
-    let released = Rc::new(Cell::new(false));
-    let waiting = Rc::new(Cell::new(None::<Waker>));
-    let ready = released.clone();
-    let waiter = waiting.clone();
-    adapter.history.borrow_mut().push_back((
-        room,
-        Box::pin(poll_fn(move |cx| {
-            if ready.get() {
-                Poll::Ready(Ok(history_fixture_page(1..2, Some("before-1"))))
-            } else {
-                waiter.set(Some(cx.waker().clone()));
-                Poll::Pending
-            }
-        })),
-    ));
-    let window = open_restored_workspace(cx, adapter.clone());
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| window.click(("room", 0usize), cx))
-        .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.click("room-message-search", cx)
-    })
-    .unwrap();
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| window.input("History entry 1", cx))
-        .unwrap();
-    cx.run_until_parked();
-    assert_eq!(adapter.requested_history.borrow().len(), 5);
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find(("message-search-result", 0usize)).is_none());
-        let mut search = window.within("room-message-search-dialog");
-        assert_eq!(
-            search.find("load-earlier-history").label(),
-            Some("Search further back")
-        );
-        search.click("load-earlier-history", cx);
+        assert!(window.try_find("load-earlier-history").is_none());
+        assert!(window.try_find(("message-search-result", 0usize)).is_some());
     })
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        window
-            .within("room-message-search-dialog")
-            .find("earlier-history-loading");
-        window.press("escape", cx);
+        assert!(window.try_find(("message-search-result", 1usize)).is_some());
+        window.click(("message-search-result", 0usize), cx);
     })
     .unwrap();
     cx.run_until_parked();
-    released.set(true);
-    waiting.take().expect("earlier page is pending").wake();
-    cx.run_until_parked();
-    assert_eq!(adapter.requested_history.borrow().len(), 6);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("room-message-search-dialog").is_none());
-        window.find("load-earlier-history");
+        assert!(window.try_find("message-context-history").is_some());
     })
     .unwrap();
+    assert_eq!(
+        &*adapter.requested_searches.borrow(),
+        &[
+            (room.into(), "Outdated".into(), None),
+            (room.into(), "History entry".into(), None),
+            (
+                room.into(),
+                "History entry".into(),
+                Some("second-page".into())
+            ),
+        ],
+    );
+    assert_eq!(
+        &*adapter.requested_history.borrow(),
+        &[(room.into(), RoomHistoryRequest::Recent)],
+    );
 }
 
 #[gpui_kit::test]
@@ -1031,6 +960,14 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
         "!studio:example.org",
         Box::pin(async { Ok(history_fixture_page(45..90, Some("before-45"))) }),
     ));
+    for _ in 0..2 {
+        adapter.searches.borrow_mut().push_back(Box::pin(async {
+            Ok(ConversationSearchPage {
+                messages: vec![history_fixture_message(45)],
+                next: None,
+            })
+        }));
+    }
     let earlier_ready = Rc::new(Cell::new(false));
     let earlier_waiting = Rc::new(Cell::new(None));
     let ready = earlier_ready.clone();
@@ -1101,6 +1038,7 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.input("History entry 45", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -1143,6 +1081,7 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.input("History entry 45", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -1187,6 +1126,12 @@ fn revealing_an_older_search_result_keeps_new_messages_unread(cx: &mut TestAppCo
         .read_receipts
         .borrow_mut()
         .push_back(Box::pin(async { Ok(()) }));
+    adapter.searches.borrow_mut().push_back(Box::pin(async {
+        Ok(ConversationSearchPage {
+            messages: vec![history_fixture_message(0)],
+            next: None,
+        })
+    }));
     let window = open_restored_workspace(cx, adapter.clone());
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
@@ -1205,8 +1150,11 @@ fn revealing_an_older_search_result_keeps_new_messages_unread(cx: &mut TestAppCo
     })
     .unwrap();
     cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| window.input("History entry 0", cx))
-        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.input("History entry 0", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.dispatch_keystroke(gpui_kit::Keystroke::parse("enter").unwrap(), cx);
@@ -13000,6 +12948,8 @@ struct RoomRequests {
     directory_source: Cell<MatrixDataSource>,
     history: RefCell<VecDeque<(&'static str, RoomHistoryFuture)>>,
     requested_history: RefCell<Vec<(String, RoomHistoryRequest)>>,
+    searches: RefCell<VecDeque<ConversationSearchFuture>>,
+    requested_searches: RefCell<Vec<(String, String, Option<String>)>>,
     participants: RefCell<VecDeque<(&'static str, RoomMentionTargetsFuture)>>,
     sends: RefCell<VecDeque<SendTextFuture>>,
     uploads: RefCell<VecDeque<SendAttachmentFuture>>,
@@ -13040,6 +12990,23 @@ struct RoomRequests {
 }
 
 impl RoomAccess for RoomRequests {
+    fn search_conversation(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        query: String,
+        next: Option<String>,
+    ) -> ConversationSearchFuture {
+        assert!(self.expected_accounts.borrow().contains(&account));
+        self.requested_searches
+            .borrow_mut()
+            .push((room_id, query, next));
+        self.searches
+            .borrow_mut()
+            .pop_front()
+            .expect("expected a conversation search request")
+    }
+
     fn message_permalink(
         &self,
         account: AuthenticatedAccount,
@@ -13369,6 +13336,8 @@ fn room_requests(requests: impl IntoIterator<Item = FixtureRoomListFuture>) -> R
         directory_source: Cell::default(),
         history: RefCell::default(),
         requested_history: RefCell::default(),
+        searches: RefCell::default(),
+        requested_searches: RefCell::default(),
         participants: RefCell::default(),
         sends: RefCell::default(),
         uploads: RefCell::default(),

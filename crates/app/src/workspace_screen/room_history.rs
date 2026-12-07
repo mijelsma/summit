@@ -29,7 +29,6 @@ const BROWSE_PAGES: u8 = 4;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum EarlierHistorySurface {
     Timeline,
-    Search,
     SharedItems,
 }
 
@@ -664,7 +663,6 @@ impl WorkspaceScreen {
             Some(EarlierHistory::Available(_)) => {
                 let label = match surface {
                     EarlierHistorySurface::Timeline => "Load earlier messages",
-                    EarlierHistorySurface::Search => "Search further back",
                     EarlierHistorySurface::SharedItems => "Find older files and links",
                 };
                 action("load-earlier-history", label, None)

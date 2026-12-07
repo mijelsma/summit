@@ -35,6 +35,8 @@ mod conversation_bookmark_store;
 mod conversation_draft;
 mod conversation_draft_store;
 mod conversation_drafts;
+mod conversation_search_error;
+mod conversation_search_page;
 mod conversation_timeline;
 mod device_name;
 mod device_request_error;
@@ -206,6 +208,8 @@ pub use conversation_bookmark_store::{
 pub use conversation_draft::ConversationDraft;
 pub use conversation_draft_store::{ConversationDraftStore, LoadDraftFuture, SaveDraftFuture};
 pub use conversation_drafts::ConversationDrafts;
+pub use conversation_search_error::ConversationSearchError;
+pub use conversation_search_page::ConversationSearchPage;
 pub use conversation_timeline::ConversationTimeline;
 pub use device_name::DeviceName;
 pub use device_request_error::DeviceRequestError;
@@ -307,12 +311,13 @@ pub use remote_sign_out_status::RemoteSignOutStatus;
 pub use retained_matrix_account::RetainedMatrixAccount;
 pub use room::Room;
 pub use room_access::{
-    ChannelCreationFuture, ChannelJoinFuture, DirectChatFuture, DownloadAttachmentFuture,
-    EditMessageFuture, GroupCreationFuture, InvitationFuture, MarkRoomReadFuture,
-    MessageContextFuture, MessagePermalinkFuture, MessageThreadFuture, PinChangeFuture,
-    ReactionFuture, RedactMessageFuture, ReferencedMessages, ReferencedMessagesFuture, RoomAccess,
-    RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryFuture, RoomMentionTargetsFuture,
-    RoomSyncFuture, SendAttachmentFuture, SendTextFuture, TypingNoticeFuture,
+    ChannelCreationFuture, ChannelJoinFuture, ConversationSearchFuture, DirectChatFuture,
+    DownloadAttachmentFuture, EditMessageFuture, GroupCreationFuture, InvitationFuture,
+    MarkRoomReadFuture, MessageContextFuture, MessagePermalinkFuture, MessageThreadFuture,
+    PinChangeFuture, ReactionFuture, RedactMessageFuture, ReferencedMessages,
+    ReferencedMessagesFuture, RoomAccess, RoomDirectoryFuture, RoomFavoriteFuture,
+    RoomHistoryFuture, RoomMentionTargetsFuture, RoomSyncFuture, SendAttachmentFuture,
+    SendTextFuture, TypingNoticeFuture,
 };
 pub use room_directory::RoomDirectory;
 pub use room_directory_error::RoomDirectoryError;
