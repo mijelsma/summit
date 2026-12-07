@@ -1,15 +1,16 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, FocusHandle, IntoElement, Pixels, Role, ScrollStrategy,
     Task, TestSupportExt as _, WeakEntity, Window,
+    base::VirtualListScrollHandle,
     component::button::{Button, ButtonVariants as _},
     div,
     prelude::*,
     px, rgb,
 };
 use matrix_workspace_core::{
-    AuthenticatedAccount, ConversationTimeline, MatrixDataSource, Message, MessageEdit,
+    AuthenticatedAccount, ConversationTimeline, MatrixDataSource, Message, MessageEdit, Room,
     RoomHistoryError, RoomHistoryPage, RoomHistoryRequest, RoomTimeline,
 };
 
@@ -37,6 +38,9 @@ struct HistoryBrowse {
     remaining: u8,
 }
 
+const RETAINED_ROOMS: usize = 6;
+const RETAINED_MESSAGES_PER_ROOM: usize = 2_000;
+
 pub(super) struct MessageReveal {
     account: Option<AuthenticatedAccount>,
     room_id: String,
@@ -49,6 +53,7 @@ pub(super) struct RoomHistory {
     message_revision: u64,
     phase: HistoryPhase,
     browse: Option<HistoryBrowse>,
+    retained: VecDeque<RetainedHistory>,
     awaiting_history: HashMap<String, Vec<RoomTimeline>>,
 }
 
@@ -63,6 +68,12 @@ enum HistoryPhase {
     Failed(RoomHistoryError),
 }
 
+struct RetainedHistory {
+    room_id: String,
+    loaded: Box<LoadedHistory>,
+    scroll: VirtualListScrollHandle,
+}
+
 struct LoadedHistory {
     timeline: ConversationTimeline,
     layout: TimelineLayoutCache,
@@ -72,7 +83,7 @@ struct LoadedHistory {
 
 enum EarlierHistory {
     Available(String),
-    Loading { _task: Task<()> },
+    Loading { position: String, _task: Task<()> },
     Failed(String),
     Cached { refresh: Option<Task<()>> },
     Exhausted,
@@ -81,6 +92,22 @@ enum EarlierHistory {
 impl EarlierHistory {
     fn with_position(position: Option<String>) -> Self {
         position.map_or(Self::Exhausted, Self::Available)
+    }
+}
+
+impl LoadedHistory {
+    fn can_retain(&self) -> bool {
+        !matches!(self.earlier, EarlierHistory::Cached { .. })
+            && !self.timeline.has_unavailable_encrypted_events()
+            && (1..=RETAINED_MESSAGES_PER_ROOM).contains(&self.timeline.messages().len())
+    }
+
+    fn append(&mut self, incoming: RoomTimeline) -> bool {
+        let changed = self.timeline.append(incoming);
+        if changed {
+            self.layout.invalidate();
+        }
+        changed
     }
 }
 
@@ -144,12 +171,80 @@ impl RoomHistory {
     }
 
     pub(super) fn clear(&mut self) {
-        self.clear_selection();
+        self.set_phase(HistoryPhase::Idle);
+        self.retained.clear();
         self.awaiting_history.clear();
     }
 
-    pub(super) fn clear_selection(&mut self) {
+    pub(super) fn clear_departed_selection(&mut self, room_id: &str) {
         self.set_phase(HistoryPhase::Idle);
+        self.awaiting_history.remove(room_id);
+    }
+
+    pub(super) fn select(
+        &mut self,
+        previous: Option<&str>,
+        next: &str,
+        scroll: VirtualListScrollHandle,
+    ) -> Option<VirtualListScrollHandle> {
+        // Take the destination first so leaving the current room cannot evict it.
+        let next = self
+            .retained_index(next)
+            .and_then(|index| self.retained.remove(index));
+        if let (Some(room_id), HistoryPhase::Loaded(mut loaded)) =
+            (previous, std::mem::take(&mut self.phase))
+            && loaded.can_retain()
+        {
+            // Cancel an in-flight page while keeping its retry position.
+            if let EarlierHistory::Loading { position, .. } = &loaded.earlier {
+                loaded.earlier = EarlierHistory::Available(position.clone());
+            }
+            self.retained.push_back(RetainedHistory {
+                room_id: room_id.into(),
+                loaded,
+                scroll,
+            });
+            if self.retained.len() > RETAINED_ROOMS {
+                self.retained.pop_front();
+            }
+        }
+        if let Some(next) = next {
+            self.set_phase(HistoryPhase::Loaded(next.loaded));
+            Some(next.scroll)
+        } else {
+            self.set_phase(HistoryPhase::Idle);
+            None
+        }
+    }
+
+    fn retained_index(&self, room_id: &str) -> Option<usize> {
+        self.retained
+            .iter()
+            .position(|entry| entry.room_id == room_id)
+    }
+
+    pub(super) fn retain_joined_rooms(&mut self, rooms: &[Room]) {
+        self.retained
+            .retain(|entry| rooms.iter().any(|room| room.id == entry.room_id));
+    }
+
+    pub(super) fn discard_retained_history(&mut self, room_id: &str) {
+        if let Some(index) = self.retained_index(room_id) {
+            self.retained.remove(index);
+        }
+    }
+
+    pub(super) fn record_sync_update(
+        &mut self,
+        room_id: &str,
+        selected: bool,
+        incoming: RoomTimeline,
+    ) -> Option<usize> {
+        if selected || self.retained_index(room_id).is_some() {
+            self.record_update(room_id, selected, incoming)
+        } else {
+            None
+        }
     }
 
     pub(super) fn clear_pending_encryption_warning(&mut self, room_id: &str) {
@@ -193,15 +288,19 @@ impl RoomHistory {
                     .push(incoming.clone());
             }
             let affects_messages = affects_searchable_messages(&incoming);
-            let timeline = &mut loaded.timeline;
-            let changed = timeline.append(incoming);
-            if changed {
-                loaded.layout.invalidate();
-                if affects_messages {
-                    self.message_revision = self.message_revision.wrapping_add(1);
-                }
+            let changed = loaded.append(incoming);
+            if changed && affects_messages {
+                self.message_revision = self.message_revision.wrapping_add(1);
             }
-            return changed.then_some(timeline.messages().len());
+            return changed.then_some(loaded.timeline.messages().len());
+        }
+        if !selected && let Some(index) = self.retained_index(room_id) {
+            let loaded = &mut self.retained[index].loaded;
+            loaded.append(incoming);
+            if !loaded.can_retain() {
+                self.retained.remove(index);
+            }
+            return None;
         }
         self.awaiting_history
             .entry(room_id.to_owned())
@@ -293,8 +392,11 @@ impl WorkspaceScreen {
         let Some(live) = &mut self.live_rooms else {
             return;
         };
-        let earlier = matches!(request, RoomHistoryRequest::Before(_));
-        if !earlier
+        let earlier = match &request {
+            RoomHistoryRequest::Before(position) => Some(position.clone()),
+            _ => None,
+        };
+        if earlier.is_none()
             && matches!(&live.history.phase, HistoryPhase::Loaded(loaded) if matches!(loaded.earlier, EarlierHistory::Cached { refresh: Some(_) }))
         {
             return;
@@ -325,9 +427,12 @@ impl WorkspaceScreen {
                 cx.notify();
             });
         });
-        if earlier {
+        if let Some(position) = earlier {
             if let HistoryPhase::Loaded(loaded) = &mut live.history.phase {
-                loaded.earlier = EarlierHistory::Loading { _task: task };
+                loaded.earlier = EarlierHistory::Loading {
+                    position,
+                    _task: task,
+                };
             }
         } else if let HistoryPhase::Loaded(loaded) = &mut live.history.phase
             && let EarlierHistory::Cached { refresh } = &mut loaded.earlier
@@ -709,6 +814,42 @@ impl WorkspaceScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_history_restores_the_scroll_and_cursor_until_the_session_ends() {
+        let mut history = RoomHistory::default();
+        let mut timeline = ConversationTimeline::default();
+        timeline.append(RoomTimeline {
+            messages: vec![Message::new("$old", "Fixture", "09:12", "Earlier message")],
+            ..RoomTimeline::default()
+        });
+        history.set_phase(HistoryPhase::Loaded(Box::new(LoadedHistory {
+            timeline,
+            layout: TimelineLayoutCache::default(),
+            earlier: EarlierHistory::Loading {
+                position: "before-old".into(),
+                _task: Task::ready(()),
+            },
+            fetched_positions: HashSet::new(),
+        })));
+        let scroll = VirtualListScrollHandle::new();
+        scroll.set_offset(gpui_kit::point(px(0.), px(-120.)));
+        assert!(history.select(Some("one"), "two", scroll).is_none());
+        let restored = history
+            .select(Some("two"), "one", VirtualListScrollHandle::new())
+            .unwrap();
+        assert_eq!(restored.offset().y, px(-120.));
+        assert!(matches!(&history.phase, HistoryPhase::Loaded(loaded)
+            if matches!(&loaded.earlier, EarlierHistory::Available(cursor) if cursor == "before-old")));
+        assert!(history.message("$old").is_some());
+        assert!(history.select(Some("one"), "two", restored).is_none());
+        history.clear();
+        assert!(
+            history
+                .select(None, "one", VirtualListScrollHandle::new())
+                .is_none()
+        );
+    }
 
     #[test]
     fn search_revision_ignores_metadata_and_tracks_message_updates() {

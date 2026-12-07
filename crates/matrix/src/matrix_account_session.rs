@@ -3866,7 +3866,7 @@ mod tests {
                     "next_batch":"updated-name",
                     "rooms":{"join":{
                         "!zebra:example.org":{
-                            "timeline":{"events":[
+                            "timeline":{"limited":true,"prev_batch":"earlier-name","events":[
                                 {"type":"m.room.name","state_key":"","sender":"@alice:example.org",
                                  "origin_server_ts":12345,"event_id":"$new-name","content":{"name":"New name"}}
                             ]},
@@ -3894,6 +3894,7 @@ mod tests {
             .sync_room_updates(account.clone())
             .await
             .expect("sync should register the room name and typing activity");
+        assert_eq!(updated.history_gaps, ["!zebra:example.org"]);
         let updated_directory = updated
             .directory
             .expect("room state in the timeline updates the sidebar without a membership change");

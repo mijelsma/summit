@@ -6550,6 +6550,82 @@ fn switching_rooms_and_signing_out_drop_earlier_history_requests(cx: &mut TestAp
     assert!(sign_out.get());
 }
 
+#[gpui_kit::test]
+fn a_sync_gap_discards_retained_history_for_the_affected_room(cx: &mut TestAppContext) {
+    let studio = "!studio:example.org";
+    let other = "!other:example.org";
+    let adapter = room_requests([Box::pin(async move {
+        Ok(vec![
+            joined_channel(),
+            Room::new(other, "other", "", 0, Vec::new()),
+        ])
+    }) as FixtureRoomListFuture]);
+    adapter.history.borrow_mut().extend([
+        (
+            studio,
+            Box::pin(async { Ok(history_fixture_page(0..3, None)) }) as RoomHistoryFuture,
+        ),
+        (
+            other,
+            Box::pin(async { Ok(history_fixture_page(10..13, None)) }),
+        ),
+        (
+            studio,
+            Box::pin(async { Ok(history_fixture_page(30..33, Some("before-30"))) }),
+        ),
+    ]);
+    let released = Rc::new(Cell::new(false));
+    let waiting = Rc::new(Cell::new(None::<Waker>));
+    let ready = released.clone();
+    let waiter = waiting.clone();
+    adapter
+        .updates
+        .borrow_mut()
+        .push_back(Box::pin(poll_fn(move |cx| {
+            if ready.get() {
+                Poll::Ready(Ok(RoomSyncBatch {
+                    history_gaps: vec![studio.into()],
+                    ..RoomSyncBatch::default()
+                }))
+            } else {
+                waiter.set(Some(cx.waker().clone()));
+                Poll::Pending
+            }
+        })));
+    let window = open_restored_workspace(cx, adapter.clone());
+    cx.run_until_parked();
+    for index in [0usize, 1] {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("room", index), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    released.set(true);
+    waiting.take().expect("sync is waiting for its gap").wake();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.click(("room", 0usize), cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(adapter.requested_history.borrow().len(), 3);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let painted = gpui_kit::base::test_support::texts(window);
+        assert!(
+            painted
+                .iter()
+                .any(|text| text.text().starts_with("History entry 30"))
+        );
+        assert!(
+            painted
+                .iter()
+                .all(|text| !text.text().starts_with("History entry 0"))
+        );
+    })
+    .unwrap();
+}
+
 fn history_fixture_page(
     indices: std::ops::Range<usize>,
     previous: Option<&str>,

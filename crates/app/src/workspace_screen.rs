@@ -448,14 +448,19 @@ impl WorkspaceScreen {
         self.load_bookmarks(cx);
         self.message_link_copy = Default::default();
         self.message_pin_change = Default::default();
-        if let Some(live) = &mut self.live_rooms {
-            live.history.clear_selection();
+        let restored_scroll = self.live_rooms.as_mut().and_then(|live| {
+            let scroll = live.history.select(
+                previous_room.as_deref(),
+                &room_id,
+                self.timeline_scroll.clone(),
+            );
             live.mention_picker = None;
             // A file selection belongs to this visit to the conversation.
             live.clear_attachment_transfers();
             live.read_progress = read_progress::ReadProgress::Idle;
             live.typing = typing_presence::TypingPresence::default();
-        }
+            scroll
+        });
 
         let previous_draft = self.composer_draft(cx);
         let draft = self.drafts.switch(previous_room, previous_draft, &room_id);
@@ -470,7 +475,13 @@ impl WorkspaceScreen {
             );
             state.set_placeholder(placeholder, window, cx);
         });
-        self.load_room_history(RoomHistoryRequest::Recent, window, cx);
+        if let Some(scroll) = restored_scroll {
+            self.timeline_scroll = scroll;
+            self.retain_timeline_bottom(cx);
+            self.schedule_read_to_bottom(window, cx);
+        } else {
+            self.load_room_history(RoomHistoryRequest::Recent, window, cx);
+        }
         self.restore_saved_draft(window, cx);
         self.narrow_navigation.set_open(false, window, cx);
         cx.notify();
