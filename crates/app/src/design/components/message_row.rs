@@ -481,7 +481,7 @@ mod tests {
     fn remote_message_markup_remains_literal() {
         assert_eq!(
             plain_text_document("<img src=\"url\"> & **text**\nnext"),
-            "<p>&lt;img src=\"url\"&gt; &amp; **text**<br>next</p>",
+            "<p>&lt;img src=&quot;url&quot;&gt; &amp; **text**<br>next</p>",
         );
     }
 
