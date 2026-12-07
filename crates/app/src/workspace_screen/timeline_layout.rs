@@ -182,43 +182,54 @@ impl TimelineRowLayout {
             .map_or(px(0.), |_| px(dimension::MESSAGE_READ_RECEIPT + space::XS))
     }
 
-    pub(super) fn measure_plain_lines(
+    pub(super) fn measure_body_lines(
         &self,
         message: &Message,
         narrow: bool,
         width: Pixels,
         window: &Window,
     ) -> Option<usize> {
-        if self.header != MessageHeader::Continuation || message.formatted_body().is_some() {
-            return None;
+        let width = message_body_width(narrow, width, self.header);
+        if let Some(formatted) = message.formatted_body() {
+            let mut lines = formatted.code_line_count();
+            for (line, list_depth) in formatted.text_lines() {
+                let indent = px(list_depth as f32 * dimension::MESSAGE_LIST_INDENT);
+                lines += shaped_line_count(line, (width - indent).max(px(1.)), window)?.max(1);
+            }
+            return Some(lines);
         }
-        let body = message.body();
-        let style = window.text_style();
-        let run = TextRun {
-            len: body.len(),
-            font: style.font(),
-            color: style.color,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let lines = window
-            .text_system()
-            .shape_text(
-                SharedString::from(body.to_owned()),
-                px(typography::BODY),
-                &[run],
-                Some(message_body_width(narrow, width, self.header)),
-                None,
-            )
-            .ok()?;
-        Some(
-            lines
-                .iter()
-                .map(|line| line.wrap_boundaries.len() + 1)
-                .sum(),
-        )
+        (self.header == MessageHeader::Continuation)
+            .then(|| shaped_line_count(message.body(), width, window))
+            .flatten()
     }
+}
+
+fn shaped_line_count(body: &str, width: Pixels, window: &Window) -> Option<usize> {
+    let style = window.text_style();
+    let run = TextRun {
+        len: body.len(),
+        font: style.font(),
+        color: style.color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let lines = window
+        .text_system()
+        .shape_text(
+            SharedString::from(body.to_owned()),
+            px(typography::BODY),
+            &[run],
+            Some(width),
+            None,
+        )
+        .ok()?;
+    Some(
+        lines
+            .iter()
+            .map(|line| line.wrap_boundaries.len() + 1)
+            .sum(),
+    )
 }
 
 fn can_group(message: &Message) -> bool {
