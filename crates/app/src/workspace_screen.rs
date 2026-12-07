@@ -1405,6 +1405,7 @@ fn timeline_row_height(
         height
             + formatted.code_block_count() as f32 * dimension::MESSAGE_CODE_FRAME
             + formatted.block_count().saturating_sub(1) as f32 * dimension::MESSAGE_BLOCK_GAP
+            + formatted.list_item_gaps() as f32 * dimension::MESSAGE_LIST_ITEM_GAP
     } else {
         height
     }
