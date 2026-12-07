@@ -211,3 +211,55 @@ fn shared_item_list_pages_to_the_last_file_with_the_keyboard(cx: &mut TestAppCon
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn plain_message_link_opens_through_the_keyboard_details_menu(cx: &mut TestAppContext) {
+    let source =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let url = "https://example.test/guide?x=1&y=2#part";
+    source.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(async move {
+            Ok(RoomHistoryPage {
+                source: MatrixDataSource::Homeserver,
+                timeline: RoomTimeline {
+                    messages: vec![Message::new(
+                        "$plain-link",
+                        "Maya",
+                        "09:57",
+                        format!("Read ({url}), then continue."),
+                    )],
+                    ..RoomTimeline::default()
+                },
+                previous: None,
+            })
+        }),
+    ));
+    let window = open_restored_workspace(cx, source);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        for _ in 0..28 {
+            if window.find("message-details").focused() == Some(true) {
+                break;
+            }
+            window.press("tab", cx);
+            window.render_frame(cx);
+        }
+        assert_eq!(window.find("message-details").focused(), Some(true));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.within("popup-menu").find_by_label(url);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url().as_deref(), Some(url));
+}

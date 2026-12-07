@@ -1,4 +1,4 @@
-use std::{collections::HashSet, rc::Rc};
+use std::rc::Rc;
 
 use gpui_kit::{
     AnyElement, Context, FontWeight, IntoElement, Pixels, Role, TestSupportExt as _,
@@ -10,7 +10,7 @@ use gpui_kit::{
     prelude::*,
     px, rgb, uniform_list,
 };
-use matrix_workspace_core::{Message, Room, is_message_link};
+use matrix_workspace_core::{Message, Room};
 
 use super::WorkspaceScreen;
 use crate::design::tokens::{color::Palette, radius, space, typography};
@@ -93,23 +93,13 @@ impl SharedItems {
             if let Some(attachment) = message.attachment() {
                 items.files.push(item(0, attachment.name()));
             }
-            // Formatted text already provides validated links with the Matrix
-            // reply fallback and code blocks excluded. Plain text has no markup.
-            if let Some(formatted) = message.formatted_body() {
-                items.links.extend(
-                    formatted
-                        .links()
-                        .iter()
-                        .enumerate()
-                        .map(|(index, link)| item(index, link)),
-                );
-            } else if message.attachment().is_none() {
-                items.links.extend(
-                    plain_links(message.body())
-                        .enumerate()
-                        .map(|(index, link)| item(index, link)),
-                );
-            }
+            items.links.extend(
+                message
+                    .web_links()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, link)| item(index, link)),
+            );
         }
         items
     }
@@ -120,25 +110,6 @@ impl SharedItems {
             SharedFilter::Links => &self.links,
         }
     }
-}
-
-fn plain_links(text: &str) -> impl Iterator<Item = &str> {
-    let mut seen = HashSet::new();
-    text.split_whitespace()
-        .map(|word| {
-            let word = word.trim_end_matches(['.', ',', ';', '!']);
-            let word = word
-                .strip_prefix('(')
-                .and_then(|inner| inner.strip_suffix(')'))
-                .unwrap_or(word);
-            word.trim_matches(['<', '>', '"', '\''])
-        })
-        .filter(move |link| {
-            link.split_once("://").is_some_and(|(scheme, _)| {
-                scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
-            }) && is_message_link(link)
-                && seen.insert(*link)
-        })
 }
 
 impl WorkspaceScreen {
@@ -347,23 +318,5 @@ impl WorkspaceScreen {
                     .then(|| self.render_earlier_history(palette, cx.weak_entity(), None, cx)),
             )
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn finds_standalone_web_urls_once_and_rejects_other_schemes_and_userinfo() {
-        let text = "Read (https://example.test/wiki/Topic_(A)), then <https://example.test/page>. \
-                    Skip https://user@example.test/path, javascript:bad and https://example.test/page.";
-        assert_eq!(
-            plain_links(text).collect::<Vec<_>>(),
-            [
-                "https://example.test/wiki/Topic_(A)",
-                "https://example.test/page",
-            ]
-        );
     }
 }
