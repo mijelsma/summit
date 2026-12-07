@@ -500,6 +500,8 @@ impl WorkspaceScreen {
         let action = |id, label, request: Option<RoomHistoryRequest>| {
             let account = self.active_account(cx).cloned();
             let room_id = self.workspace.selected_room().map(|room| room.id.clone());
+            let screen = screen.clone();
+            let return_focus = return_focus.clone();
             Button::new(id)
                 .compact()
                 .ghost()

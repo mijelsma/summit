@@ -3884,10 +3884,7 @@ mod tests {
                             "account_data":{"events":[
                                 {"type":"m.fully_read","content":{"event_id":"$old"}}
                             ]},
-                            "unread_notifications":{"notification_count":3},
-                            "timeline":{"limited":true,"prev_batch":"older-position","events":[
-                                {"type":"m.room.message","sender":"@alice:example.org","origin_server_ts":60000,"event_id":"$old","content":{"msgtype":"m.text","body":"First synthetic message"}}
-                            ]}
+                            "unread_notifications":{"notification_count":3}
                         },
                         "!apple:example.org":{
                             "state":{"events":[
@@ -4166,6 +4163,24 @@ mod tests {
                 .await,
             Err(RoomHistoryError::RoomUnavailable),
         ));
+        let pagination_sync = Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .and(wiremock::matchers::query_param("since", "main-receipt"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "next_batch":"history-sync", "rooms":{"join":{
+                    "!zebra:example.org":{"timeline":{"limited":true,"prev_batch":"older-position","events":[
+                        {"type":"m.room.message","sender":"@alice:example.org","origin_server_ts":60000,
+                         "event_id":"$old","content":{"msgtype":"m.text","body":"First synthetic message"}}
+                    ]}}
+                }}
+            })))
+            .with_priority(1)
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        session.sync_room_updates(account.clone()).await.unwrap();
+        drop(pagination_sync);
+
         Mock::given(method("GET"))
             .and(wiremock::matchers::path_regex(r"/_matrix/client/v3/rooms/.*zebra.*/messages$"))
             .and(wiremock::matchers::query_param("dir", "b"))
