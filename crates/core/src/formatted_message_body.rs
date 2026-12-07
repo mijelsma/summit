@@ -86,6 +86,7 @@ pub struct FormattedMessageBody {
     excerpt: Option<String>,
     code_line_count: usize,
     block_count: usize,
+    list_item_gaps: usize,
     code_block_count: usize,
 }
 
@@ -95,7 +96,7 @@ impl FormattedMessageBody {
         parsed.sanitize_with(&SANITIZER);
         let mut layout = MarkupLayout::default();
         for node in parsed.children() {
-            layout.visit(node, false);
+            layout.visit(node, false, false);
         }
         let visible = layout.text.trim();
         if visible.is_empty() && layout.code.trim().is_empty() {
@@ -112,6 +113,7 @@ impl FormattedMessageBody {
             }),
             code_line_count: layout.code.lines().count(),
             block_count: layout.block_count,
+            list_item_gaps: layout.list_item_gaps,
             code_block_count: layout.code_block_count,
         })
     }
@@ -140,6 +142,10 @@ impl FormattedMessageBody {
         self.block_count
     }
 
+    pub fn list_item_gaps(&self) -> usize {
+        self.list_item_gaps
+    }
+
     pub fn code_block_count(&self) -> usize {
         self.code_block_count
     }
@@ -160,13 +166,29 @@ struct MarkupLayout {
     code: String,
     links: Vec<String>,
     block_count: usize,
+    list_item_gaps: usize,
     code_block_count: usize,
 }
 
 impl MarkupLayout {
-    fn visit(&mut self, node: NodeRef, in_code: bool) {
+    fn visit(&mut self, node: NodeRef, in_code: bool, in_list: bool) {
         if let Some(text) = node.as_text() {
-            self.visible(in_code).push_str(text.borrow().as_ref());
+            let text = text.borrow();
+            if in_code {
+                self.code.push_str(&text);
+            } else {
+                // HTML source indentation is collapsed by the rich-text renderer.
+                // Only block boundaries and <br> introduce visible line breaks.
+                for character in text.chars() {
+                    if matches!(character, ' ' | '\t' | '\r' | '\n' | '\x0c') {
+                        if !self.text.is_empty() && !self.text.ends_with([' ', '\n']) {
+                            self.text.push(' ');
+                        }
+                    } else {
+                        self.text.push(character);
+                    }
+                }
+            }
             return;
         }
         let Some(element) = node.as_element() else {
@@ -202,21 +224,33 @@ impl MarkupLayout {
                 | "h6"
                 | "hr"
                 | "li"
+                | "ol"
                 | "p"
                 | "pre"
                 | "tr"
+                | "ul"
         );
+        let list = matches!(tag, "ul" | "ol");
         if tag == "br" {
             self.visible(in_code).push('\n');
         } else if is_block {
-            self.block_count += 1;
-            finish_line(self.visible(in_code));
+            self.block_count += usize::from(!in_list);
+            self.finish_line(in_code);
         }
+        let mut list_items = 0usize;
         for child in node.children() {
-            self.visit(child, in_code);
+            if list
+                && child
+                    .as_element()
+                    .is_some_and(|element| element.name.local.as_ref() == "li")
+            {
+                list_items += 1;
+            }
+            self.visit(child, in_code, in_list || list);
         }
+        self.list_item_gaps += list_items.saturating_sub(1);
         if is_block {
-            finish_line(self.visible(in_code));
+            self.finish_line(in_code);
         }
     }
 
@@ -227,11 +261,15 @@ impl MarkupLayout {
             &mut self.text
         }
     }
-}
 
-fn finish_line(visible: &mut String) {
-    if !visible.is_empty() && !visible.ends_with('\n') {
-        visible.push('\n');
+    fn finish_line(&mut self, in_code: bool) {
+        let visible = self.visible(in_code);
+        if !in_code && visible.ends_with(' ') {
+            visible.pop();
+        }
+        if !visible.is_empty() && !visible.ends_with('\n') {
+            visible.push('\n');
+        }
     }
 }
 
@@ -304,6 +342,23 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn measures_list_content_independently_of_html_indentation_and_wrappers() {
+        let compact = FormattedMessageBody::from_html(
+            "<ul><li>One <b>two</b><ul><li>Inner</li><li>item</li></ul></li><li>Next<br><br>line</li></ul><p>After</p>",
+        )
+        .unwrap();
+        let indented = FormattedMessageBody::from_html(
+            "<ul>\n  <li><p>One\n   <b>two</b></p>\n    <ul>\n      <li><p>Inner</p></li>\n      <li>item</li>\n    </ul>\n  </li>\n  <li><p>Next<br><br>line</p></li>\n</ul>\n<p>After</p>",
+        )
+        .unwrap();
+        for formatted in [compact, indented] {
+            assert_eq!(formatted.line_lengths(), &[7, 5, 4, 4, 0, 4, 5]);
+            assert_eq!(formatted.block_count(), 2);
+            assert_eq!(formatted.list_item_gaps(), 2);
+        }
     }
 
     #[test]

@@ -5409,6 +5409,55 @@ fn detailed_message_metadata_remains_available_with_a_compact_header(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn formatted_list_leaves_normal_spacing_before_the_next_message(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut html = String::from("<ul>\n");
+    for _ in 0..8 {
+        html.push_str("  <li><p><strong>Fixture update</strong> covers the work scheduled for the next sprint and the checks we plan to finish this week.</p></li>\n");
+    }
+    html.push_str("  <li><p>Last fixture item.</p></li>\n</ul>");
+    let messages = vec![
+        Message::new("$formatted", "Maya", "10:24", "Fixture updates")
+            .with_formatted_body(FormattedMessageBody::from_html(&html)),
+        Message::new("$next", "Jordan", "10:25", "Next fixture message."),
+    ];
+    let presentation = WorkspacePresentation::new(
+        WorkspaceSnapshot::new(
+            "Fixture workspace",
+            vec![Room::new("fixture", "fixture", "", 0, messages)],
+            Some("fixture".into()),
+        )
+        .unwrap(),
+    );
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        presentation,
+        Rc::new(TestAppearanceStore::default()),
+    );
+    for width in [1180., 620., 1180.] {
+        cx.simulate_window_resize(window, size(px(width), px(1020.)));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let bottom = gpui_kit::base::test_support::texts(window)
+                .into_iter()
+                .find(|text| text.text() == "Last fixture item." && text.visible())
+                .expect("last list item should be painted")
+                .bounds()
+                .bottom();
+            let following = window.find(("message-content", 1usize)).bounds().top();
+            let gap = following - bottom;
+            assert!(
+                gap >= px(0.) && gap <= px(24.),
+                "gap at width {width}: {gap:?}"
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 fn formatted_code_keeps_its_width_and_copies_the_full_block(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for (width, appearance) in [

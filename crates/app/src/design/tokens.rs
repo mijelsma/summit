@@ -308,6 +308,8 @@ pub mod dimension {
     pub const MESSAGE_CODE_HEADER: f32 = 32.;
     pub const MESSAGE_CODE_FRAME: f32 = MESSAGE_CODE_HEADER + super::space::SM + 2.;
     pub const MESSAGE_BLOCK_GAP: f32 = 8.;
+    // Match the TextView list item's quarter-em spacing.
+    pub(crate) const MESSAGE_LIST_ITEM_GAP: f32 = super::typography::BODY * 0.25;
     pub const MESSAGE_ACCESSORIES: f32 = 30.;
 }
 
