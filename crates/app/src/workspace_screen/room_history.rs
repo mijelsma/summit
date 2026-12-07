@@ -13,14 +13,12 @@ use matrix_workspace_core::{
     RoomHistoryError, RoomHistoryPage, RoomHistoryRequest, RoomTimeline,
 };
 
-use super::{
-    TimelineRowLayout, WorkspaceScreen, conversation_width, timeline_layout::TimelineLayoutCache,
-};
+use super::{WorkspaceScreen, timeline_layout::TimelineLayoutCache};
 use crate::{
     WorkspaceStatus,
     design::{
         components::{ConversationView, WorkspaceEmptyState, status_banner, workspace_empty_state},
-        tokens::{breakpoint, color::Palette, dimension, typography},
+        tokens::{color::Palette, dimension, typography},
     },
 };
 
@@ -319,7 +317,7 @@ impl WorkspaceScreen {
                     return;
                 }
                 if let RoomHistoryRequest::Before(position) = request {
-                    screen.finish_earlier_history(position, result, window);
+                    screen.finish_earlier_history(position, result);
                     screen.continue_history_browse(window, cx);
                 } else {
                     screen.finish_recent_history(&room_id, result);
@@ -411,7 +409,6 @@ impl WorkspaceScreen {
         &mut self,
         requested: String,
         result: Result<RoomHistoryPage, RoomHistoryError>,
-        window: &Window,
     ) {
         let Some(live) = &mut self.live_rooms else {
             return;
@@ -432,59 +429,13 @@ impl WorkspaceScreen {
         loaded.earlier = EarlierHistory::with_position(
             previous.filter(|position| !loaded.fetched_positions.contains(position)),
         );
-        let timeline = &mut loaded.timeline;
-        let width = window.viewport_size().width;
-        let narrow = width < px(breakpoint::NARROW);
-        let room = self.workspace.selected_room();
-        let extras = &self.message_extras;
-        let height = |timeline: &ConversationTimeline,
-                      index: usize,
-                      first_unread: Option<usize>,
-                      readers_by_event: &HashMap<&str, Vec<&str>>| {
-            let messages = timeline.messages();
-            let message = &messages[index];
-            let layout = TimelineRowLayout::for_message(
-                message,
-                index.checked_sub(1).map(|previous| &messages[previous]),
-                first_unread == Some(index),
-                readers_by_event,
-            );
-            super::timeline_message_height(
-                message,
-                extras,
-                narrow,
-                conversation_width(width),
-                timeline.has_reactions(&message.id),
-                &layout,
-                window,
-            )
-        };
-        let old_first_height = (!timeline.messages().is_empty())
-            .then(|| height(timeline, 0, None, &timeline.public_readers_by_event()));
         if affects_searchable_messages(&incoming) {
             live.history.message_revision = live.history.message_revision.wrapping_add(1);
         }
-        let inserted = timeline.prepend(incoming);
-        // Overlapping pages can still update receipts, edits or reactions.
-        loaded.layout.invalidate();
-        let Some(old_first_height) = old_first_height.filter(|_| inserted > 0) else {
-            return;
-        };
-        let first_unread =
-            room.and_then(|room| room.read_state.first_unread_index(timeline.messages()));
-        let readers_by_event = timeline.public_readers_by_event();
-        let inserted_height = (0..inserted).fold(px(0.), |total, index| {
-            total + height(timeline, index, first_unread, &readers_by_event)
-        });
-        // The first retained message can lose its date or author header when
-        // it joins a group in the preceding page.
-        let boundary_change =
-            height(timeline, inserted, first_unread, &readers_by_event) - old_first_height;
-        // GPUI clamps this offset on the next layout, once the new rows exist.
-        // Keep the same pixel in the old rows under the reader's viewport.
-        let mut offset = self.timeline_scroll.offset();
-        offset.y = offset.y.min(px(0.)) - inserted_height - boundary_change;
-        self.timeline_scroll.set_offset(offset);
+        let inserted = loaded.timeline.prepend(incoming);
+        // Headings and lists can only be measured during GPUI layout. Apply the
+        // scroll adjustment after their actual row heights are available.
+        loaded.layout.prepend(inserted);
     }
 
     pub(super) fn conversation_messages<'a>(&'a self, cx: &App) -> &'a [Message] {
@@ -683,8 +634,8 @@ impl WorkspaceScreen {
         narrow: bool,
         width: Pixels,
         palette: Palette,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let state = match self.current_live_rooms(cx).map(|live| &live.history.phase) {
             Some(HistoryPhase::Loaded(loaded)) if !loaded.timeline.messages().is_empty() => {

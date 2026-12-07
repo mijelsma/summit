@@ -5535,6 +5535,64 @@ fn formatted_list_leaves_normal_spacing_before_the_next_message(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn formatted_headings_and_lists_end_above_the_next_message(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut html = String::new();
+    for team in ["Design", "Documentation", "Operations"] {
+        html.push_str(&format!("<h2>{team}</h2><h3>Last week</h3><ul>"));
+        html.push_str(
+            "<li><strong>Drafted</strong> the example workflow.</li><li>Reviewed notes.</li></ul>",
+        );
+        html.push_str("<h3>This week</h3><ul><li>Check each supported layout against the fixture, including wrapped phrases and compact windows.</li><li>Confirm the next revision.</li></ul>");
+    }
+    html.push_str("<ul><li>Last synthetic bullet.</li></ul>");
+    let presentation = WorkspacePresentation::new(
+        WorkspaceSnapshot::new(
+            "Fixture workspace",
+            vec![Room::new(
+                "fixture",
+                "fixture",
+                "",
+                0,
+                vec![
+                    Message::new("$formatted", "Maya", "10:24", "Fixture updates")
+                        .with_formatted_body(FormattedMessageBody::from_html(&html)),
+                    Message::new("$next", "Jordan", "10:25", "Next fixture message."),
+                ],
+            )],
+            Some("fixture".into()),
+        )
+        .unwrap(),
+    );
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        presentation,
+        Rc::new(TestAppearanceStore::default()),
+    );
+    for width in [1180., 620., 1180.] {
+        cx.simulate_window_resize(window, size(px(width), px(1420.)));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let last_bullet = gpui_kit::base::test_support::texts(window)
+                .into_iter()
+                .find(|text| text.text() == "Last synthetic bullet.")
+                .expect("last list item should be painted");
+            let bottom = last_bullet.bounds().bottom();
+            let following = window.find(("message-content", 1usize)).bounds().top();
+            let gap = following - bottom;
+            assert!(
+                gap >= px(0.) && gap <= px(24.),
+                "gap at width {width}: {gap:?}"
+            );
+            assert!(last_bullet.visible());
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 fn formatted_code_keeps_its_width_and_copies_the_full_block(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for (width, appearance) in [
@@ -6316,6 +6374,11 @@ fn earlier_history_retries_deduplicates_and_preserves_the_visible_row(cx: &mut T
     let room = "!studio:example.org";
     let first = history_fixture_page(30..60, Some("before-30"));
     let mut overlapping = history_fixture_page(24..31, Some("before-24"));
+    overlapping.timeline.messages[0] = history_fixture_message(24).with_formatted_body(
+        FormattedMessageBody::from_html(
+            "<ul>\n  <li><p><strong>Earlier</strong> update.</p></li>\n  <li>Decision and next steps.</li>\n</ul>",
+        ),
+    );
     overlapping
         .timeline
         .messages

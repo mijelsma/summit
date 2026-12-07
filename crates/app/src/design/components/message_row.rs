@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
 use gpui_kit::component::{
+    ActiveTheme as _,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
-    text::{TextView, TextViewStyle},
+    text::{TextView, TextViewState, TextViewStyle},
 };
 use gpui_kit::{
-    Anchor, AnyElement, ClipboardItem, FontWeight, IntoElement, Overflow, Pixels, RenderImage,
-    StyleRefinement, TestSupportExt as _, div, prelude::*, px, rems, rgb,
+    Anchor, AnyElement, App, AvailableSpace, ClipboardItem, FontWeight, IntoElement, Overflow,
+    Pixels, RenderImage, StyleRefinement, TestSupportExt as _, Window, div, prelude::*, px, rems,
+    rgb, size,
 };
 use matrix_workspace_core::{Message, is_message_link};
 
@@ -15,7 +17,10 @@ use super::{AvatarStyle, attachment_card, avatar};
 
 use crate::{
     MessageExtras,
-    design::tokens::{color::Palette, dimension, space, typography},
+    design::tokens::{
+        color::{self, Palette},
+        dimension, space, typography,
+    },
     open_external_url::open_external_url,
 };
 
@@ -93,58 +98,7 @@ pub(crate) fn message_row(
                 TextView::markdown("message-body", message.body().to_owned())
             }
         };
-        let mut code = StyleRefinement::default()
-            .whitespace_nowrap()
-            .pt(px(dimension::MESSAGE_CODE_HEADER))
-            .pb(px(space::SM))
-            .bg(rgb(palette.surface_subtle))
-            .border_color(rgb(palette.border));
-        code.overflow.x = Some(Overflow::Scroll);
-        // Keep vertical mouse-wheel gestures for the conversation rather than
-        // converting them into horizontal movement inside the code block.
-        code.restrict_scroll_to_axis = Some(true);
-        body.style(
-            TextViewStyle::default()
-                .paragraph_gap(rems(0.5))
-                .code_block(code),
-        )
-        .code_block_actions(move |block, _, _| {
-            let code = block.code();
-            div()
-                .flex()
-                .items_center()
-                .gap(px(space::SM))
-                .text_size(px(typography::SECTION))
-                .text_color(rgb(palette.text_muted))
-                .child(block.lang().unwrap_or_else(|| "Code".into()))
-                .child(
-                    Button::new("copy-code")
-                        .ghost()
-                        .compact()
-                        .h(px(space::XL))
-                        .label("Copy")
-                        .accessibility_label("Copy code")
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
-                        }),
-                )
-        })
-        .link(|link, _| is_message_link(link.url.as_str()).then(|| link.clone()))
-        .on_link_click(|url, _, _, cx| {
-            if is_message_link(url.as_str()) {
-                open_external_url(url.as_str(), cx);
-            }
-        })
-        .selectable(true)
-        .scrollable(false)
-        .w(body_width)
-        .max_w(body_width)
-        .min_w(px(0.))
-        .whitespace_normal()
-        .text_size(px(typography::BODY))
-        .when(redacted, |text| text.text_color(rgb(palette.text_muted)))
-        .line_height(px(dimension::MESSAGE_LINE))
-        .into_any_element()
+        styled_message_body(body, body_width, palette, redacted).into_any_element()
     };
     let mut content = div()
         .id(("message-content", index))
@@ -281,6 +235,84 @@ pub(crate) fn message_row(
                 }))
                 .child(action)
         }))
+}
+
+pub(crate) fn formatted_message_height(
+    html: &str,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pixels {
+    // Measure the same document without touching a visible row's selection state.
+    let state = cx.new(|cx| TextViewState::html(html, cx));
+    let palette = color::for_dark_mode(cx.theme().is_dark());
+    styled_message_body(TextView::new(&state), width, palette, false)
+        .into_any_element()
+        .layout_as_root(
+            size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
+            window,
+            cx,
+        )
+        .height
+}
+
+fn styled_message_body(
+    body: TextView,
+    body_width: Pixels,
+    palette: Palette,
+    redacted: bool,
+) -> TextView {
+    let mut code = StyleRefinement::default()
+        .whitespace_nowrap()
+        .pt(px(dimension::MESSAGE_CODE_HEADER))
+        .pb(px(space::SM))
+        .bg(rgb(palette.surface_subtle))
+        .border_color(rgb(palette.border));
+    code.overflow.x = Some(Overflow::Scroll);
+    // Keep vertical mouse-wheel gestures for the conversation rather than
+    // converting them into horizontal movement inside the code block.
+    code.restrict_scroll_to_axis = Some(true);
+    body.style(
+        TextViewStyle::default()
+            .paragraph_gap(rems(0.5))
+            .code_block(code),
+    )
+    .code_block_actions(move |block, _, _| {
+        let code = block.code();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(space::SM))
+            .text_size(px(typography::SECTION))
+            .text_color(rgb(palette.text_muted))
+            .child(block.lang().unwrap_or_else(|| "Code".into()))
+            .child(
+                Button::new("copy-code")
+                    .ghost()
+                    .compact()
+                    .h(px(space::XL))
+                    .label("Copy")
+                    .accessibility_label("Copy code")
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
+                    }),
+            )
+    })
+    .link(|link, _| is_message_link(link.url.as_str()).then(|| link.clone()))
+    .on_link_click(|url, _, _, cx| {
+        if is_message_link(url.as_str()) {
+            open_external_url(url.as_str(), cx);
+        }
+    })
+    .selectable(true)
+    .scrollable(false)
+    .w(body_width)
+    .max_w(body_width)
+    .min_w(px(0.))
+    .whitespace_normal()
+    .text_size(px(typography::BODY))
+    .when(redacted, |text| text.text_color(rgb(palette.text_muted)))
+    .line_height(px(dimension::MESSAGE_LINE))
 }
 
 fn message_details(

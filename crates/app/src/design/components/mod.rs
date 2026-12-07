@@ -48,8 +48,8 @@ pub use homeserver_connection::homeserver_connection;
 pub(crate) use image_thumbnail::{ImageThumbnailContent, image_thumbnail_frame};
 pub(crate) use message_action_bar::MessageActionBar;
 pub(crate) use message_row::{
-    MessageBodyFormat, MessageHeader, MessageRowAccessories, MessageRowStyle, message_body_width,
-    message_row, reaction_pill,
+    MessageBodyFormat, MessageHeader, MessageRowAccessories, MessageRowStyle,
+    formatted_message_height, message_body_width, message_row, reaction_pill,
 };
 pub(crate) use preference_navigation_row::preference_navigation_row;
 pub(crate) use reply_context::ReplyContext;

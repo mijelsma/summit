@@ -1,19 +1,35 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
-use gpui_kit::{Font, Pixels, SharedString, Size, TextRun, Window, px, size};
-use matrix_workspace_core::{ConversationTimeline, MemberAvatar, Message, RoomReadState};
+use gpui_kit::{App, Font, Pixels, SharedString, Size, TextRun, Window, px, size};
+use matrix_workspace_core::{
+    ConversationTimeline, FormattedMessageBody, MemberAvatar, Message, RoomReadState,
+};
 
 use crate::{
     MessageExtras,
     design::{
-        components::{MessageHeader, message_body_width},
+        components::{MessageHeader, formatted_message_height, message_body_width},
         tokens::{dimension, space, typography},
     },
 };
 
 #[derive(Default)]
 pub(super) struct TimelineLayoutCache {
-    current: RefCell<Option<(TimelineLayoutKey, Rc<TimelineLayout>)>>,
+    state: RefCell<LayoutCacheState>,
+}
+
+#[derive(Default)]
+struct LayoutCacheState {
+    prepared: Option<(TimelineLayoutKey, Rc<TimelineLayout>)>,
+    formatted_heights: HashMap<String, FormattedHeight>,
+    dirty: bool,
+    prepended: usize,
+}
+
+struct FormattedHeight {
+    body: FormattedMessageBody,
+    width: Pixels,
+    height: Pixels,
 }
 
 #[derive(PartialEq)]
@@ -22,6 +38,7 @@ pub(super) struct TimelineLayoutKey {
     pub(super) width: Pixels,
     pub(super) narrow: bool,
     pub(super) font: Font,
+    pub(super) rem_size: Pixels,
 }
 
 /// Derived geometry for one history and viewport. The message content stays with
@@ -35,7 +52,13 @@ pub(super) struct TimelineLayout {
 
 impl TimelineLayoutCache {
     pub(super) fn invalidate(&mut self) {
-        self.current.get_mut().take();
+        self.state.get_mut().dirty = true;
+    }
+
+    pub(super) fn prepend(&mut self, count: usize) {
+        let state = self.state.get_mut();
+        state.prepended += count;
+        state.dirty = true;
     }
 
     pub(super) fn prepare(
@@ -44,31 +67,59 @@ impl TimelineLayoutCache {
         timeline: Option<&ConversationTimeline>,
         messages: &[Message],
         extras: &HashMap<String, MessageExtras>,
-        window: &Window,
-    ) -> Rc<TimelineLayout> {
-        let mut current = self.current.borrow_mut();
-        if let Some((cached_key, layout)) = current.as_ref()
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Rc<TimelineLayout>, Pixels) {
+        let mut state = self.state.borrow_mut();
+        if let Some((cached_key, layout)) = state.prepared.as_ref()
+            && !state.dirty
             && cached_key == &key
             && layout.rows.len() == messages.len()
         {
-            return layout.clone();
+            return (layout.clone(), px(0.));
         }
-        let layout = Rc::new(TimelineLayout::measure(
-            &key, timeline, messages, extras, window,
-        ));
-        *current = Some((key, layout.clone()));
-        layout
+        if state.prepared.as_ref().is_some_and(|(previous, _)| {
+            previous.font != key.font || previous.rem_size != key.rem_size
+        }) {
+            state.formatted_heights.clear();
+        }
+        let layout = Rc::new(state.measure(&key, timeline, messages, extras, window, cx));
+        let prepended = std::mem::take(&mut state.prepended);
+        let prepend_height = if prepended > 0 {
+            state.prepared.as_ref().map_or(px(0.), |(_, previous)| {
+                // A new predecessor can change the first retained message's
+                // header or divider. Include that difference in the anchor.
+                match (previous.sizes.get(1), layout.sizes.get(1 + prepended)) {
+                    (Some(old_first), Some(new_first)) => {
+                        layout.sizes[1..=prepended]
+                            .iter()
+                            .map(|row| row.height)
+                            .sum::<Pixels>()
+                            + new_first.height
+                            - old_first.height
+                    }
+                    _ => px(0.),
+                }
+            })
+        } else {
+            px(0.)
+        };
+        state.prepared = Some((key, layout.clone()));
+        state.dirty = false;
+        (layout, prepend_height)
     }
 }
 
-impl TimelineLayout {
+impl LayoutCacheState {
     fn measure(
+        &mut self,
         key: &TimelineLayoutKey,
         timeline: Option<&ConversationTimeline>,
         messages: &[Message],
         extras: &HashMap<String, MessageExtras>,
-        window: &Window,
-    ) -> Self {
+        window: &mut Window,
+        cx: &mut App,
+    ) -> TimelineLayout {
         let unread_index = key
             .read_state
             .as_ref()
@@ -90,6 +141,8 @@ impl TimelineLayout {
         if timeline.is_some() {
             sizes.push(size(key.width, px(dimension::HISTORY_CONTROL_ROW)));
         }
+        // Reuse measurements during sync while dropping stale or redacted bodies.
+        let mut previous_heights = std::mem::take(&mut self.formatted_heights);
         for (index, message) in messages.iter().enumerate() {
             let row = TimelineRowLayout::for_message(
                 message,
@@ -97,6 +150,23 @@ impl TimelineLayout {
                 unread_index == Some(index),
                 &readers_by_event,
             );
+            let rich_body_height = message
+                .formatted_body()
+                .filter(|_| !message.is_redacted() && message.attachment().is_none())
+                .map(|body| {
+                    let width = message_body_width(key.narrow, key.width, row.header);
+                    let measured = previous_heights
+                        .remove(&message.id)
+                        .filter(|cached| cached.width == width && cached.body.html() == body.html())
+                        .unwrap_or_else(|| FormattedHeight {
+                            body: body.clone(),
+                            width,
+                            height: formatted_message_height(body.html(), width, window, cx),
+                        });
+                    let height = measured.height;
+                    self.formatted_heights.insert(message.id.clone(), measured);
+                    height
+                });
             let height = super::timeline_message_height(
                 message,
                 extras,
@@ -104,13 +174,14 @@ impl TimelineLayout {
                 key.width,
                 timeline.is_some_and(|timeline| timeline.has_reactions(&message.id)),
                 &row,
+                rich_body_height,
                 window,
             );
             sizes.push(size(key.width, height));
             rows.push(row);
         }
         let height = sizes.iter().fold(px(0.), |total, row| total + row.height);
-        Self {
+        TimelineLayout {
             rows,
             sizes: Rc::new(sizes),
             height,
@@ -182,7 +253,7 @@ impl TimelineRowLayout {
             .map_or(px(0.), |_| px(dimension::MESSAGE_READ_RECEIPT + space::XS))
     }
 
-    pub(super) fn measure_body_lines(
+    pub(super) fn measure_plain_lines(
         &self,
         message: &Message,
         narrow: bool,
@@ -190,14 +261,6 @@ impl TimelineRowLayout {
         window: &Window,
     ) -> Option<usize> {
         let width = message_body_width(narrow, width, self.header);
-        if let Some(formatted) = message.formatted_body() {
-            let mut lines = formatted.code_line_count();
-            for (line, list_depth) in formatted.text_lines() {
-                let indent = px(list_depth as f32 * dimension::MESSAGE_LIST_INDENT);
-                lines += shaped_line_count(line, (width - indent).max(px(1.)), window)?.max(1);
-            }
-            return Some(lines);
-        }
         (self.header == MessageHeader::Continuation)
             .then(|| shaped_line_count(message.body(), width, window))
             .flatten()
@@ -255,7 +318,7 @@ mod tests {
         cx: &mut gpui_kit::TestAppContext,
     ) {
         let (_, cx) = cx.add_window_view(|_, _| gpui_kit::EmptyView);
-        cx.update(|window, _| {
+        cx.update(|window, cx| {
             let mut cache = TimelineLayoutCache::default();
             let mut timeline = ConversationTimeline::default();
             timeline.append(matrix_workspace_core::RoomTimeline {
@@ -265,17 +328,28 @@ mod tests {
                 ],
                 ..Default::default()
             });
+            let rem_size = window.rem_size();
             let key = |width, read_state, font| TimelineLayoutKey {
                 width: px(width),
                 narrow: width < 720.,
                 read_state,
                 font,
+                rem_size,
             };
             let extras = HashMap::new();
-            let prepare = |cache: &TimelineLayoutCache, key| {
-                cache.prepare(key, Some(&timeline), timeline.messages(), &extras, window)
-            };
             let font = window.text_style().font();
+            let mut prepare = |cache: &TimelineLayoutCache, key| {
+                cache
+                    .prepare(
+                        key,
+                        Some(&timeline),
+                        timeline.messages(),
+                        &extras,
+                        window,
+                        cx,
+                    )
+                    .0
+            };
             let wide = prepare(&cache, key(800., None, font.clone()));
             let same = prepare(&cache, key(800., None, font.clone()));
             assert!(Rc::ptr_eq(&wide, &same));
