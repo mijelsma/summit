@@ -13,6 +13,7 @@ mod browser_storage_locks;
 mod call_alerts;
 #[cfg(target_family = "wasm")]
 pub use browser_storage_locks::BrowserStorageLocks;
+mod conversation_search;
 mod create_channel;
 mod create_group;
 mod device_verification;
@@ -20,6 +21,8 @@ mod direct_chat;
 mod download_attachment;
 mod draft_cipher;
 mod edit_message;
+#[cfg(not(target_family = "wasm"))]
+mod encrypted_history_index;
 mod homeserver_input;
 mod homeserver_probe;
 mod join_channel;

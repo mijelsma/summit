@@ -28,7 +28,7 @@ zeroize.workspace = true
 directories.workspace = true
 getrandom.workspace = true
 keyring.workspace = true
-matrix-sdk = { workspace = true, features = ["bundled-sqlite", "e2e-encryption", "local-server", "markdown", "rustls-aws-lc-rs"] }
+matrix-sdk = { workspace = true, features = ["bundled-sqlite", "e2e-encryption", "experimental-search", "local-server", "markdown", "rustls-aws-lc-rs"] }
 open = "=5.4.5"
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "stream"] }
 tempfile.workspace = true

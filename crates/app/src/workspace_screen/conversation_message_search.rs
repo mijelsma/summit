@@ -1,10 +1,13 @@
+use std::{collections::HashSet, rc::Rc};
+
 use gpui_kit::{
     Anchor, AnyElement, App, ClipboardItem, Context, Entity, Focusable, IntoElement, Render,
     Subscription, Task, TestSupportExt as _, WeakEntity, Window,
     assets::IconName,
     component::{
-        ActiveTheme as _, IndexPath, WindowExt as _,
+        IndexPath, WindowExt as _,
         button::Button,
+        input::{Input, InputEvent, InputState},
         list::{List, ListDelegate, ListEvent, ListItem, ListState},
         menu::{DropdownMenu as _, PopupMenuItem},
     },
@@ -12,35 +15,40 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use matrix_workspace_core::{AuthenticatedAccount, Message, Room};
+use matrix_workspace_core::{
+    AuthenticatedAccount, ConversationSearchError, Message, Room, RoomAccess,
+};
 
-use super::WorkspaceScreen;
+use super::{WorkspaceScreen, message_actions::MessageActionTarget};
 use crate::{
     design::{
         components::ConversationView,
-        tokens::{color, dimension, space, typography},
+        tokens::{dimension, space, typography},
     },
     presentation::conversation_label,
 };
 
 struct MessageSearch {
+    input: Entity<InputState>,
     results: Entity<ListState<MessageResults>>,
     room_observer: Option<Subscription>,
     message_revision: Option<u64>,
     _events: Subscription,
+    _input: Subscription,
 }
 
 struct MessageResults {
     screen: WeakEntity<WorkspaceScreen>,
     account: Option<AuthenticatedAccount>,
     room_id: String,
-    matches: Vec<MessageMatch>,
+    source: Option<Rc<dyn RoomAccess>>,
+    matches: Vec<Message>,
     query: String,
-}
-
-struct MessageMatch {
-    event_id: String,
-    timeline_index: usize,
+    next: Option<String>,
+    error: Option<ConversationSearchError>,
+    generation: u64,
+    loading: bool,
+    more: Option<Task<()>>,
 }
 
 impl WorkspaceScreen {
@@ -124,24 +132,28 @@ impl WorkspaceScreen {
             screen: screen.downgrade(),
             account,
             room_id,
+            source: self.current_live_rooms(cx).map(|live| live.source.clone()),
             matches: Vec::new(),
             query: String::new(),
+            next: None,
+            error: None,
+            generation: 0,
+            loading: false,
+            more: None,
         };
         let message_revision = self
             .current_live_rooms(cx)
             .map(|live| live.history.message_revision());
         let search =
             cx.new(|cx| MessageSearch::new(&screen, results, message_revision, window, cx));
-        let focus = search.read(cx).results.read(cx).focus_handle(cx);
+        let focus = search.read(cx).input.read(cx).focus_handle(cx);
         window.open_dialog(cx, move |dialog, window, _| {
             let closing = search.clone();
             dialog
                 .title(title.clone())
                 .max_w(window.viewport_size().width - px(space::XL))
                 .on_ok(|_, _, _| false)
-                .on_close(move |_, _, cx| {
-                    closing.update(cx, |search, _| search.room_observer = None)
-                })
+                .on_close(move |_, _, cx| closing.update(cx, |search, cx| search.cancel(cx)))
                 .child(search.clone())
         });
         window.defer(cx, move |window, cx| focus.focus(window, cx));
@@ -156,14 +168,20 @@ impl MessageSearch {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let list = cx.new(|cx| ListState::new(results, window, cx).searchable(true));
+        let list = cx.new(|cx| ListState::new(results, window, cx).searchable(false));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search messages"));
+        let submission = cx.subscribe_in(&input, window, |search, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                search.submit(window, cx);
+            }
+        });
         let events = cx.subscribe_in(
             &list,
             window,
             |search, list, event, window, cx| match event {
                 ListEvent::Confirm(index) => {
                     if let Some(message) = list.read(cx).delegate().matches.get(index.row) {
-                        search.jump_to(message.event_id.clone(), window, cx);
+                        search.jump_to(message.id.clone(), window, cx);
                     }
                 }
                 ListEvent::Cancel => search.close(window, cx),
@@ -184,8 +202,6 @@ impl MessageSearch {
                 .read(cx)
                 .current_live_rooms(cx)
                 .map(|live| live.history.message_revision());
-            // The pager also changes state when no messages are added.
-            cx.notify();
             if search.message_revision == revision {
                 return;
             }
@@ -198,14 +214,14 @@ impl MessageSearch {
                 let selected = list
                     .selected_index()
                     .and_then(|index| results.matches.get(index.row))
-                    .map(|hit| hit.event_id.clone());
+                    .map(|hit| hit.id.clone());
                 // Resolve against current messages so edits and redactions also
                 // invalidate matches while the dialog is open.
-                list.delegate_mut().refresh_matches(cx);
+                list.delegate_mut().refresh_visible_messages(cx);
                 let matches = &list.delegate().matches;
                 let selection = (!matches.is_empty()).then(|| {
                     let row = selected
-                        .and_then(|id| matches.iter().position(|hit| hit.event_id == id))
+                        .and_then(|id| matches.iter().position(|hit| hit.id == id))
                         .unwrap_or_default();
                     IndexPath::new(row)
                 });
@@ -214,17 +230,37 @@ impl MessageSearch {
             });
         });
         Self {
+            input,
             results: list,
             room_observer: Some(room_observer),
             message_revision,
             _events: events,
+            _input: submission,
         }
     }
 
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.room_observer = None;
+        self.results.update(cx, |list, _| {
+            let results = list.delegate_mut();
+            results.generation += 1;
+            results.more = None;
+        });
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.room_observer.take().is_some() {
+        if self.room_observer.is_some() {
+            self.cancel(cx);
             window.close_dialog(cx);
         }
+    }
+
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.input.read(cx).value();
+        self.results.update(cx, |list, cx| {
+            list.set_query(&query, window, cx);
+            list.focus_handle(cx).focus(window, cx);
+        });
     }
 
     fn jump_to(&mut self, event_id: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -235,7 +271,19 @@ impl MessageSearch {
         let account = results.account.clone();
         let _ = screen.update(cx, |screen, cx| {
             if screen.is_selected_conversation(account.as_ref(), &room_id, cx) {
-                screen.reveal_message(event_id, window, cx);
+                if let Some(account) = account {
+                    screen.reveal_message_reference(
+                        MessageActionTarget {
+                            account,
+                            room_id,
+                            message_id: event_id,
+                        },
+                        window,
+                        cx,
+                    );
+                } else {
+                    screen.reveal_message(event_id, window, cx);
+                }
             }
         });
     }
@@ -243,32 +291,38 @@ impl MessageSearch {
 
 impl Render for MessageSearch {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let list = self.results.read(cx);
-        let results = list.delegate();
-        let history = results.screen.upgrade().and_then(|entity| {
-            let screen = entity.read(cx);
-            let live = screen.current_live_rooms(cx)?;
-            (results.is_current(screen, cx) && live.history.timeline().is_some()).then(|| {
-                screen.render_earlier_history(
-                    color::for_dark_mode(cx.theme().is_dark()),
-                    entity.downgrade(),
-                    Some(list.focus_handle(cx)),
-                    cx,
-                )
-            })
-        });
         div()
             .id("room-message-search-dialog")
             .test_support()
             .flex()
             .flex_col()
+            .gap(px(space::SM))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(space::SM))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .child(Input::new(&self.input).id("room-message-search-input")),
+                    )
+                    .child(
+                        Button::new("submit-room-search").label("Search").on_click(
+                            cx.listener(|search, _, window, cx| search.submit(window, cx)),
+                        ),
+                    ),
+            )
             .child(
                 List::new(&self.results)
                     .h_auto()
-                    .search_placeholder("Search loaded messages")
                     .max_h(window.viewport_size().height * 0.48),
             )
-            .children(history)
+            .when(
+                self.results.read(cx).delegate().error.is_some()
+                    && !self.results.read(cx).delegate().matches.is_empty(),
+                |view| view.child("Could not load more results. Submit your search to try again."),
+            )
     }
 }
 
@@ -277,36 +331,107 @@ impl MessageResults {
         screen.is_selected_conversation(self.account.as_ref(), &self.room_id, cx)
     }
 
-    fn messages<'a>(&self, cx: &'a App) -> &'a [Message] {
-        self.screen.upgrade().map_or(&[], |screen| {
-            let screen = screen.read(cx);
-            if self.is_current(screen, cx) {
-                screen.conversation_messages(cx)
-            } else {
-                &[]
-            }
-        })
-    }
-
-    fn matches_query(&self, message: &Message) -> bool {
-        !message.is_redacted() && message.body().to_lowercase().contains(&self.query)
-    }
-
-    fn refresh_matches(&mut self, cx: &App) {
-        self.matches = if self.query.is_empty() {
-            Vec::new()
-        } else {
-            self.messages(cx)
-                .iter()
-                .enumerate()
-                .rev()
-                .filter(|(_, message)| self.matches_query(message))
-                .map(|(timeline_index, message)| MessageMatch {
-                    event_id: message.id.clone(),
-                    timeline_index,
-                })
-                .collect()
+    fn refresh_visible_messages(&mut self, cx: &App) {
+        let Some(screen) = self.screen.upgrade() else {
+            return;
         };
+        let screen = screen.read(cx);
+        if !self.is_current(screen, cx) {
+            return;
+        }
+        let visible = screen.conversation_messages(cx);
+        if self.source.is_none() {
+            let query = self.query.to_lowercase();
+            self.matches = visible
+                .iter()
+                .rev()
+                .filter(|message| {
+                    !message.is_redacted() && message.body().to_lowercase().contains(&query)
+                })
+                .cloned()
+                .collect();
+        } else if let Some(timeline) = screen
+            .current_live_rooms(cx)
+            .and_then(|live| live.history.timeline())
+        {
+            self.matches
+                .retain(|hit| !timeline.is_event_redacted(&hit.id));
+        }
+    }
+
+    fn request_page(
+        &mut self,
+        cursor: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<ListState<Self>>,
+    ) -> Task<()> {
+        let (Some(source), Some(account)) = (&self.source, &self.account) else {
+            return Task::ready(());
+        };
+        let source = source.clone();
+        let account = account.clone();
+        let room_id = self.room_id.clone();
+        let query = self.query.clone();
+        let generation = self.generation;
+        self.loading = true;
+        cx.notify();
+        cx.spawn_in(window, async move |list, cx| {
+            let mut cursor = cursor;
+            let mut seen = HashSet::new();
+            let page = loop {
+                let page = source
+                    .search_conversation(
+                        account.clone(),
+                        room_id.clone(),
+                        query.clone(),
+                        cursor.clone(),
+                    )
+                    .await;
+                // A server or index page can consist entirely of unavailable events.
+                // Keep going so an empty page cannot hide older valid results.
+                let Ok(mut page) = page else {
+                    break page;
+                };
+                if !page.messages.is_empty() {
+                    break Ok(page);
+                }
+                let Some(next) = page.next.take() else {
+                    break Ok(page);
+                };
+                if !seen.insert(next.clone()) || cursor.as_ref() == Some(&next) {
+                    break Ok(page);
+                }
+                cursor = Some(next);
+            };
+            let _ = list.update_in(cx, |list, window, cx| {
+                let results = list.delegate_mut();
+                if results.generation != generation
+                    || !results
+                        .screen
+                        .upgrade()
+                        .is_some_and(|screen| results.is_current(screen.read(cx), cx))
+                {
+                    return;
+                }
+                results.loading = false;
+                match page {
+                    Ok(page) => {
+                        for message in page.messages {
+                            if !results.matches.iter().any(|hit| hit.id == message.id) {
+                                results.matches.push(message);
+                            }
+                        }
+                        results.next = page.next.filter(|next| Some(next) != cursor.as_ref());
+                        results.refresh_visible_messages(cx);
+                    }
+                    Err(error) => results.error = Some(error),
+                }
+                if list.selected_index().is_none() && !list.delegate().matches.is_empty() {
+                    list.set_selected_index(Some(IndexPath::new(0)), window, cx);
+                }
+                cx.notify();
+            });
+        })
     }
 }
 
@@ -319,13 +444,40 @@ impl ListDelegate for MessageResults {
         window: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Task<()> {
-        self.query = query.trim().to_lowercase();
-        self.refresh_matches(cx);
-        crate::design::components::select_first_search_result(
-            |results| !results.matches.is_empty(),
-            window,
-            cx,
-        )
+        self.query = query.trim().to_owned();
+        self.generation += 1;
+        self.matches.clear();
+        self.more = None;
+        self.next = None;
+        self.error = None;
+        self.loading = false;
+        if self.query.is_empty() {
+            return Task::ready(());
+        }
+        if self.source.is_some() {
+            self.request_page(None, window, cx)
+        } else {
+            self.refresh_visible_messages(cx);
+            crate::design::components::select_first_search_result(
+                |results| !results.matches.is_empty(),
+                window,
+                cx,
+            )
+        }
+    }
+
+    fn has_more(&self, _: &App) -> bool {
+        self.next.is_some() && self.error.is_none() && !self.loading
+    }
+
+    fn load_more_threshold(&self) -> usize {
+        2
+    }
+
+    fn load_more(&mut self, window: &mut Window, cx: &mut Context<ListState<Self>>) {
+        if self.has_more(cx) {
+            self.more = Some(self.request_page(self.next.clone(), window, cx));
+        }
     }
 
     fn items_count(&self, _: usize, _: &App) -> usize {
@@ -344,13 +496,9 @@ impl ListDelegate for MessageResults {
         &mut self,
         index: IndexPath,
         _: &mut Window,
-        cx: &mut Context<ListState<Self>>,
+        _: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
-        let hit = self.matches.get(index.row)?;
-        let message = self.messages(cx).get(hit.timeline_index)?;
-        if message.id != hit.event_id || !self.matches_query(message) {
-            return None;
-        }
+        let message = self.matches.get(index.row)?;
         let author = message.author_label().to_owned();
         let excerpt = message.excerpt()?;
         Some(
@@ -379,10 +527,19 @@ impl ListDelegate for MessageResults {
             .test_support()
             .px(px(space::MD))
             .py(px(space::SM))
-            .child(if !self.query.is_empty() {
-                "No matching messages"
-            } else {
-                "Type to search messages in this conversation"
+            .child(match (self.error, self.loading, self.query.is_empty()) {
+                (Some(ConversationSearchError::EncryptedSearchUnavailable), _, _) => {
+                    "Open Summit Desktop to search this encrypted conversation"
+                }
+                (Some(ConversationSearchError::RoomUnavailable), _, _) => {
+                    "This conversation is no longer available"
+                }
+                (Some(ConversationSearchError::RequestFailed), _, _) => {
+                    "Search failed. Submit your search to try again."
+                }
+                (_, true, _) => "Searching messages…",
+                (_, _, true) => "Search messages in this conversation",
+                _ => "No matching messages",
             })
     }
 }

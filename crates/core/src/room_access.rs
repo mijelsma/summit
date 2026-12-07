@@ -1,19 +1,22 @@
 use std::{collections::BTreeMap, future::Future, pin::Pin};
 
 use crate::{
-    AuthenticatedAccount, ChannelCreationError, ChannelJoinError, DirectChatError,
-    DownloadAttachmentError, EditMessageError, GroupCreationError, InvitationError,
-    InvitationResponse, MarkRoomReadError, Message, MessageContextPage, MessageEdit,
-    MessagePermalinkError, MessageReaction, MessageReferenceError, MessageReferenceSource,
-    MessageThreadPage, OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction,
-    OutgoingReaction, OutgoingText, PinChangeError, ReactionError, RedactMessageError, Room,
-    RoomDirectory, RoomDirectoryError, RoomFavoriteError, RoomHistoryError, RoomHistoryPage,
-    RoomHistoryRequest, RoomMentionTargets, RoomMentionTargetsError, RoomSyncBatch, RoomSyncError,
-    SendAttachmentError, SendTextError, TypingNoticeError,
+    AuthenticatedAccount, ChannelCreationError, ChannelJoinError, ConversationSearchError,
+    ConversationSearchPage, DirectChatError, DownloadAttachmentError, EditMessageError,
+    GroupCreationError, InvitationError, InvitationResponse, MarkRoomReadError, Message,
+    MessageContextPage, MessageEdit, MessagePermalinkError, MessageReaction, MessageReferenceError,
+    MessageReferenceSource, MessageThreadPage, OutgoingAttachment, OutgoingMessageEdit,
+    OutgoingMessageRedaction, OutgoingReaction, OutgoingText, PinChangeError, ReactionError,
+    RedactMessageError, Room, RoomDirectory, RoomDirectoryError, RoomFavoriteError,
+    RoomHistoryError, RoomHistoryPage, RoomHistoryRequest, RoomMentionTargets,
+    RoomMentionTargetsError, RoomSyncBatch, RoomSyncError, SendAttachmentError, SendTextError,
+    TypingNoticeError,
 };
 
 pub type RoomDirectoryFuture =
     Pin<Box<dyn Future<Output = Result<RoomDirectory, RoomDirectoryError>>>>;
+pub type ConversationSearchFuture =
+    Pin<Box<dyn Future<Output = Result<ConversationSearchPage, ConversationSearchError>>>>;
 pub type MessagePermalinkFuture =
     Pin<Box<dyn Future<Output = Result<String, MessagePermalinkError>>>>;
 pub type PinChangeFuture = Pin<Box<dyn Future<Output = Result<(), PinChangeError>>>>;
@@ -65,6 +68,15 @@ pub trait RoomAccess {
         room_id: String,
         request: RoomHistoryRequest,
     ) -> RoomHistoryFuture;
+
+    /// Search history independent of the currently displayed timeline.
+    fn search_conversation(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        query: String,
+        next: Option<String>,
+    ) -> ConversationSearchFuture;
 
     fn message_permalink(
         &self,
