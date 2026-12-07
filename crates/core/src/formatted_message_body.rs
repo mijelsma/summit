@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use ruma_html::{
     ElementAttributesSchemes, Html, ListBehavior, NodeRef, PropertiesNames, SanitizerConfig,
@@ -80,24 +80,18 @@ static SANITIZER: LazyLock<SanitizerConfig> = LazyLock::new(|| {
 /// Matrix formatted text restricted to the application's supported markup.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FormattedMessageBody {
-    html: String,
-    text: String,
-    line_list_depths: Vec<usize>,
+    html: Arc<str>,
     links: Vec<String>,
     excerpt: Option<String>,
-    code_line_count: usize,
-    block_count: usize,
-    list_item_gaps: usize,
-    code_block_count: usize,
 }
 
 impl FormattedMessageBody {
     pub fn from_html(html: &str) -> Option<Self> {
         let parsed = Html::parse(html);
         parsed.sanitize_with(&SANITIZER);
-        let mut layout = MarkupLayout::default();
+        let mut layout = MarkupText::default();
         for node in parsed.children() {
-            layout.visit(node, false, 0);
+            layout.visit(node, false);
         }
         let visible = layout.text.trim();
         if visible.is_empty() && layout.code.trim().is_empty() {
@@ -108,27 +102,15 @@ impl FormattedMessageBody {
         } else {
             visible
         });
-        layout.finish_line(false);
         Some(Self {
-            html: parsed.to_string(),
-            text: layout.text,
-            line_list_depths: layout.line_list_depths,
+            html: parsed.to_string().into(),
             links: layout.links,
             excerpt,
-            code_line_count: layout.code.lines().count(),
-            block_count: layout.block_count,
-            list_item_gaps: layout.list_item_gaps,
-            code_block_count: layout.code_block_count,
         })
     }
 
     pub fn html(&self) -> &str {
         &self.html
-    }
-
-    /// Visible HTML text and its list nesting before visual line wrapping.
-    pub fn text_lines(&self) -> impl Iterator<Item = (&str, usize)> {
-        self.text.lines().zip(self.line_list_depths.iter().copied())
     }
 
     pub fn links(&self) -> &[String] {
@@ -137,22 +119,6 @@ impl FormattedMessageBody {
 
     pub(crate) fn excerpt(&self) -> Option<&str> {
         self.excerpt.as_deref()
-    }
-
-    pub fn code_line_count(&self) -> usize {
-        self.code_line_count
-    }
-
-    pub fn block_count(&self) -> usize {
-        self.block_count
-    }
-
-    pub fn list_item_gaps(&self) -> usize {
-        self.list_item_gaps
-    }
-
-    pub fn code_block_count(&self) -> usize {
-        self.code_block_count
     }
 }
 
@@ -166,39 +132,16 @@ pub fn is_message_link(url: &str) -> bool {
 }
 
 #[derive(Default)]
-struct MarkupLayout {
+struct MarkupText {
     text: String,
-    line_list_depths: Vec<usize>,
-    list_depth: usize,
     code: String,
     links: Vec<String>,
-    block_count: usize,
-    list_item_gaps: usize,
-    code_block_count: usize,
 }
 
-impl MarkupLayout {
-    fn visit(&mut self, node: NodeRef, in_code: bool, list_depth: usize) {
+impl MarkupText {
+    fn visit(&mut self, node: NodeRef, in_code: bool) {
         if let Some(text) = node.as_text() {
-            let text = text.borrow();
-            if in_code {
-                self.code.push_str(&text);
-            } else {
-                // HTML source indentation is collapsed by the rich-text renderer.
-                // Only block boundaries and <br> introduce visible line breaks.
-                for character in text.chars() {
-                    if matches!(character, ' ' | '\t' | '\r' | '\n' | '\x0c') {
-                        if !self.text.is_empty() && !self.text.ends_with([' ', '\n']) {
-                            self.text.push(' ');
-                        }
-                    } else {
-                        if self.text.is_empty() || self.text.ends_with('\n') {
-                            self.list_depth = list_depth;
-                        }
-                        self.text.push(character);
-                    }
-                }
-            }
+            self.visible(in_code).push_str(&text.borrow());
             return;
         }
         let Some(element) = node.as_element() else {
@@ -206,7 +149,6 @@ impl MarkupLayout {
         };
         let tag = element.name.local.as_ref();
         let in_code = in_code || tag == "pre";
-        self.code_block_count += usize::from(tag == "pre");
         if tag == "a" {
             element.attrs.borrow_mut().retain(|attribute| {
                 if attribute.name.local.as_ref() != "href" {
@@ -240,26 +182,12 @@ impl MarkupLayout {
                 | "tr"
                 | "ul"
         );
-        let list = matches!(tag, "ul" | "ol");
-        if tag == "br" {
-            self.line_break(in_code);
-        } else if is_block {
-            // A list is one block. Its items use the smaller list-item gap.
-            self.block_count += usize::from(list_depth == 0);
+        if tag == "br" || is_block {
             self.finish_line(in_code);
         }
-        let mut list_items = 0usize;
         for child in node.children() {
-            if list
-                && child
-                    .as_element()
-                    .is_some_and(|element| element.name.local.as_ref() == "li")
-            {
-                list_items += 1;
-            }
-            self.visit(child, in_code, list_depth + usize::from(list));
+            self.visit(child, in_code);
         }
-        self.list_item_gaps += list_items.saturating_sub(1);
         if is_block {
             self.finish_line(in_code);
         }
@@ -273,21 +201,10 @@ impl MarkupLayout {
         }
     }
 
-    fn line_break(&mut self, in_code: bool) {
-        if !in_code {
-            self.line_list_depths.push(self.list_depth);
-            self.list_depth = 0;
-        }
-        self.visible(in_code).push('\n');
-    }
-
     fn finish_line(&mut self, in_code: bool) {
         let visible = self.visible(in_code);
-        if !in_code && visible.ends_with(' ') {
-            visible.pop();
-        }
         if !visible.is_empty() && !visible.ends_with('\n') {
-            self.line_break(in_code);
+            visible.push('\n');
         }
     }
 }
@@ -364,45 +281,11 @@ mod tests {
     }
 
     #[test]
-    fn measures_list_content_independently_of_html_indentation_and_wrappers() {
-        let compact = FormattedMessageBody::from_html(
-            "<ul><li>One <b>two</b><ul><li>Inner</li><li>item</li></ul></li><li>Next<br><br>line</li></ul><p>After</p>",
-        )
-        .unwrap();
-        let indented = FormattedMessageBody::from_html(
-            "<ul>\n  <li><p>One\n   <b>two</b></p>\n    <ul>\n      <li><p>Inner</p></li>\n      <li>item</li>\n    </ul>\n  </li>\n  <li><p>Next<br><br>line</p></li>\n</ul>\n<p>After</p>",
-        )
-        .unwrap();
-        for formatted in [compact, indented] {
-            assert_eq!(
-                formatted.text_lines().collect::<Vec<_>>(),
-                [
-                    ("One two", 1),
-                    ("Inner", 2),
-                    ("item", 2),
-                    ("Next", 1),
-                    ("", 0),
-                    ("line", 1),
-                    ("After", 0)
-                ]
-            );
-            assert_eq!(formatted.block_count(), 2);
-            assert_eq!(formatted.list_item_gaps(), 2);
-        }
-    }
-
-    #[test]
-    fn records_visible_lines_for_paragraphs_and_code() {
+    fn separates_blocks_and_explicit_breaks_in_the_excerpt() {
         let formatted = FormattedMessageBody::from_html(
-            "<p>Fix <code>this</code><br>today.</p><pre><code>one\ntwo</code></pre>",
+            "<h2>Notes</h2><ul><li>One <b>two</b></li><li>Next<br>line</li></ul><pre><code>not part of the text excerpt</code></pre>",
         )
-        .expect("formatted message");
-        assert_eq!(
-            formatted.text_lines().collect::<Vec<_>>(),
-            [("Fix this", 0), ("today.", 0)]
-        );
-        assert_eq!(formatted.code_line_count(), 2);
-        assert_eq!(formatted.block_count(), 2);
-        assert_eq!(formatted.code_block_count(), 1);
+        .unwrap();
+        assert_eq!(formatted.excerpt(), Some("Notes One two Next line"));
     }
 }

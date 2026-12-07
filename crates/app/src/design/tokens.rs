@@ -306,11 +306,6 @@ pub mod dimension {
     pub const INVITATION_LIST_MAX: f32 = 176.;
     pub const MESSAGE_LINE: f32 = 21.;
     pub const MESSAGE_CODE_HEADER: f32 = 32.;
-    pub const MESSAGE_CODE_FRAME: f32 = MESSAGE_CODE_HEADER + super::space::SM + 2.;
-    pub const MESSAGE_BLOCK_GAP: f32 = 8.;
-    // TextView sizes list markers and spacing relative to the body font.
-    pub(crate) const MESSAGE_LIST_INDENT: f32 = super::typography::BODY * 1.4;
-    pub(crate) const MESSAGE_LIST_ITEM_GAP: f32 = super::typography::BODY * 0.25;
     pub const MESSAGE_ACCESSORIES: f32 = 30.;
 }
 
