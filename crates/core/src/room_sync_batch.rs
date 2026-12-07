@@ -11,6 +11,8 @@ pub struct RoomSyncBatch {
     pub pin_updates: BTreeMap<String, Vec<String>>,
     pub favorite_updates: BTreeMap<String, Option<RoomFavorite>>,
     pub timelines: Vec<RoomTimelineUpdate>,
+    /// Rooms whose sync timeline omitted events before the returned range.
+    pub history_gaps: Vec<String>,
     pub read_updates: Vec<RoomReadUpdate>,
     pub typing_updates: Vec<RoomTypingUpdate>,
     pub message_alerts: Vec<IncomingMessageAlert>,

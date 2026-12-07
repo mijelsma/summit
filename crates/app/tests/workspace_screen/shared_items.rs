@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui_kit::test]
-fn shared_items_use_loaded_history_update_from_sync_and_preserve_drafts(cx: &mut TestAppContext) {
+fn returning_to_a_room_restores_older_shared_items_and_preserves_drafts(cx: &mut TestAppContext) {
     let studio = "!studio:example.org";
     let other = "!other:example.org";
     let adapter = room_requests([Box::pin(async move {
@@ -82,6 +82,10 @@ fn shared_items_use_loaded_history_update_from_sync_and_preserve_drafts(cx: &mut
             }))
         }
     })));
+    adapter
+        .updates
+        .borrow_mut()
+        .push_back(Box::pin(async { Err(RoomSyncError::Unavailable) }));
     let window = open_restored_workspace(cx, adapter.clone());
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
@@ -117,14 +121,10 @@ fn shared_items_use_loaded_history_update_from_sync_and_preserve_drafts(cx: &mut
             RoomHistoryRequest::Before("older-items".into())
         )
     );
-    release.set(true);
-    waiting.take().expect("waiting for room sync").wake();
-    cx.run_until_parked();
     cx.simulate_window_resize(window, size(px(620.), px(780.)));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.find_by_label("https://example.test/brief · Sam · 08:52 · Open message");
-        assert!(window.try_find("shared-item:$formatted-link:0").is_none());
         for _ in 0..28 {
             if window.find("shared-item:$older-link:0").focused() == Some(true) {
                 break;
@@ -152,14 +152,52 @@ fn shared_items_use_loaded_history_update_from_sync_and_preserve_drafts(cx: &mut
     })
     .unwrap();
     cx.run_until_parked();
+    release.set(true);
+    waiting.take().expect("waiting for room sync").wake();
+    cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("conversation-files-tab", cx);
         window.render_frame(cx);
         window.find("shared-items-empty");
         assert!(window.try_find("shared-item:$older-link:0").is_none());
+        window.click("open-channel-navigation", cx);
+        window.render_frame(cx);
+        window.click(("room", 0usize), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find_by_label("Message #studio").value(),
+            Some("Keep my draft")
+        );
+        window.find(("status-banner", WorkspaceStatus::Offline as usize));
+        window.click("conversation-files-tab", cx);
+        window.render_frame(cx);
+        window.find_by_label("Checklist.pdf · Maya · 09:12 · Open message");
+        window.click("shared-links-filter", cx);
+        window.render_frame(cx);
+        window.find_by_label("https://example.test/brief · Sam · 08:52 · Open message");
+        assert!(window.try_find("shared-item:$formatted-link:0").is_none());
+        window.click("room-message-search", cx);
     })
     .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.input("example.test/brief", cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find(("message-search-result", 0usize));
+    })
+    .unwrap();
+    let requests = adapter.requested_history.borrow();
+    let recent_rooms: Vec<_> = requests
+        .iter()
+        .filter(|(_, request)| *request == RoomHistoryRequest::Recent)
+        .map(|(room, _)| room.as_str())
+        .collect();
+    assert_eq!(recent_rooms, [studio, other]);
 }
 
 #[gpui_kit::test]

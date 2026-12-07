@@ -352,6 +352,7 @@ impl WorkspaceScreen {
             return false;
         }
         let messages_visible = window.is_window_active() && self.conversation_timeline_visible();
+        let follow_latest = self.timeline_is_at_latest();
         let Some(live) = self
             .live_rooms
             .as_mut()
@@ -373,6 +374,7 @@ impl WorkspaceScreen {
             pin_updates,
             favorite_updates,
             timelines,
+            history_gaps,
             read_updates,
             typing_updates,
             message_alerts,
@@ -383,6 +385,7 @@ impl WorkspaceScreen {
         if let Some(directory) = directory {
             let previous_prompt = self.workspace.selected_room().map(message_prompt);
             let removed_selection = self.workspace.reconcile_rooms(directory.joined);
+            live.history.retain_joined_rooms(self.workspace.rooms());
             live.invitations.reconcile(directory.invitations);
             self.space_navigation.reconcile(directory.spaces);
             if let Some(room_id) = removed_selection {
@@ -391,7 +394,7 @@ impl WorkspaceScreen {
                 self.bookmarks = Default::default();
                 self.message_link_copy = Default::default();
                 self.message_pin_change = Default::default();
-                live.history.clear();
+                live.history.clear_departed_selection(&room_id);
                 live.mention_picker = None;
                 live.clear_attachment_transfers();
                 live.read_progress = ReadProgress::Idle;
@@ -494,22 +497,30 @@ impl WorkspaceScreen {
                 })
             });
         changed |= reference_messages_changed;
-        if let Some(room) = self.workspace.selected_room()
-            && let Some(update) = timelines
-                .into_iter()
-                .find(|update| update.room_id == room.id)
-            && let Some(len) = live
-                .history
-                .record_update(&update.room_id, true, update.timeline)
-        {
-            // GPUI clamps the deferred scroll after the next layout. Keep
-            // the offset as-is while the reader is viewing earlier messages.
-            if self.timeline_is_at_latest()
-                && let Some(last) = len.checked_sub(1)
-            {
-                self.scroll_to_message(last);
+        let selected_room = self.workspace.selected_room().map(|room| room.id.as_str());
+        let selected_has_gap = live.history.timeline().is_some()
+            && history_gaps
+                .iter()
+                .any(|room_id| Some(room_id.as_str()) == selected_room);
+        for room_id in history_gaps {
+            live.history.discard_retained_history(&room_id);
+        }
+        let mut latest = None;
+        for update in timelines {
+            let selected = Some(update.room_id.as_str()) == selected_room;
+            if selected && selected_has_gap {
+                continue;
             }
-            changed = true;
+            if let Some(len) =
+                live.history
+                    .record_sync_update(&update.room_id, selected, update.timeline)
+            {
+                changed = true;
+                latest = len.checked_sub(1);
+            }
+        }
+        if follow_latest && let Some(last) = latest {
+            self.scroll_to_message(last);
         }
         if directory_changed || pins_changed || reference_messages_changed {
             self.refresh_message_references(cx);
@@ -521,7 +532,9 @@ impl WorkspaceScreen {
             self.update_dock_badge(cx);
         }
         self.update_notification_scope(notification_rules_changed || reconnecting, cx);
-        if reconnecting
+        if selected_has_gap {
+            self.load_room_history(RoomHistoryRequest::Recent, window, cx);
+        } else if reconnecting
             && self
                 .live_rooms
                 .as_ref()
