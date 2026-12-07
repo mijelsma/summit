@@ -105,7 +105,7 @@ impl GifIntegration for FixtureGiphy {
     }
 }
 
-fn animated_gif() -> Vec<u8> {
+pub(super) fn animated_gif() -> Vec<u8> {
     use image::{Delay, Frame, Rgba, RgbaImage, codecs::gif::GifEncoder};
 
     let mut bytes = Vec::new();
