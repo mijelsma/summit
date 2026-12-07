@@ -24,6 +24,21 @@ use crate::{
     },
 };
 
+// Limit each browse to a handful of pages, including pages with no visible events.
+const BROWSE_PAGES: u8 = 4;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EarlierHistorySurface {
+    Timeline,
+    Search,
+    SharedItems,
+}
+
+struct HistoryBrowse {
+    surface: EarlierHistorySurface,
+    remaining: u8,
+}
+
 pub(super) struct MessageReveal {
     account: Option<AuthenticatedAccount>,
     room_id: String,
@@ -35,6 +50,7 @@ pub(super) struct RoomHistory {
     request_id: u64,
     message_revision: u64,
     phase: HistoryPhase,
+    browse: Option<HistoryBrowse>,
     awaiting_history: HashMap<String, Vec<RoomTimeline>>,
 }
 
@@ -77,7 +93,18 @@ impl RoomHistory {
 
     fn set_phase(&mut self, phase: HistoryPhase) {
         self.phase = phase;
+        self.browse = None;
         self.message_revision = self.message_revision.wrapping_add(1);
+    }
+
+    pub(super) fn stop_browsing(&mut self, surface: EarlierHistorySurface) {
+        if self
+            .browse
+            .as_ref()
+            .is_some_and(|browse| browse.surface == surface)
+        {
+            self.browse = None;
+        }
     }
 
     pub(super) fn is_cached(&self) -> bool {
@@ -210,6 +237,49 @@ impl WorkspaceScreen {
         self.load_room_history(RoomHistoryRequest::Before(position), window, cx);
     }
 
+    pub(super) fn browse_earlier_history(
+        &mut self,
+        surface: EarlierHistorySurface,
+        retry: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(live) = &mut self.live_rooms else {
+            return false;
+        };
+        let HistoryPhase::Loaded(loaded) = &live.history.phase else {
+            return false;
+        };
+        if !matches!(loaded.earlier, EarlierHistory::Available(_))
+            && !(retry && matches!(loaded.earlier, EarlierHistory::Failed(_)))
+        {
+            return false;
+        }
+        live.history.browse = Some(HistoryBrowse {
+            surface,
+            remaining: BROWSE_PAGES - 1,
+        });
+        self.load_earlier_history(!retry, window, cx);
+        true
+    }
+
+    fn continue_history_browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(live) = &mut self.live_rooms else {
+            return;
+        };
+        if let Some(browse) = &mut live.history.browse
+            && (browse.surface != EarlierHistorySurface::SharedItems || self.new_message.is_none())
+            && browse.remaining > 0
+            && matches!(&live.history.phase, HistoryPhase::Loaded(loaded)
+                if matches!(loaded.earlier, EarlierHistory::Available(_)))
+        {
+            browse.remaining -= 1;
+            self.load_earlier_history(true, window, cx);
+        } else {
+            live.history.browse = None;
+        }
+    }
+
     pub(super) fn load_room_history(
         &mut self,
         request: RoomHistoryRequest,
@@ -250,6 +320,7 @@ impl WorkspaceScreen {
                 }
                 if let RoomHistoryRequest::Before(position) = request {
                     screen.finish_earlier_history(position, result, window);
+                    screen.continue_history_browse(window, cx);
                 } else {
                     screen.finish_recent_history(&room_id, result);
                 }
@@ -486,6 +557,7 @@ impl WorkspaceScreen {
         &self,
         palette: Palette,
         screen: WeakEntity<Self>,
+        surface: EarlierHistorySurface,
         return_focus: Option<FocusHandle>,
         cx: &App,
     ) -> AnyElement {
@@ -513,14 +585,15 @@ impl WorkspaceScreen {
                         }
                         if let Some(request) = request.clone() {
                             screen.load_room_history(request, window, cx);
-                        } else {
-                            if return_focus.is_none()
-                                && screen.conversation_timeline_visible()
+                        } else if surface == EarlierHistorySurface::Timeline {
+                            if screen.conversation_timeline_visible()
                                 && screen.timeline_scroll.bounds().size.height > px(0.)
                             {
                                 screen.timeline_focus.focus(window, cx);
                             }
                             screen.load_earlier_history(false, window, cx);
+                        } else {
+                            screen.browse_earlier_history(surface, true, window, cx);
                         }
                     });
                 })
@@ -528,7 +601,12 @@ impl WorkspaceScreen {
         };
         let item = match earlier {
             Some(EarlierHistory::Available(_)) => {
-                action("load-earlier-history", "Load earlier messages", None)
+                let label = match surface {
+                    EarlierHistorySurface::Timeline => "Load earlier messages",
+                    EarlierHistorySurface::Search => "Search further back",
+                    EarlierHistorySurface::SharedItems => "Find older files and links",
+                };
+                action("load-earlier-history", label, None)
             }
             Some(EarlierHistory::Loading { .. }) => div()
                 .id("earlier-history-loading")
@@ -663,10 +741,15 @@ impl WorkspaceScreen {
             .flex_1()
             .flex()
             .flex_col()
-            .children(
-                has_earlier
-                    .then(|| self.render_earlier_history(palette, cx.weak_entity(), None, cx)),
-            )
+            .children(has_earlier.then(|| {
+                self.render_earlier_history(
+                    palette,
+                    cx.weak_entity(),
+                    EarlierHistorySurface::Timeline,
+                    None,
+                    cx,
+                )
+            }))
             .child(workspace_empty_state(state, palette))
             .into_any_element()
     }

@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use matrix_workspace_core::{Message, Room, is_message_link};
 
-use super::WorkspaceScreen;
+use super::{WorkspaceScreen, room_history::EarlierHistorySurface};
 use crate::design::tokens::{color::Palette, radius, space, typography};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -342,10 +342,15 @@ impl WorkspaceScreen {
                     .child(list)
                     .into_any_element()
             })
-            .children(
-                self.has_earlier_history_control(cx)
-                    .then(|| self.render_earlier_history(palette, cx.weak_entity(), None, cx)),
-            )
+            .children(self.has_earlier_history_control(cx).then(|| {
+                self.render_earlier_history(
+                    palette,
+                    cx.weak_entity(),
+                    EarlierHistorySurface::SharedItems,
+                    None,
+                    cx,
+                )
+            }))
             .into_any_element()
     }
 }

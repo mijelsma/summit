@@ -14,7 +14,7 @@ use gpui_kit::{
 };
 use matrix_workspace_core::{AuthenticatedAccount, Message, Room};
 
-use super::WorkspaceScreen;
+use super::{WorkspaceScreen, room_history::EarlierHistorySurface};
 use crate::{
     design::{
         components::ConversationView,
@@ -27,6 +27,8 @@ struct MessageSearch {
     results: Entity<ListState<MessageResults>>,
     room_observer: Option<Subscription>,
     message_revision: Option<u64>,
+    started_browse: bool,
+    _query_changes: Subscription,
     _events: Subscription,
 }
 
@@ -139,9 +141,7 @@ impl WorkspaceScreen {
                 .title(title.clone())
                 .max_w(window.viewport_size().width - px(space::XL))
                 .on_ok(|_, _, _| false)
-                .on_close(move |_, _, cx| {
-                    closing.update(cx, |search, _| search.room_observer = None)
-                })
+                .on_close(move |_, _, cx| closing.update(cx, |search, cx| search.stop_browsing(cx)))
                 .child(search.clone())
         });
         window.defer(cx, move |window, cx| focus.focus(window, cx));
@@ -213,16 +213,69 @@ impl MessageSearch {
                 cx.notify();
             });
         });
+        let query_changes = cx.observe_in(&list, window, |search, list, window, cx| {
+            if search.room_observer.is_none() {
+                return;
+            }
+            let results = list.read(cx).delegate();
+            let empty = results.query.is_empty();
+            if empty {
+                search.cancel_browse(cx);
+                search.started_browse = false;
+            } else if !search.started_browse {
+                let screen = results.screen.clone();
+                let room = results.room_id.clone();
+                let account = results.account.clone();
+                search.started_browse = screen
+                    .update(cx, |screen, cx| {
+                        screen.is_selected_conversation(account.as_ref(), &room, cx)
+                            && screen.browse_earlier_history(
+                                EarlierHistorySurface::Search,
+                                false,
+                                window,
+                                cx,
+                            )
+                    })
+                    .unwrap_or(false);
+            }
+        });
         Self {
             results: list,
             room_observer: Some(room_observer),
             message_revision,
+            started_browse: false,
+            _query_changes: query_changes,
             _events: events,
         }
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn cancel_browse(&self, cx: &mut Context<Self>) {
+        let results = self.results.read(cx).delegate();
+        let screen = results.screen.clone();
+        let room = results.room_id.clone();
+        let account = results.account.clone();
+        // Closing on a screen notification must also work while that screen
+        // is being updated. Defer the cancellation to its next update.
+        cx.defer(move |cx| {
+            let _ = screen.update(cx, |screen, cx| {
+                if screen.is_selected_conversation(account.as_ref(), &room, cx)
+                    && let Some(live) = &mut screen.live_rooms
+                {
+                    live.history.stop_browsing(EarlierHistorySurface::Search);
+                }
+            });
+        });
+    }
+
+    fn stop_browsing(&mut self, cx: &mut Context<Self>) {
         if self.room_observer.take().is_some() {
+            self.cancel_browse(cx);
+        }
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.room_observer.is_some() {
+            self.stop_browsing(cx);
             window.close_dialog(cx);
         }
     }
@@ -248,10 +301,14 @@ impl Render for MessageSearch {
         let history = results.screen.upgrade().and_then(|entity| {
             let screen = entity.read(cx);
             let live = screen.current_live_rooms(cx)?;
-            (results.is_current(screen, cx) && live.history.timeline().is_some()).then(|| {
+            (!results.query.is_empty()
+                && results.is_current(screen, cx)
+                && live.history.timeline().is_some())
+            .then(|| {
                 screen.render_earlier_history(
                     color::for_dark_mode(cx.theme().is_dark()),
                     entity.downgrade(),
+                    EarlierHistorySurface::Search,
                     Some(list.focus_handle(cx)),
                     cx,
                 )
@@ -265,7 +322,7 @@ impl Render for MessageSearch {
             .child(
                 List::new(&self.results)
                     .h_auto()
-                    .search_placeholder("Search loaded messages")
+                    .search_placeholder("Search messages")
                     .max_h(window.viewport_size().height * 0.48),
             )
             .children(history)
@@ -372,17 +429,23 @@ impl ListDelegate for MessageResults {
     fn render_empty(
         &mut self,
         _: &mut Window,
-        _: &mut Context<ListState<Self>>,
+        cx: &mut Context<ListState<Self>>,
     ) -> impl IntoElement {
+        let incomplete = self.screen.upgrade().is_some_and(|screen| {
+            let screen = screen.read(cx);
+            self.is_current(screen, cx) && screen.has_earlier_history_control(cx)
+        });
         div()
             .id("message-search-empty")
             .test_support()
             .px(px(space::MD))
             .py(px(space::SM))
-            .child(if !self.query.is_empty() {
-                "No matching messages"
-            } else {
+            .child(if self.query.is_empty() {
                 "Type to search messages in this conversation"
+            } else if incomplete {
+                "No matches in the messages searched so far"
+            } else {
+                "No matching messages"
             })
     }
 }

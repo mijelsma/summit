@@ -491,6 +491,12 @@ impl WorkspaceScreen {
         if self.conversation_view == view {
             return;
         }
+        if self.conversation_view == ConversationView::FilesAndLinks
+            && let Some(live) = &mut self.live_rooms
+        {
+            live.history
+                .stop_browsing(room_history::EarlierHistorySurface::SharedItems);
+        }
         self.conversation_view = view;
         self.conversation_references = Default::default();
         match view {
@@ -673,6 +679,7 @@ impl WorkspaceScreen {
                                     return screen.render_earlier_history(
                                         palette,
                                         cx.weak_entity(),
+                                        room_history::EarlierHistorySurface::Timeline,
                                         None,
                                         cx,
                                     );

@@ -791,7 +791,7 @@ fn searches_messages_in_only_the_selected_conversation(cx: &mut TestAppContext) 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find_by_label("Search loaded messages").focused(),
+            window.find_by_label("Search messages").focused(),
             Some(true)
         );
         window.input("research notes", cx);
@@ -842,7 +842,7 @@ fn searches_messages_in_only_the_selected_conversation(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn conversation_search_loads_earlier_matches_on_request(cx: &mut TestAppContext) {
+fn conversation_search_loads_earlier_matches_and_retries_the_failed_page(cx: &mut TestAppContext) {
     let adapter =
         room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
     let room = "!studio:example.org";
@@ -850,14 +850,18 @@ fn conversation_search_loads_earlier_matches_on_request(cx: &mut TestAppContext)
     let released = Rc::new(Cell::new(false));
     let waiter = waiting.clone();
     let ready = released.clone();
-    let pages: [(&str, RoomHistoryFuture); 3] = [
+    let pages: [(&str, RoomHistoryFuture); 4] = [
         (
             room,
-            Box::pin(async { Ok(history_fixture_page(10..30, Some("before-10"))) }),
+            Box::pin(async { Ok(history_fixture_page(20..30, Some("before-20"))) }),
         ),
         (
             room,
             Box::pin(async { Err(RoomHistoryError::RequestFailed) }),
+        ),
+        (
+            room,
+            Box::pin(async { Ok(history_fixture_page(10..20, Some("before-10"))) }),
         ),
         (
             room,
@@ -886,15 +890,7 @@ fn conversation_search_loads_earlier_matches_on_request(cx: &mut TestAppContext)
     cx.update_window(window, |_, window, cx| window.input("History entry 4", cx))
         .unwrap();
     cx.run_until_parked();
-    assert_eq!(adapter.requested_history.borrow().len(), 1);
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        let mut search = window.within("room-message-search-dialog");
-        assert!(search.try_find("message-search-empty").is_some());
-        search.click("load-earlier-history", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
+    assert_eq!(adapter.requested_history.borrow().len(), 2);
     cx.update_window(window, |_, window, cx| {
         window.resize(size(px(430.), px(610.)));
         window.render_frame(cx);
@@ -904,7 +900,7 @@ fn conversation_search_loads_earlier_matches_on_request(cx: &mut TestAppContext)
         let search = window.within("room-message-search-dialog");
         assert!(search.try_find("earlier-history-loading").is_some());
         assert_eq!(
-            window.find_by_label("Search loaded messages").focused(),
+            window.find_by_label("Search messages").focused(),
             Some(true)
         );
         window.press("cmd-a", cx);
@@ -916,7 +912,8 @@ fn conversation_search_loads_earlier_matches_on_request(cx: &mut TestAppContext)
         &*adapter.requested_history.borrow(),
         &[
             (room.into(), RoomHistoryRequest::Recent),
-            (room.into(), RoomHistoryRequest::Before("before-10".into())),
+            (room.into(), RoomHistoryRequest::Before("before-20".into())),
+            (room.into(), RoomHistoryRequest::Before("before-20".into())),
             (room.into(), RoomHistoryRequest::Before("before-10".into())),
         ]
     );
@@ -928,7 +925,7 @@ fn conversation_search_loads_earlier_matches_on_request(cx: &mut TestAppContext)
         window.render_frame(cx);
         assert!(window.try_find(("message-search-result", 0usize)).is_some());
         assert_eq!(
-            window.find_by_label("Search loaded messages").value(),
+            window.find_by_label("Search messages").value(),
             Some("History entry 5")
         );
         let search = window.within("room-message-search-dialog");
@@ -941,6 +938,82 @@ fn conversation_search_loads_earlier_matches_on_request(cx: &mut TestAppContext)
         window.render_frame(cx);
         assert!(window.try_find("room-message-search-dialog").is_none());
         assert!(window.try_find(("message-content", 5usize)).is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn conversation_search_limits_each_browse_and_stops_paging_after_close(cx: &mut TestAppContext) {
+    let room = "!studio:example.org";
+    let adapter =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    for first in (2..=6).rev() {
+        adapter.history.borrow_mut().push_back((
+            room,
+            Box::pin(async move {
+                let cursor = format!("before-{first}");
+                Ok(history_fixture_page(first..first + 1, Some(&cursor)))
+            }),
+        ));
+    }
+    let released = Rc::new(Cell::new(false));
+    let waiting = Rc::new(Cell::new(None::<Waker>));
+    let ready = released.clone();
+    let waiter = waiting.clone();
+    adapter.history.borrow_mut().push_back((
+        room,
+        Box::pin(poll_fn(move |cx| {
+            if ready.get() {
+                Poll::Ready(Ok(history_fixture_page(1..2, Some("before-1"))))
+            } else {
+                waiter.set(Some(cx.waker().clone()));
+                Poll::Pending
+            }
+        })),
+    ));
+    let window = open_restored_workspace(cx, adapter.clone());
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.click(("room", 0usize), cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.click("room-message-search", cx)
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.input("History entry 1", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(adapter.requested_history.borrow().len(), 5);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("message-search-result", 0usize)).is_none());
+        let mut search = window.within("room-message-search-dialog");
+        assert_eq!(
+            search.find("load-earlier-history").label(),
+            Some("Search further back")
+        );
+        search.click("load-earlier-history", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window
+            .within("room-message-search-dialog")
+            .find("earlier-history-loading");
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    released.set(true);
+    waiting.take().expect("earlier page is pending").wake();
+    cx.run_until_parked();
+    assert_eq!(adapter.requested_history.borrow().len(), 6);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("room-message-search-dialog").is_none());
+        window.find("load-earlier-history");
     })
     .unwrap();
 }
@@ -1086,7 +1159,7 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
         assert!(window.try_find("message-search-empty").is_some());
         assert!(window.try_find(("message-search-result", 0usize)).is_none());
         assert_eq!(
-            window.find_by_label("Search loaded messages").value(),
+            window.find_by_label("Search messages").value(),
             Some("History entry 45")
         );
         window.press("enter", cx);

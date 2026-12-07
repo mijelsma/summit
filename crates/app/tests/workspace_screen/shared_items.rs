@@ -36,13 +36,27 @@ fn shared_items_use_loaded_history_update_from_sync_and_preserve_drafts(cx: &mut
             Box::pin(async {
                 Ok(RoomHistoryPage {
                     source: MatrixDataSource::Homeserver,
+                    timeline: RoomTimeline::default(),
+                    previous: Some("more-items".into()),
+                })
+            }),
+        ),
+        (
+            studio,
+            Box::pin(async {
+                Ok(RoomHistoryPage {
+                    source: MatrixDataSource::Homeserver,
                     timeline: RoomTimeline {
-                        messages: vec![Message::new(
-                            "$older-link",
-                            "Sam",
-                            "08:52",
-                            "https://example.test/brief",
-                        )],
+                        messages: vec![
+                            Message::new("$older-file", "Sam", "08:50", "Brief.pdf")
+                                .with_attachment(AttachmentInfo::new("Brief.pdf", Some(1250))),
+                            Message::new(
+                                "$older-link",
+                                "Sam",
+                                "08:52",
+                                "https://example.test/brief",
+                            ),
+                        ],
                         ..RoomTimeline::default()
                     },
                     previous: None,
@@ -117,11 +131,23 @@ fn shared_items_use_loaded_history_update_from_sync_and_preserve_drafts(cx: &mut
             RoomHistoryRequest::Before("older-items".into())
         )
     );
+    assert_eq!(
+        adapter.requested_history.borrow()[2],
+        (
+            studio.into(),
+            RoomHistoryRequest::Before("more-items".into())
+        )
+    );
     release.set(true);
     waiting.take().expect("waiting for room sync").wake();
     cx.run_until_parked();
     cx.simulate_window_resize(window, size(px(620.), px(780.)));
     cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("shared-files-filter", cx);
+        window.render_frame(cx);
+        window.find_by_label("Brief.pdf · Sam · 08:50 · Open message");
+        window.click("shared-links-filter", cx);
         window.render_frame(cx);
         window.find_by_label("https://example.test/brief · Sam · 08:52 · Open message");
         assert!(window.try_find("shared-item:$formatted-link:0").is_none());
