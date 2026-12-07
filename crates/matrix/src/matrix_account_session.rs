@@ -1271,6 +1271,95 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn loads_message_context_in_conversation_order() {
+        use matrix_workspace_core::MessageReferenceError;
+        use serde_json::json;
+        use wiremock::matchers::{path_regex, query_param};
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let local = TempDir::new().unwrap();
+        let session = MatrixAccountSession::with_native_persistence(NativeSessionPersistence::new(
+            local.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        ));
+        let account = session
+            .authenticate(
+                PasswordSignInRequest::new(
+                    server.uri(),
+                    "alice".into(),
+                    "synthetic-password".into(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let room_id = "!context:example.org";
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch":"context-start", "rooms":{"join":{(room_id):{}}}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        session.load_room_directory(account.clone()).await.unwrap();
+
+        let message = |id, time, body| {
+            json!({
+                "type":"m.room.message", "sender":"@alice:example.org", "origin_server_ts":time,
+                "event_id":id, "room_id":room_id, "content":{"msgtype":"m.text","body":body}
+            })
+        };
+        let mut edit = message("$edit", 6, "* Updated target");
+        edit["content"]["m.new_content"] = json!({"msgtype":"m.text","body":"Updated target"});
+        edit["content"]["m.relates_to"] = json!({"rel_type":"m.replace","event_id":"$target"});
+        Mock::given(method("GET"))
+            .and(path_regex(
+                r"/_matrix/client/v3/rooms/[^/]+/context/(%24|\$)target$",
+            ))
+            .and(query_param("limit", "20"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "event": message("$target", 3, "Original target"),
+                "events_before": [message("$two", 2, "Two"), message("$one", 1, "One")],
+                "events_after": [message("$four", 4, "Four"), message("$five", 5, "Five"), edit],
+                "state": [],
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex(
+                r"/_matrix/client/v3/rooms/[^/]+/context/(%24|\$)unavailable$",
+            ))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+                "errcode": "M_NOT_FOUND", "error": "Synthetic absent event"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let context = session
+            .load_message_context(account.clone(), room_id.into(), "$target".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            context
+                .messages
+                .iter()
+                .map(|message| message.body())
+                .collect::<Vec<_>>(),
+            ["One", "Two", "Updated target", "Four", "Five"]
+        );
+        assert!(!context.missing_keys);
+        assert!(matches!(
+            session
+                .load_message_context(account, room_id.into(), "$unavailable".into())
+                .await,
+            Err(MessageReferenceError::Unavailable)
+        ));
+    }
+
+    #[tokio::test]
     async fn updates_room_notification_rules_without_losing_a_previous_write_before_sync() {
         use wiremock::matchers::{path_regex, query_param};
 

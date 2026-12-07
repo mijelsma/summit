@@ -99,6 +99,7 @@ mod pending_notification_pause;
 pub use message_permalink_error::MessagePermalinkError;
 mod home_unread_dot;
 mod local_preference_store;
+mod message_context_page;
 mod message_reaction;
 mod message_reference_error;
 mod message_reference_source;
@@ -267,6 +268,7 @@ pub use message_alert_read_error::MessageAlertReadError;
 pub use message_alert_schedule_field::MessageAlertScheduleField;
 pub use message_alert_scope::MessageAlertScope;
 pub use message_alert_sound::MessageAlertSound;
+pub use message_context_page::MessageContextPage;
 pub use message_edit::MessageEdit;
 pub use message_mention::MessageMention;
 pub use message_reaction::MessageReaction;
@@ -305,8 +307,8 @@ pub use room::Room;
 pub use room_access::{
     ChannelCreationFuture, ChannelJoinFuture, DirectChatFuture, DownloadAttachmentFuture,
     EditMessageFuture, GroupCreationFuture, InvitationFuture, MarkRoomReadFuture,
-    MessagePermalinkFuture, MessageThreadFuture, PinChangeFuture, ReactionFuture,
-    RedactMessageFuture, ReferencedMessages, ReferencedMessagesFuture, RoomAccess,
+    MessageContextFuture, MessagePermalinkFuture, MessageThreadFuture, PinChangeFuture,
+    ReactionFuture, RedactMessageFuture, ReferencedMessages, ReferencedMessagesFuture, RoomAccess,
     RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryFuture, RoomMentionTargetsFuture,
     RoomSyncFuture, SendAttachmentFuture, SendTextFuture, TypingNoticeFuture,
 };

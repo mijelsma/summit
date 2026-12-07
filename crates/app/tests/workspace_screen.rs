@@ -43,12 +43,12 @@ use matrix_workspace_core::{
     MarkRoomReadFuture, MatrixDataSource, MatrixSpace, MemberAvatar, MemberAvatars, Message,
     MessageAlertBackend, MessageAlertChange, MessageAlertFuture, MessageAlertPermission,
     MessageAlertPreferences, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, MessageEdit, MessageMention, MessagePermalinkFuture,
-    MessageReaction, MessageReferenceSource, MessageThreadFuture, NotificationDock,
-    OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction,
-    OutgoingText, PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture,
-    PendingNotificationPause, PinChangeFuture, ProfileError, ProfilePicture, ProfilePictureEdit,
-    ReactionError, ReactionFuture, RedactMessageError, RedactMessageFuture,
+    MessageAlertScheduleField, MessageContextFuture, MessageEdit, MessageMention,
+    MessagePermalinkFuture, MessageReaction, MessageReferenceSource, MessageThreadFuture,
+    NotificationDock, OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction,
+    OutgoingReaction, OutgoingText, PasswordAuthenticator, PasswordSignInError,
+    PasswordSignInFuture, PendingNotificationPause, PinChangeFuture, ProfileError, ProfilePicture,
+    ProfilePictureEdit, ReactionError, ReactionFuture, RedactMessageError, RedactMessageFuture,
     ReferencedMessagesFuture, RemoteSignOutStatus, RetainedMatrixAccount,
     RetainedMatrixAccountsFuture, Room, RoomAccess, RoomDirectory, RoomDirectoryError,
     RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryPage,
@@ -12870,6 +12870,7 @@ struct RoomRequests {
     message_permalink_requests:
         RefCell<VecDeque<(&'static str, &'static str, MessagePermalinkFuture)>>,
     pin_requests: RefCell<VecDeque<(Vec<String>, ReferencedMessagesFuture)>>,
+    context_requests: RefCell<VecDeque<(&'static str, MessageContextFuture)>>,
     thread_requests: RefCell<VecDeque<(&'static str, Option<&'static str>, MessageThreadFuture)>>,
     pin_changes: RefCell<VecDeque<(&'static str, bool, PinChangeFuture)>>,
     favorites: RefCell<VecDeque<(&'static str, bool, RoomFavoriteFuture)>>,
@@ -12943,6 +12944,23 @@ impl RoomAccess for RoomRequests {
             .pop_front()
             .expect("expected a pinned message request");
         assert_eq!(event_ids, expected_ids);
+        result
+    }
+
+    fn load_message_context(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        event_id: String,
+    ) -> MessageContextFuture {
+        assert!(self.expected_accounts.borrow().contains(&account));
+        assert_eq!(room_id, "!studio:example.org");
+        let (expected_id, result) = self
+            .context_requests
+            .borrow_mut()
+            .pop_front()
+            .expect("expected a message context request");
+        assert_eq!(event_id, expected_id);
         result
     }
 
@@ -13220,6 +13238,7 @@ fn room_requests(requests: impl IntoIterator<Item = FixtureRoomListFuture>) -> R
         updates: RefCell::default(),
         message_permalink_requests: RefCell::default(),
         pin_requests: RefCell::default(),
+        context_requests: RefCell::default(),
         thread_requests: RefCell::default(),
         pin_changes: RefCell::default(),
         favorites: RefCell::default(),

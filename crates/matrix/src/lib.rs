@@ -28,6 +28,7 @@ mod matrix_data_source;
 mod matrix_homeserver_discovery;
 mod matrix_timestamp;
 mod message_authors;
+mod message_context;
 mod message_permalink;
 mod message_references;
 mod message_thread;
