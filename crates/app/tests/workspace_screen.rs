@@ -69,6 +69,9 @@ mod favorites;
 #[path = "workspace_screen/shared_items.rs"]
 mod shared_items;
 
+#[path = "workspace_screen/message_toolbar.rs"]
+mod message_toolbar;
+
 #[path = "workspace_screen/message_links.rs"]
 mod message_links;
 

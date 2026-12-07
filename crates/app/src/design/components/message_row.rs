@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use matrix_workspace_core::{Message, is_message_link};
 
-use super::{AvatarStyle, attachment_card, avatar};
+use super::{AvatarStyle, MessageActionBar, attachment_card, avatar};
 
 use crate::{
     MessageExtras,
@@ -43,7 +43,7 @@ pub(crate) struct MessageRowStyle {
 #[derive(Default)]
 pub(crate) struct MessageRowAccessories {
     pub(crate) author_photo: Option<Arc<RenderImage>>,
-    pub(crate) action: Option<AnyElement>,
+    pub(crate) action: Option<MessageActionBar>,
     pub(crate) reply: Option<AnyElement>,
     pub(crate) reaction_chips: Vec<AnyElement>,
     pub(crate) attachment: Option<AnyElement>,
@@ -268,6 +268,19 @@ pub(crate) fn message_row(
         .flex()
         .gap(px(space::MD))
         .hover(|style| style.bg(rgb(palette.surface_hover)))
+        .when_some(
+            action.as_ref().map(|actions| actions.focus.clone()),
+            |row, focus| {
+                row.on_click(move |event, window, cx| {
+                    if window.last_input_was_touch()
+                        && event.standard_click()
+                        && !focus.contains_focused(window, cx)
+                    {
+                        focus.focus(window, cx);
+                    }
+                })
+            },
+        )
         .child(author_gutter.flex_shrink_0())
         .child(content)
         .children(action.map(|action| {
