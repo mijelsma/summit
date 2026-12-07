@@ -5024,17 +5024,19 @@ fn opens_the_full_size_image_and_cancels_its_download_when_closed(cx: &mut TestA
             window.find("attachment-thumbnail-status").label(),
             Some("Open image to preview"),
         );
+        let ready = window.within(("message-content", 0usize));
+        assert!(ready.try_find("attachment-card").is_none());
+        ready.find("save-attachment-$image");
+        let ready_height = ready.find("inline-image-attachment").bounds().size.height;
+        let unavailable = window.within(("message-content", 1usize));
+        unavailable.find("attachment-card");
         assert_eq!(
-            window
-                .within("preview-attachment-$image")
-                .find("attachment-thumbnail")
+            ready_height,
+            unavailable
+                .find("inline-image-attachment")
                 .bounds()
-                .size,
-            window
-                .within("preview-attachment-$unknown-size")
-                .find("attachment-thumbnail")
-                .bounds()
-                .size,
+                .size
+                .height,
         );
     })
     .unwrap();
@@ -5152,7 +5154,11 @@ fn inline_thumbnails_cancel_on_room_switch_and_show_missing_keys_without_hiding_
         assert!(window.try_find("save-attachment-$second-image").is_some());
         let frame = window.find("attachment-thumbnail").bounds();
         let bounds = status.bounds();
-        assert_eq!(frame.size.height, px(160.));
+        assert_eq!(
+            window.find("inline-image-attachment").bounds().size.height,
+            px(160.)
+        );
+        window.find("attachment-card");
         assert!(bounds.left() >= frame.left() && bounds.right() <= frame.right());
         assert!(
             bounds.size.height > px(24.),

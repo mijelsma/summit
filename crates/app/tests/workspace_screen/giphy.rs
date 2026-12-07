@@ -551,3 +551,59 @@ fn debounces_gif_search_and_reuses_results_and_previews_while_scrolling(cx: &mut
         [("cat".to_owned(), 0), ("cat".to_owned(), 50)]
     );
 }
+
+#[gpui_kit::test]
+fn ready_matrix_gif_omits_the_filename_card_but_regular_files_keep_it(cx: &mut TestAppContext) {
+    let source =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    let bytes = animated_gif();
+    let byte_count = bytes.len() as u64;
+    source.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(async move {
+            let mut page = RoomHistoryPage::default();
+            page.timeline.messages = vec![
+                Message::new("$animated", "Maya", "09:57", "synthetic.gif").with_attachment(
+                    AttachmentInfo::new("synthetic.gif", Some(byte_count))
+                        .with_kind(AttachmentKind::Image),
+                ),
+                Message::new("$file", "Maya", "09:58", "notes.txt")
+                    .with_attachment(AttachmentInfo::new("notes.txt", Some(42))),
+            ];
+            Ok(page)
+        }),
+    ));
+    source
+        .downloads
+        .borrow_mut()
+        .push_back(Box::pin(async move { Ok(bytes) }));
+    let window = open_restored_workspace(cx, source);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    for width in [1180., 360.] {
+        cx.simulate_window_resize(window, size(px(width), px(780.)));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let image = window.within(("message-content", 0usize));
+            assert!(image.try_find("attachment-card").is_none());
+            assert_eq!(
+                image.find("attachment-thumbnail-image").label(),
+                Some("synthetic.gif")
+            );
+            image.find("preview-attachment-$animated");
+            image.find("save-attachment-$animated");
+            let file = window.within(("message-content", 1usize));
+            assert_eq!(
+                file.find("attachment-card").label(),
+                Some("notes.txt · 42 B")
+            );
+            file.find("save-attachment-$file");
+        })
+        .unwrap();
+    }
+}
