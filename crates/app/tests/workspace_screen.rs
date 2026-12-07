@@ -10962,7 +10962,7 @@ fn cached_rooms_remain_readable_until_history_refreshes_on_reconnect(cx: &mut Te
             messages: vec![saved.clone()],
             ..RoomTimeline::default()
         },
-        previous: None,
+        previous: Some("offline-edge".into()),
     };
     let cached_again = cached.clone();
     let reconnect = Rc::new(Cell::new(false));
@@ -11001,8 +11001,26 @@ fn cached_rooms_remain_readable_until_history_refreshes_on_reconnect(cx: &mut Te
             ..RoomSyncBatch::default()
         })
     }));
-    let pages: [(_, RoomHistoryFuture); 4] = [
+    let pages: [(_, RoomHistoryFuture); 5] = [
         ("!studio:example.org", Box::pin(async { Ok(cached) })),
+        (
+            "!studio:example.org",
+            Box::pin(async {
+                Ok(RoomHistoryPage {
+                    source: MatrixDataSource::DeviceCache,
+                    timeline: RoomTimeline {
+                        messages: vec![Message::new(
+                            "$earlier",
+                            "Maya",
+                            "08:40",
+                            "Older cached message",
+                        )],
+                        ..RoomTimeline::default()
+                    },
+                    previous: None,
+                })
+            }),
+        ),
         (
             "!empty:example.org",
             Box::pin(async {
@@ -11052,6 +11070,14 @@ fn cached_rooms_remain_readable_until_history_refreshes_on_reconnect(cx: &mut Te
         window.render_frame(cx);
         assert!(window.try_find("cached-room-history").is_some());
         assert!(window.try_find(("message-content", 0usize)).is_some());
+        window.click("load-earlier-history", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("cached-room-history");
+        assert_eq!(mounted_message_indices(window, 4), vec![0, 1]);
         window.click(("room", 1usize), cx);
     })
     .unwrap();

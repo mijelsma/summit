@@ -1975,7 +1975,19 @@ mod tests {
 
     #[tokio::test]
     async fn reopens_and_selectively_clears_cached_events_during_an_outage() {
-        use matrix_workspace_core::MatrixDataSource;
+        use matrix_sdk::ruma::room_id;
+        use matrix_sdk_crypto::{
+            encrypt_room_key_export,
+            olm::{InboundGroupSession, SenderData},
+            types::EventEncryptionAlgorithm,
+            vodozemac::{
+                megolm::{GroupSession, SessionConfig},
+                olm::Account,
+            },
+        };
+        use matrix_workspace_core::{ConversationTimeline, MatrixDataSource};
+        use serde_json::json;
+        use wiremock::matchers::query_param;
 
         let server = matrix_homeserver().await;
         mock_login(&server, 200, successful_login()).await;
@@ -1989,15 +2001,65 @@ mod tests {
             PasswordSignInRequest::new(server.uri(), "alice".into(), "synthetic-password".into())
                 .unwrap();
         let account = session.authenticate(request).await.unwrap();
+        let room_id = room_id!("!offline:example.org");
+        let sender = Account::new();
+        let mut group = GroupSession::new(SessionConfig::version_1());
+        let inbound = InboundGroupSession::new(
+            sender.curve25519_key(),
+            sender.ed25519_key(),
+            room_id,
+            &group.session_key(),
+            SenderData::unknown(),
+            None,
+            EventEncryptionAlgorithm::MegolmV1AesSha2,
+            None,
+            false,
+        )
+        .unwrap();
+        let export = directory.path().join("synthetic-room-key.txt");
+        std::fs::write(
+            &export,
+            encrypt_room_key_export(&[inbound.export().await], "fixture", 10).unwrap(),
+        )
+        .unwrap();
+        let client = active_client(&session.authenticated_client, &account).unwrap();
+        let imported = client
+            .encryption()
+            .import_room_keys(export.clone(), "fixture")
+            .await
+            .unwrap();
+        assert_eq!(imported.imported_count, 1);
+        std::fs::remove_file(export).unwrap();
+        drop(client);
+        let encrypted = |id, time, event: matrix_sdk_crypto::vodozemac::megolm::MegolmMessage| {
+            json!({
+                "type":"m.room.encrypted", "sender":"@bob:example.org", "event_id":id,
+                "origin_server_ts":time, "room_id":room_id,
+                "content":{"algorithm":"m.megolm.v1.aes-sha2", "session_id":inbound.session_id(),
+                    "sender_key":sender.curve25519_key().to_base64(), "device_id":"FIXTURE",
+                    "ciphertext":event.to_base64()}
+            })
+        };
+        let encrypted_message = group.encrypt(
+            json!({
+                "type":"m.room.message", "room_id":room_id,
+                "content":{"msgtype":"m.text","body":"An older encrypted fixture message"}
+            })
+            .to_string(),
+        );
         Mock::given(method("GET"))
             .and(path("/_matrix/client/v3/sync"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "next_batch":"cached-sync",
                 "rooms":{"join":{
-                    "!offline:example.org":{"timeline":{"events":[{
+                    "!offline:example.org":{"state":{"events":[{
+                        "type":"m.room.encryption", "state_key":"", "sender":"@alice:example.org",
+                        "event_id":"$encryption", "origin_server_ts":0,
+                        "content":{"algorithm":"m.megolm.v1.aes-sha2"}
+                    }]},"timeline":{"events":[{
                         "type":"m.room.message", "sender":"@bob:example.org", "event_id":"$cached-message", "origin_server_ts":1760000000000u64,
                         "content":{"msgtype":"m.text","body":"Synthetic saved text"}
-                    }],"limited":false}},
+                    }],"limited":true,"prev_batch":"before-restart"}},
                     "!empty:example.org":{}
                 }}
             })))
@@ -2009,6 +2071,66 @@ mod tests {
             updates.timelines[0].timeline.messages[0].id,
             "$cached-message"
         );
+        let text = |id, time, body| {
+            json!({
+                "type":"m.room.message", "sender":"@bob:example.org", "event_id":id,
+                "origin_server_ts":time, "room_id":"!offline:example.org",
+                "content":{"msgtype":"m.text","body":body}
+            })
+        };
+        let file = json!({
+            "type":"m.room.message", "sender":"@bob:example.org", "event_id":"$archive-file",
+            "origin_server_ts":1000, "room_id":"!offline:example.org",
+            "content":{"msgtype":"m.file","body":"archive.txt","url":"mxc://example.org/archive"}
+        });
+        let redaction = json!({
+            "type":"m.room.redaction", "sender":"@bob:example.org", "event_id":"$remove",
+            "origin_server_ts":4000, "room_id":"!offline:example.org", "redacts":"$removed",
+            "content":{"redacts":"$removed"}
+        });
+        Mock::given(method("GET"))
+            .and(path(
+                "/_matrix/client/v3/rooms/!offline:example.org/messages",
+            ))
+            .and(query_param("from", "before-restart"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "start":"before-restart", "end":"archive-start",
+                "chunk":[redaction, text("$removed", 3000, "Discarded synthetic content"), file]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/_matrix/client/v3/rooms/!offline:example.org/messages",
+            ))
+            .and(query_param("from", "archive-start"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "start":"archive-start",
+                "chunk":[encrypted("$encrypted-archive", 700, encrypted_message), text("$archive-link", 500, "https://example.test/older-link")]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let older = session
+            .load_room_history(
+                account.clone(),
+                "!offline:example.org".into(),
+                RoomHistoryRequest::Before("$cached-message".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(older.previous.as_deref(), Some("$archive-file"));
+        let earliest = session
+            .load_room_history(
+                account.clone(),
+                "!offline:example.org".into(),
+                RoomHistoryRequest::Before(older.previous.unwrap()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(earliest.timeline.messages[0].id, "$archive-link");
+        assert!(earliest.previous.is_none());
         let draft = ConversationDraft::new("Synthetic offline draft".into(), None);
         session
             .save_draft(
@@ -2072,8 +2194,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(page.source, MatrixDataSource::DeviceCache);
-        assert_eq!(page.timeline.messages[0].body(), "Synthetic saved text");
         assert_eq!(page.previous, None);
+        let mut timeline = ConversationTimeline::default();
+        timeline.append(page.timeline);
+        let rows = timeline.messages();
+        assert_eq!(rows[0].body(), "https://example.test/older-link");
+        assert_eq!(rows[1].body(), "An older encrypted fixture message");
+        assert_eq!(rows[2].attachment().unwrap().name(), "archive.txt");
+        assert_eq!(rows.last().unwrap().body(), "Synthetic saved text");
+        assert!(
+            rows.iter()
+                .all(|message| message.body() != "Discarded synthetic content")
+        );
         let page = restored
             .load_room_history(
                 account.clone(),
@@ -2084,6 +2216,43 @@ mod tests {
             .unwrap();
         assert_eq!(page.source, MatrixDataSource::DeviceCache);
         assert!(page.timeline.messages.is_empty());
+
+        // A shorter, fresh server snapshot still overlaps the cached suffix.
+        let online = Mock::given(method("GET"))
+            .and(path(
+                "/_matrix/client/v3/rooms/!offline:example.org/messages",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "start":"online", "end":"before-restart",
+                "chunk":[
+                    text("$fresh", 1760000001000u64, "New synthetic message"),
+                    text("$cached-message", 1760000000000u64, "Synthetic saved text")
+                ]
+            })))
+            .with_priority(1)
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let page = restored
+            .load_room_history(
+                account.clone(),
+                "!offline:example.org".into(),
+                RoomHistoryRequest::Refresh,
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.source, MatrixDataSource::Homeserver);
+        assert_eq!(page.timeline.messages.first().unwrap().id, "$archive-link");
+        assert_eq!(page.timeline.messages.last().unwrap().id, "$fresh");
+        drop(online);
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/_matrix/client/v3/rooms/!offline:example.org/messages",
+            ))
+            .respond_with(unavailable)
+            .mount(&server)
+            .await;
 
         let client = active_client(&restored.authenticated_client, &account).unwrap();
         let device = client.device_id().unwrap().to_owned();
@@ -3715,7 +3884,10 @@ mod tests {
                             "account_data":{"events":[
                                 {"type":"m.fully_read","content":{"event_id":"$old"}}
                             ]},
-                            "unread_notifications":{"notification_count":3}
+                            "unread_notifications":{"notification_count":3},
+                            "timeline":{"limited":true,"prev_batch":"older-position","events":[
+                                {"type":"m.room.message","sender":"@alice:example.org","origin_server_ts":60000,"event_id":"$old","content":{"msgtype":"m.text","body":"First synthetic message"}}
+                            ]}
                         },
                         "!apple:example.org":{
                             "state":{"events":[
@@ -4023,7 +4195,7 @@ mod tests {
             )
             .await
             .expect("SDK should return recent text");
-        assert_eq!(history.previous.as_deref(), Some("older-position"));
+        assert_eq!(history.previous.as_deref(), Some("$old"));
         let history = history.timeline;
         assert!(history.has_unavailable_encrypted_events);
         assert_eq!(history.messages.len(), 2);
@@ -4090,7 +4262,6 @@ mod tests {
             .and(wiremock::matchers::query_param("from", "older-position"))
             .respond_with(ResponseTemplate::new(200).set_body_raw(
                 r#"{"start":"older-position","chunk":[
-                    {"type":"m.room.message","sender":"@alice:example.org","origin_server_ts":60000,"room_id":"!zebra:example.org","event_id":"$old","content":{"msgtype":"m.text","body":"First synthetic message"}},
                     {"type":"m.room.message","sender":"@alice:example.org","origin_server_ts":30000,"room_id":"!zebra:example.org","event_id":"$earlier","content":{"msgtype":"m.text","body":"Earlier synthetic message"}}
                 ]}"#,
                 "application/json",
@@ -4103,13 +4274,13 @@ mod tests {
             .load_room_history(
                 account.clone(),
                 "!zebra:example.org".into(),
-                RoomHistoryRequest::Before("older-position".into()),
+                RoomHistoryRequest::Before("$old".into()),
             )
             .await
-            .expect("SDK should continue from the previous token");
+            .expect("SDK should continue from the event at the page edge");
         assert!(earlier.previous.is_none());
         assert_eq!(earlier.timeline.messages[0].id, "$earlier");
-        assert_eq!(earlier.timeline.messages[1].id, "$old");
+        assert_eq!(earlier.timeline.messages.len(), 1);
 
         let request = OutgoingText::new(
             "!zebra:example.org".into(),
