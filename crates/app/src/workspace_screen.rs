@@ -1358,15 +1358,14 @@ fn timeline_row_height(
         0.
     };
     if let Some(attachment) = message.attachment() {
-        let thumbnail_height = if attachment.kind() == matrix_workspace_core::AttachmentKind::Image
+        let attachment_height = if attachment.kind() == matrix_workspace_core::AttachmentKind::Image
         {
-            dimension::IMAGE_THUMBNAIL_HEIGHT + crate::design::tokens::space::XS
+            dimension::IMAGE_THUMBNAIL_HEIGHT
         } else {
-            0.
+            dimension::ATTACHMENT_CARD_HEIGHT
         };
         return dimension::MESSAGE_ROW_MIN - dimension::MESSAGE_LINE
-            + dimension::ATTACHMENT_CARD_HEIGHT
-            + thumbnail_height
+            + attachment_height
             + decoration;
     }
     let body_width = f32::from(message_body_width(narrow, width, header));
