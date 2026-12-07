@@ -1,11 +1,11 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Duration};
 
 use matrix_sdk::{
     Client, Room,
     deserialized_responses::TimelineEvent,
     room::MessagesOptions,
     ruma::{
-        MilliSecondsSinceUnixEpoch,
+        EventId, MilliSecondsSinceUnixEpoch,
         events::{
             AnySyncMessageLikeEvent, AnySyncTimelineEvent,
             room::message::{
@@ -24,6 +24,7 @@ use matrix_workspace_core::{
 
 use crate::{
     attachment_metadata::read_attachment,
+    cached_room_history::CachedRoomHistory,
     matrix_data_source::{CACHE_FALLBACK_DEADLINE, homeserver_unavailable},
     matrix_timestamp::{utc_datetime, utc_minute_label},
     message_authors::apply_timeline_authors,
@@ -31,7 +32,9 @@ use crate::{
     room_directory::joined_room,
 };
 
-const HISTORY_PAGE_SIZE: u32 = 30;
+const HISTORY_PAGE_SIZE: u16 = 30;
+const CACHED_RESTORE_LIMIT: usize = 180;
+const PAGINATION_DEADLINE: Duration = Duration::from_secs(12);
 
 pub(crate) async fn load_room_history(
     client: Client,
@@ -39,49 +42,25 @@ pub(crate) async fn load_room_history(
     request: RoomHistoryRequest,
 ) -> Result<RoomHistoryPage, RoomHistoryError> {
     let room = joined_room(&client, &room_id).ok_or(RoomHistoryError::RoomUnavailable)?;
-    let mut options = MessagesOptions::backward();
-    options.limit = HISTORY_PAGE_SIZE.into();
-    let allows_cache = matches!(request, RoomHistoryRequest::Recent);
-    if let RoomHistoryRequest::Before(position) = request {
-        options.from = Some(position);
-    }
-    options.filter.types = Some(vec![
-        "m.room.message".into(),
-        "m.room.encrypted".into(),
-        "m.room.redaction".into(),
-        "m.reaction".into(),
-    ]);
-    let result = if allows_cache {
-        timeout(room.messages(options), CACHE_FALLBACK_DEADLINE).await
-    } else {
-        Ok(room.messages(options).await)
-    };
-    let (source, events, previous) = match result {
-        Ok(Ok(page)) => {
-            let mut events = page.chunk;
-            events.reverse();
-            (MatrixDataSource::Homeserver, events, page.end)
+    let (source, events, has_earlier) = match request {
+        RoomHistoryRequest::Before(position) => {
+            let anchor = EventId::parse(&position).map_err(|_| RoomHistoryError::RequestFailed)?;
+            let (source, older) = timeout(
+                cached_or_paginated_history(&client, &room, &anchor),
+                PAGINATION_DEADLINE,
+            )
+            .await
+            .map_err(|_| RoomHistoryError::RequestFailed)??;
+            (source, older.events, older.has_earlier)
         }
-        Ok(Err(error)) if !allows_cache || !homeserver_unavailable(&error) => {
-            return Err(RoomHistoryError::RequestFailed);
-        }
-        Ok(Err(_)) | Err(_) => {
-            let cache = client
-                .event_cache()
-                .ok_or(RoomHistoryError::RequestFailed)?;
-            let (room_cache, _keep_cache) = cache
-                .room(room.room_id())
-                .await
-                .map_err(|_| RoomHistoryError::RequestFailed)?;
-            let mut events = room_cache
-                .events()
-                .await
-                .map_err(|_| RoomHistoryError::RequestFailed)?;
-            let older = events.len().saturating_sub(HISTORY_PAGE_SIZE as usize);
-            events.drain(..older);
-            (MatrixDataSource::DeviceCache, events, None)
+        RoomHistoryRequest::Recent | RoomHistoryRequest::Refresh => {
+            recent_history(&client, &room, request).await?
         }
     };
+    let previous = has_earlier
+        .then(|| events.iter().find_map(TimelineEvent::event_id))
+        .flatten()
+        .map(ToString::to_string);
     let mut timeline = project_timeline(events, &redaction_rules(&room));
     apply_timeline_authors(&room, &mut timeline).await;
     timeline.public_receipts = history_receipts(&room, &timeline.messages).await;
@@ -90,6 +69,108 @@ pub(crate) async fn load_room_history(
         timeline,
         previous,
     })
+}
+
+async fn recent_history(
+    client: &Client,
+    room: &Room,
+    request: RoomHistoryRequest,
+) -> Result<(MatrixDataSource, Vec<TimelineEvent>, bool), RoomHistoryError> {
+    let mut options = MessagesOptions::backward();
+    options.limit = HISTORY_PAGE_SIZE.into();
+    options.filter.types = Some(vec![
+        "m.room.message".into(),
+        "m.room.encrypted".into(),
+        "m.room.redaction".into(),
+        "m.reaction".into(),
+    ]);
+    let allows_cache = request == RoomHistoryRequest::Recent;
+    let result = if allows_cache {
+        timeout(room.messages(options), CACHE_FALLBACK_DEADLINE).await
+    } else {
+        Ok(room.messages(options).await)
+    };
+    let cached =
+        async { CachedRoomHistory::read(client, room.room_id(), None, CACHED_RESTORE_LIMIT).await };
+    match result {
+        Ok(Ok(page)) => {
+            let mut fresh = page.chunk;
+            fresh.reverse();
+            let has_earlier = page.end.is_some();
+            if has_earlier
+                && let Some(anchor) = fresh.first().and_then(TimelineEvent::event_id)
+                && let Ok(history) = cached.await
+                && let Some(overlap) = history
+                    .events
+                    .iter()
+                    .position(|event| event.event_id() == Some(anchor))
+            {
+                // The first fresh event proves where this contiguous stored
+                // range meets the server page. Prefer fresh versions of every
+                // event in the overlap, including redactions.
+                let mut events = history.events;
+                events.truncate(overlap);
+                events.append(&mut fresh);
+                return Ok((MatrixDataSource::Homeserver, events, history.has_earlier));
+            }
+            Ok((MatrixDataSource::Homeserver, fresh, has_earlier))
+        }
+        Ok(Err(error)) if !allows_cache || !homeserver_unavailable(&error) => {
+            Err(RoomHistoryError::RequestFailed)
+        }
+        Ok(Err(_)) | Err(_) => {
+            let history = cached.await?;
+            Ok((
+                MatrixDataSource::DeviceCache,
+                history.events,
+                history.has_earlier,
+            ))
+        }
+    }
+}
+
+async fn cached_or_paginated_history(
+    client: &Client,
+    room: &Room,
+    anchor: &EventId,
+) -> Result<(MatrixDataSource, CachedRoomHistory), RoomHistoryError> {
+    let load = || {
+        CachedRoomHistory::read(
+            client,
+            room.room_id(),
+            Some(anchor),
+            HISTORY_PAGE_SIZE.into(),
+        )
+    };
+    let mut history = load().await?;
+    if !history.events.is_empty() || !history.has_earlier {
+        return Ok((MatrixDataSource::DeviceCache, history));
+    }
+    let cache = client
+        .event_cache()
+        .ok_or(RoomHistoryError::RequestFailed)?;
+    let (cache, _keep_cache) = cache
+        .room(room.room_id())
+        .await
+        .map_err(|_| RoomHistoryError::RequestFailed)?;
+    let paginator = cache.pagination();
+    // The SDK might have to read already displayed chunks on its way to the
+    // gap. Its writes join adjacent events and apply redactions before we
+    // project another page. The caller bounds this walk with a deadline.
+    loop {
+        let outcome = paginator
+            .run_backwards_once(HISTORY_PAGE_SIZE)
+            .await
+            .map_err(|_| RoomHistoryError::RequestFailed)?;
+        history = load().await?;
+        if !history.events.is_empty() || !history.has_earlier {
+            return Ok((MatrixDataSource::Homeserver, history));
+        }
+        if outcome.reached_start {
+            // The original edge is no longer present in the SDK timeline.
+            return Err(RoomHistoryError::RequestFailed);
+        }
+    }
 }
 
 pub(crate) fn redaction_rules(room: &Room) -> RedactionRules {

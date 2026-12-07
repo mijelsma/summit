@@ -10,6 +10,7 @@ mod attachment_metadata;
 mod browser_session_persistence;
 #[cfg(target_family = "wasm")]
 mod browser_storage_locks;
+mod cached_room_history;
 mod call_alerts;
 #[cfg(target_family = "wasm")]
 pub use browser_storage_locks::BrowserStorageLocks;

@@ -4,6 +4,6 @@ pub enum RoomHistoryRequest {
     Recent,
     /// Wait for the homeserver using its normal request policy.
     Refresh,
-    /// Fetch the previous page from the homeserver at this position.
+    /// Read the previous page from this opaque position, using the SDK cache or homeserver.
     Before(String),
 }
