@@ -496,6 +496,113 @@ fn narrow_channel_list_returns_focus_and_keeps_each_draft(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn selected_dm_is_revealed_in_a_short_sidebar_without_locking_scroll(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let rooms = (0..20)
+        .map(|index| {
+            Room::new(
+                format!("!contact-{index}:example.org"),
+                format!("Contact {index:02}"),
+                "",
+                0,
+                Vec::new(),
+            )
+            .with_kind(matrix_workspace_core::RoomKind::Direct)
+        })
+        .collect();
+    let snapshot = WorkspaceSnapshot::new("Studio", rooms, None).unwrap();
+    let window = open_test_workspace(
+        cx,
+        1080.,
+        WorkspacePresentation::new(snapshot),
+        Rc::default(),
+    );
+    cx.simulate_window_resize(window, size(px(1080.), px(360.)));
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-conversation-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .find_by_label("Search channels, DMs and groups")
+                .focused(),
+            Some(true)
+        );
+        window.input("Contact 19", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.press("enter", cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Message Contact 19");
+        let last = window.find_by_label("Open Contact 19").bounds();
+        let viewport = window.find("conversation-sidebar-list").bounds();
+        assert!(
+            last.top() >= viewport.top() && last.bottom() <= viewport.bottom(),
+            "{last:?} is outside {viewport:?}"
+        );
+        assert!(last.bottom() < window.find("conversation-sidebar").bounds().bottom());
+
+        window.scroll(
+            "conversation-sidebar-list",
+            ScrollDelta::Pixels(point(px(0.), px(2000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        let first = window.find_by_label("Open Contact 00").bounds();
+        assert!(first.top() >= viewport.top() && first.bottom() <= viewport.bottom());
+        assert!(window.find_by_label("Open Contact 19").bounds().top() >= viewport.bottom());
+        window.scroll(
+            "conversation-sidebar-list",
+            ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(window.find_by_label("Open Contact 19").bounds().bottom() <= viewport.bottom());
+        window.click("rail-dms", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    for _ in 0..40 {
+        let reached_last = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let last = window.find_by_label("Open Contact 19");
+                if last.focused() == Some(true) {
+                    let viewport = window.find("conversation-sidebar-list").bounds();
+                    assert!(last.bounds().top() >= viewport.top());
+                    assert!(
+                        last.bounds().bottom() <= viewport.bottom(),
+                        "Focused DM {:?} is outside {viewport:?}",
+                        last.bounds()
+                    );
+                    true
+                } else {
+                    window.press("tab", cx);
+                    false
+                }
+            })
+            .unwrap();
+        if reached_last {
+            return;
+        }
+        cx.run_until_parked();
+    }
+    panic!("Keyboard navigation did not reach the final DM");
+}
+
+#[gpui_kit::test]
 fn narrow_channel_list_scrolls_below_a_fixed_back_control_and_resets_on_resize(
     cx: &mut TestAppContext,
 ) {

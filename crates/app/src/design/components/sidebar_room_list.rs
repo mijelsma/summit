@@ -52,6 +52,8 @@ impl SidebarRoomList {
             .flex_1()
             .flex()
             .flex_col()
+            // Count the leading space in the scroll range so the last row can clear the edge.
+            .pt(px(space::MD))
             .overflow_y_scroll()
             .track_scroll(&scroll);
         match destination {
@@ -61,16 +63,13 @@ impl SidebarRoomList {
                     .filter(|room| room.read_state.unread_count > 0)
                     .peekable();
                 let empty = unread.peek().is_none();
-                list.child(
-                    conversation_section_heading(
-                        "unread-conversations-section",
-                        "Unread conversations",
-                        IconName::Bell,
-                        palette,
-                        None,
-                    )
-                    .mt(px(space::MD)),
-                )
+                list.child(conversation_section_heading(
+                    "unread-conversations-section",
+                    "Unread conversations",
+                    IconName::Bell,
+                    palette,
+                    None,
+                ))
                 .when(empty, |list| {
                     list.child(
                         div()
@@ -149,16 +148,13 @@ impl SidebarRoomList {
                     + direct_messages.len()
                     + 1;
                 list.when(favorite_count > 0, |list| {
-                    list.child(
-                        conversation_section_heading(
-                            "starred-section",
-                            "Starred",
-                            IconName::Star,
-                            palette,
-                            None,
-                        )
-                        .mt(px(space::MD)),
-                    )
+                    list.child(conversation_section_heading(
+                        "starred-section",
+                        "Starred",
+                        IconName::Star,
+                        palette,
+                        None,
+                    ))
                     .children(favorites.into_iter().enumerate().map(|(index, (_, room))| {
                         self.row(index, index + 1, room, 0, STARRED_ROOM_SCOPE.into())
                     }))
@@ -172,7 +168,11 @@ impl SidebarRoomList {
                             palette,
                             channel_actions,
                         )
-                        .mt(px(space::MD)),
+                        .mt(px(if favorite_count > 0 {
+                            space::MD
+                        } else {
+                            0.
+                        })),
                     )
                 })
                 .children({
@@ -253,7 +253,7 @@ impl SidebarRoomList {
                             .mt(px(if show_channels {
                                 space::XL
                             } else {
-                                space::MD
+                                0.
                             })),
                         )
                         .children(direct_rooms.into_iter().enumerate().map(|(index, room)| {
@@ -282,7 +282,13 @@ impl SidebarRoomList {
                                 palette,
                                 None,
                             )
-                            .mt(px(space::MD)),
+                            .mt(px(
+                                if show_channels || show_direct_section {
+                                    space::MD
+                                } else {
+                                    0.
+                                },
+                            )),
                         )
                         .children(groups.into_iter().enumerate().map(|(index, room)| {
                             self.row(

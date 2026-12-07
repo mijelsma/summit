@@ -57,7 +57,8 @@ impl RenderOnce for SidebarRoomRow {
             height,
         } = self;
         let key = SharedString::from(format!("sidebar-room-focus:{} {}", room.id, focus_scope));
-        let focus = sidebar_row_focus(key, scroll, scroll_index, window, cx);
+        let reveal_on_selection = room.kind == RoomKind::Direct && is_selected;
+        let focus = sidebar_row_focus(key, scroll, scroll_index, reveal_on_selection, window, cx);
         if let Some(rows) = dm_row_focus {
             rows.register(&room.id, &focus);
         }
