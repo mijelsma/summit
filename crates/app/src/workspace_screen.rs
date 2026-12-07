@@ -1331,7 +1331,7 @@ fn timeline_message_height(
     } else {
         0.
     };
-    let measured_lines = layout.measure_plain_lines(message, narrow, width, window);
+    let measured_lines = layout.measure_body_lines(message, narrow, width, window);
     px(timeline_row_height(
         message,
         narrow,
@@ -1383,10 +1383,8 @@ fn timeline_row_height(
             },
             |formatted| {
                 let text = formatted
-                    .line_lengths()
-                    .iter()
-                    .copied()
-                    .map(wrapped_lines)
+                    .text_lines()
+                    .map(|(line, _)| wrapped_lines(line.chars().count()))
                     .sum::<usize>();
                 // Fenced code measures in explicit lines; wide lines scroll
                 // inside the block rather than making the timeline row taller.

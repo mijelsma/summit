@@ -81,7 +81,8 @@ static SANITIZER: LazyLock<SanitizerConfig> = LazyLock::new(|| {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FormattedMessageBody {
     html: String,
-    line_lengths: Vec<usize>,
+    text: String,
+    line_list_depths: Vec<usize>,
     links: Vec<String>,
     excerpt: Option<String>,
     code_line_count: usize,
@@ -96,21 +97,24 @@ impl FormattedMessageBody {
         parsed.sanitize_with(&SANITIZER);
         let mut layout = MarkupLayout::default();
         for node in parsed.children() {
-            layout.visit(node, false, false);
+            layout.visit(node, false, 0);
         }
         let visible = layout.text.trim();
         if visible.is_empty() && layout.code.trim().is_empty() {
             return None;
         }
+        let excerpt = message_excerpt(if visible.is_empty() {
+            &layout.code
+        } else {
+            visible
+        });
+        layout.finish_line(false);
         Some(Self {
             html: parsed.to_string(),
-            line_lengths: visible.lines().map(|line| line.chars().count()).collect(),
+            text: layout.text,
+            line_list_depths: layout.line_list_depths,
             links: layout.links,
-            excerpt: message_excerpt(if visible.is_empty() {
-                &layout.code
-            } else {
-                visible
-            }),
+            excerpt,
             code_line_count: layout.code.lines().count(),
             block_count: layout.block_count,
             list_item_gaps: layout.list_item_gaps,
@@ -122,8 +126,9 @@ impl FormattedMessageBody {
         &self.html
     }
 
-    pub fn line_lengths(&self) -> &[usize] {
-        &self.line_lengths
+    /// Visible HTML text and its list nesting before visual line wrapping.
+    pub fn text_lines(&self) -> impl Iterator<Item = (&str, usize)> {
+        self.text.lines().zip(self.line_list_depths.iter().copied())
     }
 
     pub fn links(&self) -> &[String] {
@@ -163,6 +168,8 @@ pub fn is_message_link(url: &str) -> bool {
 #[derive(Default)]
 struct MarkupLayout {
     text: String,
+    line_list_depths: Vec<usize>,
+    list_depth: usize,
     code: String,
     links: Vec<String>,
     block_count: usize,
@@ -171,7 +178,7 @@ struct MarkupLayout {
 }
 
 impl MarkupLayout {
-    fn visit(&mut self, node: NodeRef, in_code: bool, in_list: bool) {
+    fn visit(&mut self, node: NodeRef, in_code: bool, list_depth: usize) {
         if let Some(text) = node.as_text() {
             let text = text.borrow();
             if in_code {
@@ -185,6 +192,9 @@ impl MarkupLayout {
                             self.text.push(' ');
                         }
                     } else {
+                        if self.text.is_empty() || self.text.ends_with('\n') {
+                            self.list_depth = list_depth;
+                        }
                         self.text.push(character);
                     }
                 }
@@ -232,9 +242,10 @@ impl MarkupLayout {
         );
         let list = matches!(tag, "ul" | "ol");
         if tag == "br" {
-            self.visible(in_code).push('\n');
+            self.line_break(in_code);
         } else if is_block {
-            self.block_count += usize::from(!in_list);
+            // A list is one block. Its items use the smaller list-item gap.
+            self.block_count += usize::from(list_depth == 0);
             self.finish_line(in_code);
         }
         let mut list_items = 0usize;
@@ -246,7 +257,7 @@ impl MarkupLayout {
             {
                 list_items += 1;
             }
-            self.visit(child, in_code, in_list || list);
+            self.visit(child, in_code, list_depth + usize::from(list));
         }
         self.list_item_gaps += list_items.saturating_sub(1);
         if is_block {
@@ -262,13 +273,21 @@ impl MarkupLayout {
         }
     }
 
+    fn line_break(&mut self, in_code: bool) {
+        if !in_code {
+            self.line_list_depths.push(self.list_depth);
+            self.list_depth = 0;
+        }
+        self.visible(in_code).push('\n');
+    }
+
     fn finish_line(&mut self, in_code: bool) {
         let visible = self.visible(in_code);
         if !in_code && visible.ends_with(' ') {
             visible.pop();
         }
         if !visible.is_empty() && !visible.ends_with('\n') {
-            visible.push('\n');
+            self.line_break(in_code);
         }
     }
 }
@@ -355,7 +374,18 @@ mod tests {
         )
         .unwrap();
         for formatted in [compact, indented] {
-            assert_eq!(formatted.line_lengths(), &[7, 5, 4, 4, 0, 4, 5]);
+            assert_eq!(
+                formatted.text_lines().collect::<Vec<_>>(),
+                [
+                    ("One two", 1),
+                    ("Inner", 2),
+                    ("item", 2),
+                    ("Next", 1),
+                    ("", 0),
+                    ("line", 1),
+                    ("After", 0)
+                ]
+            );
             assert_eq!(formatted.block_count(), 2);
             assert_eq!(formatted.list_item_gaps(), 2);
         }
@@ -367,7 +397,10 @@ mod tests {
             "<p>Fix <code>this</code><br>today.</p><pre><code>one\ntwo</code></pre>",
         )
         .expect("formatted message");
-        assert_eq!(formatted.line_lengths(), &[8, 6]);
+        assert_eq!(
+            formatted.text_lines().collect::<Vec<_>>(),
+            [("Fix this", 0), ("today.", 0)]
+        );
         assert_eq!(formatted.code_line_count(), 2);
         assert_eq!(formatted.block_count(), 2);
         assert_eq!(formatted.code_block_count(), 1);
