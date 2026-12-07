@@ -99,9 +99,14 @@ impl WorkspaceScreen {
             }
         });
         window.open_dialog(cx, move |dialog, window, cx| {
-            let title = form.read(cx).filename.clone();
+            let preview = form.read(cx);
+            let title = preview.filename.clone();
+            let open = !matches!(preview.phase, PreviewPhase::Closed);
             let closing = form.clone();
-            dialog
+            let saving = form.clone();
+            let dismissing = form.clone();
+            let palette = color::for_dark_mode(cx.theme().is_dark());
+            let dialog = dialog
                 .title(title)
                 .width(px(dimension::IMAGE_PREVIEW_WIDTH))
                 .max_w(window.viewport_size().width - px(space::XL))
@@ -110,7 +115,42 @@ impl WorkspaceScreen {
                 .on_close(move |_, window, cx| {
                     closing.update(cx, |preview, cx| preview.clear(window, cx));
                 })
-                .child(form.clone())
+                .child(form.clone());
+            if !open {
+                return dialog;
+            }
+            dialog.footer(
+                div()
+                    .id("attachment-preview-actions")
+                    .test_support()
+                    .role(Role::Group)
+                    .aria_label("Image actions")
+                    .flex()
+                    .justify_end()
+                    .gap(px(space::SM))
+                    .pt(px(space::SM))
+                    .border_t_1()
+                    .border_color(rgb(palette.border))
+                    .bg(rgb(palette.surface))
+                    .child(
+                        Button::new("save-previewed-attachment")
+                            .secondary()
+                            .bg(rgb(palette.surface_subtle))
+                            .label("Save image")
+                            .on_click(move |_, window, cx| {
+                                saving.update(cx, |preview, cx| preview.save(window, cx));
+                            }),
+                    )
+                    .child(
+                        Button::new("close-attachment-preview")
+                            .primary()
+                            .label("Close")
+                            .on_click(move |_, window, cx| {
+                                dismissing.update(cx, |preview, cx| preview.clear(window, cx));
+                                window.close_dialog(cx);
+                            }),
+                    ),
+            )
         });
     }
 }
@@ -142,6 +182,18 @@ fn preview_image_error(error: RasterImageError) -> &'static str {
 }
 
 impl AttachmentPreview {
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = self.workspace.clone();
+        let target = self.target.clone();
+        self.clear(window, cx);
+        window.close_dialog(cx);
+        window.defer(cx, move |window, cx| {
+            let _ = workspace.update(cx, |screen, cx| {
+                screen.save_message_attachment(target, window, cx);
+            });
+        });
+    }
+
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Remove the scope observer before closing the dialog can notify it.
         self.scope = None;
@@ -155,7 +207,7 @@ impl AttachmentPreview {
 impl Render for AttachmentPreview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = color::for_dark_mode(cx.theme().is_dark());
-        let content = match &self.phase {
+        match &self.phase {
             PreviewPhase::Ready(image) => {
                 let viewport = window.viewport_size();
                 let source = image.size(0);
@@ -172,6 +224,7 @@ impl Render for AttachmentPreview {
                     .role(Role::Image)
                     .aria_label(format!("Preview of {}", self.filename))
                     .w_full()
+                    .flex_shrink_0()
                     .h(height)
                     .child(
                         img(image.clone())
@@ -198,42 +251,6 @@ impl Render for AttachmentPreview {
                     .into_any_element()
             }
             PreviewPhase::Closed => div().into_any_element(),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(space::MD))
-            .child(content)
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(space::SM))
-                    .child(
-                        Button::new("save-previewed-attachment")
-                            .ghost()
-                            .label("Save image")
-                            .on_click(cx.listener(|preview, _, window, cx| {
-                                let workspace = preview.workspace.clone();
-                                let target = preview.target.clone();
-                                preview.clear(window, cx);
-                                window.close_dialog(cx);
-                                window.defer(cx, move |window, cx| {
-                                    let _ = workspace.update(cx, |screen, cx| {
-                                        screen.save_message_attachment(target, window, cx);
-                                    });
-                                });
-                            })),
-                    )
-                    .child(
-                        Button::new("close-attachment-preview")
-                            .primary()
-                            .label("Close")
-                            .on_click(cx.listener(|preview, _, window, cx| {
-                                preview.clear(window, cx);
-                                window.close_dialog(cx);
-                            })),
-                    ),
-            )
+        }
     }
 }

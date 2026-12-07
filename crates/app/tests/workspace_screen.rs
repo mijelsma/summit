@@ -4861,12 +4861,14 @@ fn opens_the_full_size_image_and_cancels_its_download_when_closed(cx: &mut TestA
     cx.run_until_parked();
     assert!(cancelled.get());
     open_preview(cx);
+    cx.executor().advance_clock(Duration::from_millis(350));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
             window.find("attachment-image-preview").label(),
             Some("Preview of diagram.png")
         );
+        assert_image_preview_footer(window);
         window.click("close-attachment-preview", cx);
     })
     .unwrap();
@@ -4891,6 +4893,105 @@ fn opens_the_full_size_image_and_cancels_its_download_when_closed(cx: &mut TestA
             .iter()
             .all(|(room, event)| room == "!studio:example.org" && event == "$image")
     );
+}
+
+fn assert_image_preview_footer(window: &gpui_kit::Window) {
+    let image = window.find("attachment-image-preview").bounds();
+    let footer = window.find("attachment-preview-actions").bounds();
+    let save = window.find("save-previewed-attachment").bounds();
+    let close = window.find("close-attachment-preview").bounds();
+    assert!(image.bottom() <= footer.top());
+    assert!(footer.contains(&save.origin) && save.bottom() <= footer.bottom());
+    assert!(save.right() < close.left() && close.right() <= footer.right());
+    let scale = window.scale_factor();
+    assert!(
+        window.painted_quads().iter().any(|quad| {
+            let paint = quad.bounds.map(|value| px(value.0 / scale));
+            (paint.size.width - save.size.width).abs() <= px(1.)
+                && (paint.size.height - save.size.height).abs() <= px(1.)
+                && paint.contains(&save.center())
+                && quad
+                    .background
+                    .as_solid()
+                    .is_some_and(|color| color.a == 1.)
+        }),
+        "Save image should have an opaque fill"
+    );
+}
+
+#[gpui_kit::test]
+fn narrow_gif_preview_keeps_solid_save_controls_in_light_and_dark(cx: &mut TestAppContext) {
+    let source =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    source.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(async {
+            let mut page = RoomHistoryPage::default();
+            page.timeline.messages.push(
+                Message::new("$animated", "Maya", "09:57", "synthetic.gif").with_attachment(
+                    AttachmentInfo::new("synthetic.gif", None).with_kind(AttachmentKind::Image),
+                ),
+            );
+            Ok(page)
+        }),
+    ));
+    for _ in 0..2 {
+        source
+            .downloads
+            .borrow_mut()
+            .push_back(Box::pin(async { Ok(giphy::animated_gif()) }));
+    }
+    let window = open_restored_workspace(cx, source);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.simulate_window_resize(window, size(px(360.), px(570.)));
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        cx.update(|cx| Theme::change(mode, None, cx));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("preview-attachment-$animated", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(350));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_image_preview_footer(window);
+            for _ in 0..12 {
+                if window.find("save-previewed-attachment").focused() == Some(true) {
+                    break;
+                }
+                window.press("tab", cx);
+                window.render_frame(cx);
+            }
+            assert_eq!(
+                window.find("save-previewed-attachment").focused(),
+                Some(true)
+            );
+            window.press("tab", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("close-attachment-preview").focused(),
+                Some(true)
+            );
+            window.press("space", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("attachment-image-preview").is_none());
+        })
+        .unwrap();
+        cx.executor().advance_clock(Duration::from_millis(350));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("attachment-preview-actions").is_none());
+        })
+        .unwrap();
+    }
 }
 
 #[gpui_kit::test]
