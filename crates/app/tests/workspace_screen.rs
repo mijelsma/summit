@@ -4671,7 +4671,7 @@ fn moves_public_group_read_receipts_without_broadcasting_local_activity(cx: &mut
     let receipt = |event_id: &str, timestamp_millis| PublicReadReceipt {
         event_id: event_id.into(),
         reader_id: "@bob:example.org".into(),
-        reader_label: "Bob Chen".into(),
+        reader_label: "Avery Pyg".into(),
         timestamp_millis: Some(timestamp_millis),
     };
     let initial = receipt("$first", 1);
@@ -4723,15 +4723,22 @@ fn moves_public_group_read_receipts_without_broadcasting_local_activity(cx: &mut
     })
     .unwrap();
     cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(
-            window.find(("message-read-receipt", 0usize)).label(),
-            Some("Read by Bob Chen")
-        );
-        assert!(window.try_find(("message-read-receipt", 1usize)).is_none());
-    })
-    .unwrap();
+    for width in [1180., 360.] {
+        cx.simulate_window_resize(window, size(px(width), px(780.)));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let receipt = window.find(("message-read-receipt", 0usize));
+            assert_eq!(receipt.label(), Some("Read by Avery Pyg"));
+            let bounds = receipt.bounds();
+            assert!(bounds.size.height >= px(20.));
+            assert!(bounds.right() <= px(width));
+            let next_row = window.find(("message-content", 1usize)).bounds();
+            assert!(bounds.bottom() <= next_row.top());
+            assert!(window.try_find(("message-read-receipt", 1usize)).is_none());
+        })
+        .unwrap();
+    }
 
     release.set(true);
     signal.take().unwrap().wake();
@@ -4743,8 +4750,12 @@ fn moves_public_group_read_receipts_without_broadcasting_local_activity(cx: &mut
             window.render_frame(cx);
             assert!(window.try_find(("message-read-receipt", 0usize)).is_none());
             let receipt = window.find(("message-read-receipt", 1usize));
-            assert_eq!(receipt.label(), Some("Read by Bob Chen"));
-            assert!(receipt.bounds().right() <= px(width));
+            assert_eq!(receipt.label(), Some("Read by Avery Pyg"));
+            let bounds = receipt.bounds();
+            assert!(bounds.size.height >= px(20.));
+            assert!(bounds.right() <= px(width));
+            let composer = window.find("message-composer").bounds();
+            assert!(bounds.bottom() <= composer.top());
         })
         .unwrap();
     }
