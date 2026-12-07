@@ -182,7 +182,9 @@ pub(crate) fn message_row(
                 .test_support()
                 .aria_label(readers.clone())
                 .h(px(dimension::MESSAGE_READ_RECEIPT))
+                .flex_shrink_0()
                 .text_size(px(typography::META))
+                .line_height(px(dimension::MESSAGE_READ_RECEIPT))
                 .text_color(rgb(palette.text_muted))
                 .truncate()
                 .child(readers),
