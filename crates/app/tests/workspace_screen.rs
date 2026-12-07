@@ -6132,6 +6132,11 @@ fn earlier_history_retries_deduplicates_and_preserves_the_visible_row(cx: &mut T
     let room = "!studio:example.org";
     let first = history_fixture_page(30..60, Some("before-30"));
     let mut overlapping = history_fixture_page(24..31, Some("before-24"));
+    overlapping.timeline.messages[0] = history_fixture_message(24).with_formatted_body(
+        FormattedMessageBody::from_html(
+            "<ul>\n  <li><p><strong>Earlier</strong> update.</p></li>\n  <li>Decision and next steps.</li>\n</ul>",
+        ),
+    );
     overlapping
         .timeline
         .messages
