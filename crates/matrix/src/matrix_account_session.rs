@@ -699,6 +699,159 @@ mod tests {
     };
 
     #[tokio::test]
+    async fn first_markdown_heading_survives_sending_editing_and_history() {
+        use matrix_workspace_core::{ConversationTimeline, OutgoingMessageEdit};
+        use serde_json::json;
+        use std::sync::Mutex;
+        use wiremock::{
+            Request,
+            matchers::{path_regex, query_param},
+        };
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let local = TempDir::new().unwrap();
+        let session = MatrixAccountSession::with_native_persistence(NativeSessionPersistence::new(
+            local.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        ));
+        let account = session
+            .authenticate(
+                PasswordSignInRequest::new(
+                    server.uri(),
+                    "alice".into(),
+                    "synthetic-password".into(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let room_id = "!heading:example.org";
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch":"headings", "rooms":{"join":{(room_id):{}}}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        session.load_room_directory(account.clone()).await.unwrap();
+        Mock::given(method("GET"))
+            .and(path_regex(
+                r"/_matrix/client/v3/rooms/[^/]+/state/m\.room\.encryption/?$",
+            ))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+                "errcode":"M_NOT_FOUND", "error":"Unencrypted synthetic room"
+            })))
+            .mount(&server)
+            .await;
+
+        let original =
+            "# 01-02-2030\n\n## Weekly update\n### Previous week\n- First task\n  - Follow-up";
+        let revised = original.replacen("# 01-02-2030", "#\u{00a0}08-02-2030", 1);
+        let send = OutgoingText::new(room_id.into(), original.into()).unwrap();
+        let edit =
+            OutgoingMessageEdit::new(room_id.into(), "$weekly".into(), revised.clone()).unwrap();
+        let stored_events = Arc::new(Mutex::new(Vec::new()));
+        for (request, (id, ts)) in [
+            (send.transaction_id(), ("$weekly", 1)),
+            (edit.text().transaction_id(), ("$revised", 2)),
+        ] {
+            let put_events = stored_events.clone();
+            Mock::given(method("PUT"))
+                .and(path_regex(format!(
+                    r"/_matrix/client/v3/rooms/[^/]+/send/m\.room\.message/{request}$"
+                )))
+                .respond_with(move |request: &Request| {
+                    let content: serde_json::Value = request.body_json().unwrap();
+                    put_events.lock().unwrap().push(json!({
+                        "type":"m.room.message", "sender":"@alice:example.org", "room_id":room_id,
+                        "event_id":id, "origin_server_ts":ts, "content":content
+                    }));
+                    ResponseTemplate::new(200).set_body_json(json!({"event_id":id}))
+                })
+                .expect(1)
+                .mount(&server)
+                .await;
+            let get_events = stored_events.clone();
+            Mock::given(method("GET"))
+                .and(path_regex(format!(
+                    r"/_matrix/client/v3/rooms/[^/]+/event/(%24|\$){}$",
+                    &id[1..]
+                )))
+                .respond_with(move |_: &Request| {
+                    let events = get_events.lock().unwrap();
+                    ResponseTemplate::new(200)
+                        .set_body_json(events.iter().find(|event| event["event_id"] == id).unwrap())
+                })
+                .mount(&server)
+                .await;
+        }
+        let assert_outline = |html: &str, date: &str| {
+            assert!(html.starts_with(&format!("<h1>{date}</h1>")), "{html}");
+            assert!(html.contains("<h2>Weekly update</h2>"));
+            assert!(html.contains("<h3>Previous week</h3>"));
+            assert!(html.contains("<li>First task\n<ul>\n<li>Follow-up</li>"));
+        };
+        let sent = session.send_text(account.clone(), send).await.unwrap();
+        assert_outline(sent.formatted_body().unwrap().html(), "01-02-2030");
+        let edited = session.edit_message(account.clone(), edit).await.unwrap();
+        assert_eq!(edited.body, revised);
+        assert_outline(edited.formatted.unwrap().html(), "08-02-2030");
+
+        let saved = stored_events.lock().unwrap().clone();
+        assert_outline(
+            saved[0]["content"]["formatted_body"].as_str().unwrap(),
+            "01-02-2030",
+        );
+        assert_outline(
+            saved[1]["content"]["m.new_content"]["formatted_body"]
+                .as_str()
+                .unwrap(),
+            "08-02-2030",
+        );
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .and(query_param("since", "headings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch":"headings-edited",
+                "rooms":{"join":{(room_id):{"timeline":{"events":[saved[1]],"limited":false}}}}
+            })))
+            .with_priority(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        let update = session.sync_room_updates(account.clone()).await.unwrap();
+        let [timeline] = update.timelines.as_slice() else {
+            panic!("expected the room update carrying the edit");
+        };
+        let [edit] = timeline.timeline.edits.as_slice() else {
+            panic!("expected the replacement from sync");
+        };
+        assert_outline(edit.formatted.as_ref().unwrap().html(), "08-02-2030");
+
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/messages$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "start":"current", "chunk":[saved[1], saved[0]]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let history = session
+            .load_room_history(account, room_id.into(), RoomHistoryRequest::Recent)
+            .await
+            .unwrap();
+        let mut timeline = ConversationTimeline::default();
+        timeline.append(history.timeline);
+        let [message] = timeline.messages() else {
+            panic!("expected one edited message")
+        };
+        assert_eq!(message.body(), revised);
+        assert_outline(message.formatted_body().unwrap().html(), "08-02-2030");
+    }
+
+    #[tokio::test]
     async fn formats_message_links_from_local_matrix_state() {
         use matrix_sdk::ruma::{EventId, MatrixToUri, RoomId, ServerName};
         use matrix_workspace_core::MessagePermalinkError;
