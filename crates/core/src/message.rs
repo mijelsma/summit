@@ -97,6 +97,21 @@ impl Message {
             .map_or(self.formatted.as_ref(), |edit| edit.formatted.as_ref())
     }
 
+    pub fn web_links(&self) -> Vec<&str> {
+        if self.is_redacted() || self.attachment().is_some() {
+            return Vec::new();
+        }
+        if let Some(formatted) = self.formatted_body() {
+            return formatted.links().iter().map(String::as_str).collect();
+        }
+        let body = self.body();
+        let mut seen = std::collections::HashSet::new();
+        crate::plain_web_links(body)
+            .map(|range| &body[range])
+            .filter(|link| seen.insert(*link))
+            .collect()
+    }
+
     pub fn replying_to(mut self, event_id: Option<String>) -> Self {
         self.reply_to = event_id;
         self

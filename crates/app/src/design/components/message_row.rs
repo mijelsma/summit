@@ -11,7 +11,7 @@ use gpui_kit::{
     Pixels, RenderImage, StyleRefinement, TestSupportExt as _, Window, div, prelude::*, px, rems,
     rgb, size,
 };
-use matrix_workspace_core::{Message, is_message_link};
+use matrix_workspace_core::{Message, is_message_link, plain_web_links};
 
 use super::{AvatarStyle, attachment_card, avatar};
 
@@ -325,9 +325,7 @@ fn message_details(
 ) -> AnyElement {
     let full = message.timestamp.full();
     let compact = message.timestamp.compact();
-    let links = message
-        .formatted_body()
-        .map_or(&[][..], |body| body.links());
+    let links = message.web_links();
     if full == compact && links.is_empty() {
         return div()
             .flex_shrink_0()
@@ -338,7 +336,7 @@ fn message_details(
     }
     let full = full.to_owned();
     let sender = message.sender.clone();
-    let links = links.to_vec();
+    let links: Vec<_> = links.into_iter().map(str::to_owned).collect();
     let label = if header == MessageHeader::Continuation {
         format!("Message details · {} · {full}", message.author_label())
     } else {
@@ -409,13 +407,34 @@ fn available_body_width(narrow: bool, row_width: Pixels) -> Pixels {
 }
 
 fn plain_text_document(text: &str) -> String {
-    // TextView has selectable Markdown and HTML modes. Escape the remote text
-    // before putting it inside a text node to keep markup and images inert.
-    let escaped = text
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
-    format!("<p>{}</p>", escaped.replace('\n', "<br>"))
+    let mut html = String::from("<p>");
+    let mut start = 0;
+    for link in plain_web_links(text) {
+        push_escaped_message_text(&mut html, &text[start..link.start]);
+        let url = &text[link.clone()];
+        html.push_str("<a href=\"");
+        push_escaped_message_text(&mut html, url);
+        html.push_str("\">");
+        push_escaped_message_text(&mut html, url);
+        html.push_str("</a>");
+        start = link.end;
+    }
+    push_escaped_message_text(&mut html, &text[start..]);
+    html.push_str("</p>");
+    html
+}
+
+fn push_escaped_message_text(html: &mut String, text: &str) {
+    for ch in text.chars() {
+        match ch {
+            '&' => html.push_str("&amp;"),
+            '<' => html.push_str("&lt;"),
+            '>' => html.push_str("&gt;"),
+            '"' => html.push_str("&quot;"),
+            '\n' => html.push_str("<br>"),
+            _ => html.push(ch),
+        }
+    }
 }
 
 pub(crate) fn reaction_pill(label: String, palette: Palette, selected: bool) -> impl IntoElement {
@@ -450,6 +469,16 @@ mod tests {
         assert_eq!(
             plain_text_document("<img src=\"url\"> & **text**\nnext"),
             "<p>&lt;img src=\"url\"&gt; &amp; **text**<br>next</p>",
+        );
+    }
+
+    #[test]
+    fn plain_text_links_keep_the_same_visible_text_and_escape_the_href() {
+        assert_eq!(
+            plain_text_document(
+                "Read (https://example.test/?x=1&y=2#part), then\nhttps://example.test/again."
+            ),
+            "<p>Read (<a href=\"https://example.test/?x=1&amp;y=2#part\">https://example.test/?x=1&amp;y=2#part</a>), then<br><a href=\"https://example.test/again\">https://example.test/again</a>.</p>"
         );
     }
 }
