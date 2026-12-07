@@ -732,7 +732,7 @@ impl WorkspaceScreen {
                                     MessageRowAccessories {
                                         author_photo,
                                         action: screen
-                                            .message_actions(message, narrow, palette, cx),
+                                            .message_actions(message, narrow, palette, window, cx),
                                         reply: screen.message_reply_reference(message, palette, cx),
                                         reaction_chips: screen
                                             .message_reaction_chips(message, palette, cx),

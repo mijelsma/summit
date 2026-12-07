@@ -1,5 +1,5 @@
 use gpui_kit::{
-    Anchor, AnyElement, App, Context, IntoElement, Pixels, SharedString,
+    Anchor, AnyElement, App, Context, IntoElement, Pixels, SharedString, Window,
     assets::IconName,
     component::{
         Disableable as _, Selectable as _,
@@ -83,8 +83,9 @@ impl WorkspaceScreen {
         message: &Message,
         narrow: bool,
         palette: Palette,
-        cx: &Context<Self>,
-    ) -> Option<AnyElement> {
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<MessageActionBar> {
         let target = self.message_action_target(message, cx);
         if message.is_redacted() || (target.is_none() && self.connection.is_some()) {
             return None;
@@ -165,14 +166,19 @@ impl WorkspaceScreen {
                 buttons.push(self.message_menu(target, message, owned, size, cx));
             }
         }
-        Some(
-            MessageActionBar {
-                narrow,
-                palette,
-                buttons,
-            }
-            .into_any_element(),
-        )
+        let focus = window
+            .use_keyed_state(
+                SharedString::from(format!("message-actions-focus:{}", message.id)),
+                cx,
+                |_, cx| cx.focus_handle(),
+            )
+            .read(cx)
+            .clone();
+        Some(MessageActionBar {
+            focus,
+            palette,
+            buttons,
+        })
     }
 
     fn message_menu(
