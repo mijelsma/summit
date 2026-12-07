@@ -1174,9 +1174,12 @@ impl Render for WorkspaceScreen {
                             .flex()
                             .flex_col()
                             .when(selected_room.is_some(), |panel| {
-                                panel
-                                    .role(Role::TabPanel)
-                                    .aria_label(conversation_view.label())
+                                let role = if conversation_view == ConversationView::Details {
+                                    Role::Group
+                                } else {
+                                    Role::TabPanel
+                                };
+                                panel.role(role).aria_label(conversation_view.label())
                             })
                             .child(match selected_room {
                                 Some(room) if conversation_view == ConversationView::Details => {

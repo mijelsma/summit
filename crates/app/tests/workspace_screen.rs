@@ -1017,7 +1017,7 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
             cx,
         );
         assert!(window.try_find(("message-content", 0usize)).is_none());
-        window.click("conversation-details-tab", cx);
+        open_conversation_details(window, cx);
         window.render_frame(cx);
         window.click("room-message-search", cx);
     })
@@ -1124,7 +1124,7 @@ fn revealing_an_older_search_result_keeps_new_messages_unread(cx: &mut TestAppCo
         assert!(window.is_window_active());
         assert!(window.try_find(("message-content", 44usize)).is_some());
         assert!(adapter.marked_read.borrow().is_empty());
-        window.click("conversation-details-tab", cx);
+        open_conversation_details(window, cx);
         window.click("room-message-search", cx);
     })
     .unwrap();
@@ -1255,6 +1255,19 @@ fn the_pencil_and_create_menu_share_the_new_message_chooser(cx: &mut TestAppCont
     .unwrap();
 }
 
+fn open_conversation_details(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    window.click("room-overflow", cx);
+    window.render_frame(cx);
+    let item = window
+        .within("popup-menu")
+        .find_by_label("Conversation details")
+        .path()
+        .last()
+        .unwrap()
+        .clone();
+    window.click(item, cx);
+}
+
 #[gpui_kit::test]
 fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
@@ -1291,19 +1304,16 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
         window.press("right", cx);
         window.render_frame(cx);
         assert_eq!(
-            window.find("conversation-details-tab").focused(),
+            window.find("conversation-messages-tab").focused(),
             Some(true)
         );
         assert_eq!(
             window.find("conversation-messages-tab").selected(),
             Some(true)
         );
-        window.press("enter", cx);
+        assert!(window.try_find("conversation-details-tab").is_none());
+        open_conversation_details(window, cx);
         window.render_frame(cx);
-        assert_eq!(
-            window.find("conversation-details-tab").selected(),
-            Some(true)
-        );
         assert_eq!(
             window.find("conversation-view-panel").label(),
             Some("Details")
@@ -1322,16 +1332,13 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
         let top_bar = window.find("workspace-top-bar").bounds();
         assert!(search.left() >= top_bar.left() && search.right() <= top_bar.right());
         assert!(search.bottom() <= header.top());
-        assert_eq!(
-            window.find("conversation-details-tab").selected(),
-            Some(true)
-        );
+        assert!(window.try_find("conversation-details-tab").is_none());
+        window.find("conversation-details");
         for id in [
             "conversation-messages-tab",
             "conversation-files-tab",
             "conversation-bookmarks-tab",
             "conversation-pins-tab",
-            "conversation-details-tab",
             "room-message-search",
             "room-overflow",
         ] {
@@ -1368,10 +1375,7 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("conversation-details-tab").selected(),
-            Some(true),
-        );
+        window.find("conversation-details");
         window.click("open-channel-navigation", cx);
         window.render_frame(cx);
         window.click(("room", 1usize), cx);
@@ -6500,7 +6504,7 @@ fn live_messages_follow_the_bottom_and_preserve_earlier_reading_position(cx: &mu
             window.render_frame(cx);
             let visible = mounted_message_indices(window, 45);
             assert!(visible.contains(&0));
-            window.click("conversation-details-tab", cx);
+            open_conversation_details(window, cx);
             window.render_frame(cx);
             assert!(window.try_find("timeline").is_none());
             window.click("conversation-messages-tab", cx);
@@ -7321,7 +7325,7 @@ fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut Tes
         window.render_frame(cx);
         window.find_by_label("Message #other");
         *rooms.spaces.borrow_mut() = vec![first_space];
-        window.click("conversation-details-tab", cx);
+        open_conversation_details(window, cx);
         window.render_frame(cx);
         assert!(window.try_find("conversation-details").is_some());
         window.click("workspace-new-message", cx);
