@@ -94,6 +94,9 @@ in [issue #5](https://github.com/mijelsma/summit/issues/5).
   Search existing issues and PRs first. One focused GitHub issue should record
   the outcome, scope, verifiable acceptance criteria, and any relevant
   dependencies, exclusions, or verification needs.
+- Write issue and PR titles, descriptions, comments, reviews, commit messages,
+  documentation, and agent handoffs in English, regardless of the input
+  language. Preserve exact diagnostics and identifiers when quoting evidence.
 - Broad roadmap issues are parents, not automatically executable tasks. Before
   implementing one, split it into focused child issues where needed, preserve
   parent acceptance coverage, and identify the next unblocked vertical slice.
@@ -121,8 +124,8 @@ in [issue #5](https://github.com/mijelsma/summit/issues/5).
   criteria. Deliver a concise ticket that leaves implementation choices to the
   Coder. Hand the ticket to the owner for review.
 - **Ticket approval** comes from the human project lead. In Multica the lead posts
-  `Ticket akkoord` after the final ticket text and moves it to Bouwen. Edits to
-  the title or description require a fresh approval.
+  `Ticket approved` after the final ticket text and moves it to Implementation.
+  Edits to the title or description require a fresh approval.
   The Coder checks the human approval before any implementation or GitHub write.
 - **Coder** links an existing GitHub issue when possible or creates one from the
   approved ticket if needed. Put the Multica key in the PR title and link the
