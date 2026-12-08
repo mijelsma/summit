@@ -97,10 +97,7 @@ use workspace_reload::WorkspaceReload;
 
 pub struct WorkspaceScreen {
     appearance: Entity<AppearanceSettings>,
-    call_devices: Option<(
-        Rc<dyn matrix_workspace_core::CallDeviceBackend>,
-        Entity<LocalPreferenceSettings<matrix_workspace_core::CallDevicePreferences>>,
-    )>,
+    call_devices: Option<call_device_controls::CallDeviceServices>,
     navigation_settings: Entity<LocalPreferenceSettings<NavigationPreferences>>,
     typing_indicator: Entity<LocalPreferenceSettings<TypingIndicatorVisibility>>,
     _typing_indicator_changes: Subscription,
@@ -256,7 +253,10 @@ impl WorkspaceScreen {
             settings.restore(store, cx);
             settings
         });
-        self.call_devices = Some((backend, settings));
+        self.call_devices = Some(call_device_controls::CallDeviceServices {
+            backend,
+            defaults: settings,
+        });
         self
     }
 

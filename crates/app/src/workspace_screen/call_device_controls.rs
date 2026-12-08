@@ -14,8 +14,8 @@ use gpui_kit::{
 };
 use image::{DynamicImage, RgbaImage};
 use matrix_workspace_core::{
-    CallDeviceBackend, CallDeviceError, CallDeviceInventory, CallDeviceKind, CallDevicePreferences,
-    CallDeviceSample,
+    CallDeviceBackend, CallDeviceCheck, CallDeviceError, CallDeviceInventory, CallDeviceKind,
+    CallDevicePreferences, CallDeviceSample,
 };
 
 use crate::{
@@ -32,6 +32,12 @@ use crate::{
 
 use CallDeviceKind::{Camera, Microphone, Speaker};
 
+#[derive(Clone)]
+pub(super) struct CallDeviceServices {
+    pub(super) backend: Rc<dyn CallDeviceBackend>,
+    pub(super) defaults: Entity<LocalPreferenceSettings<CallDevicePreferences>>,
+}
+
 pub(super) struct CallDeviceControls {
     backend: Rc<dyn CallDeviceBackend>,
     defaults: Entity<LocalPreferenceSettings<CallDevicePreferences>>,
@@ -39,6 +45,8 @@ pub(super) struct CallDeviceControls {
     inventory: Option<CallDeviceInventory>,
     refresh: Option<Task<()>>,
     check: Option<(CallDeviceKind, Task<()>)>,
+    capture: Option<Box<dyn CallDeviceCheck>>,
+    check_generation: u64,
     error: Option<&'static str>,
     inventory_error: bool,
     level: f32,
@@ -47,8 +55,7 @@ pub(super) struct CallDeviceControls {
 
 impl CallDeviceControls {
     pub(super) fn new(
-        backend: Rc<dyn CallDeviceBackend>,
-        defaults: Entity<LocalPreferenceSettings<CallDevicePreferences>>,
+        CallDeviceServices { backend, defaults }: CallDeviceServices,
         cx: &mut Context<Self>,
     ) -> Self {
         let changes = cx.observe(&defaults, |_, _, cx| cx.notify());
@@ -59,6 +66,8 @@ impl CallDeviceControls {
             inventory: None,
             refresh: None,
             check: None,
+            capture: None,
+            check_generation: 0,
             error: None,
             inventory_error: false,
             level: 0.,
@@ -85,6 +94,10 @@ impl CallDeviceControls {
     }
 
     pub(super) fn stop_check(&mut self, cx: &mut Context<Self>) {
+        self.check_generation += 1;
+        // Release the device immediately, even if a platform timer has yet to
+        // poll the cancelled sampling task.
+        self.capture = None;
         self.check = None;
         self.level = 0.;
         if let Some(image) = self.preview.take() {
@@ -110,42 +123,56 @@ impl CallDeviceControls {
             .selected(kind)
             .map(str::to_owned);
         let acquire = self.backend.check(kind, id);
+        let generation = self.check_generation;
         let executor = cx.background_executor().clone();
         let task = cx.spawn(async move |entity, cx| {
-            let mut device = match acquire.await {
-                Ok(device) => device,
-                Err(error) => {
-                    let _ = entity.update(cx, |controls, cx| controls.check_failed(error, cx));
-                    return;
+            let opened = acquire.await;
+            let stored = entity.update(cx, |controls, cx| {
+                // A browser permission prompt can finish after Stop or Close.
+                if controls.check_generation != generation {
+                    return false;
                 }
-            };
-            // Browser permissions can reveal previously hidden device names.
-            if entity
-                .update(cx, |controls, cx| controls.refresh(cx))
-                .is_err()
-            {
+                match opened {
+                    Ok(device) => {
+                        controls.capture = Some(device);
+                        controls.refresh(cx);
+                        true
+                    }
+                    Err(error) => {
+                        controls.check_failed(error, cx);
+                        false
+                    }
+                }
+            });
+            if !stored.unwrap_or_default() {
                 return;
             }
-            loop {
-                match device.sample() {
-                    Ok(Some(sample)) => {
-                        if entity
-                            .update(cx, |controls, cx| controls.update_sample(sample, cx))
-                            .is_err()
-                        {
-                            return;
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        let _ = entity.update(cx, |controls, cx| controls.check_failed(error, cx));
-                        return;
-                    }
-                }
+            while entity
+                .update(cx, |controls, cx| controls.sample(generation, cx))
+                .unwrap_or_default()
+            {
                 executor.timer(Duration::from_millis(100)).await;
             }
         });
         self.check = Some((kind, task));
+    }
+
+    fn sample(&mut self, generation: u64, cx: &mut Context<Self>) -> bool {
+        if self.check_generation != generation {
+            return false;
+        }
+        let Some(capture) = self.capture.as_mut() else {
+            return false;
+        };
+        match capture.sample() {
+            Ok(Some(sample)) => self.update_sample(sample, cx),
+            Ok(None) => {}
+            Err(error) => {
+                self.check_failed(error, cx);
+                return false;
+            }
+        }
+        true
     }
 
     fn check_failed(&mut self, error: CallDeviceError, cx: &mut Context<Self>) {

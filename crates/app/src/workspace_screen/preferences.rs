@@ -35,7 +35,7 @@ use self::{
 
 use super::{
     WorkspaceScreen,
-    call_device_controls::CallDeviceControls,
+    call_device_controls::{CallDeviceControls, CallDeviceServices},
     conversation_notifications::{
         ConversationNotifications, notification_rule_control, notification_rule_notice,
     },
@@ -62,10 +62,7 @@ actions!(
 
 struct PreferencesDialog {
     category: Option<Category>,
-    device_services: Option<(
-        std::rc::Rc<dyn matrix_workspace_core::CallDeviceBackend>,
-        Entity<LocalPreferenceSettings<matrix_workspace_core::CallDevicePreferences>>,
-    )>,
+    device_services: Option<CallDeviceServices>,
     device_controls: Option<Entity<CallDeviceControls>>,
     appearance: Entity<AppearanceSettings>,
     theme_preview: Entity<ThemePreview>,
@@ -254,9 +251,10 @@ impl PreferencesDialog {
             self.category = Some(category);
             self.stop_device_checks(cx);
             if category == Category::AudioAndVideo {
-                self.device_controls = self.device_services.as_ref().map(|(backend, defaults)| {
-                    cx.new(|cx| CallDeviceControls::new(backend.clone(), defaults.clone(), cx))
-                });
+                self.device_controls = self
+                    .device_services
+                    .clone()
+                    .map(|services| cx.new(|cx| CallDeviceControls::new(services, cx)));
             }
         }
         if category == Category::Notifications

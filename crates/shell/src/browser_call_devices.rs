@@ -127,13 +127,15 @@ async fn open_check(
     .map_err(media_error)?
     .dyn_into::<MediaStream>()
     .map_err(media_error)?;
-    check.stream = Some(stream.clone());
+    // MediaStream.clone() creates new tracks. Keep the stream from getUserMedia
+    // so the check can stop the same tracks it passes to Web Audio or video.
+    let stream = check.stream.insert(stream);
     check.input = Some(match &check.audio {
         Some(context) => {
             let analyser = context.create_analyser().map_err(media_error)?;
             analyser.set_fft_size(512);
             let source = context
-                .create_media_stream_source(&stream)
+                .create_media_stream_source(stream)
                 .map_err(media_error)?;
             source
                 .connect_with_audio_node(&analyser)
@@ -157,7 +159,7 @@ async fn open_check(
             video
                 .set_attribute("playsinline", "")
                 .map_err(media_error)?;
-            video.set_src_object(Some(&stream));
+            video.set_src_object(Some(stream));
             let canvas = document
                 .create_element("canvas")
                 .map_err(media_error)?
