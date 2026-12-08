@@ -36,8 +36,12 @@ requirement or claim verification that did not happen.
   Do not hide unused code with `allow(dead_code)`.
 - Explain non-obvious invariants, state transitions, async coordination,
   transactions, and protocol workarounds. Comments explain intent, not syntax.
-- Write deterministic tests for changed behavior. Cover the affected loading,
-  failure, cancellation, keyboard and account-switch paths when applicable.
+- Write deterministic tests where they protect changed behavior or an invariant.
+  Prioritize parsing, message rendering semantics, domain rules, state
+  transitions, and regression cases. Cover affected loading, failure,
+  cancellation, keyboard, and account-switch paths when applicable. Inspect
+  decorative styling in the preview or gallery. Assert a visual detail only
+  when it is itself a product or accessibility requirement.
 - When a second or third surface needs the same UI behavior, refactor the
   existing component into a shared owner with explicit inputs. Reuse its
   interaction and accessibility behavior and remove the superseded copies.
@@ -47,6 +51,26 @@ requirement or claim verification that did not happen.
 The case for each architecture change belongs in its GitHub issue. The
 availability of the detailed architecture guide and project skills is tracked
 in [issue #5](https://github.com/mijelsma/summit/issues/5).
+
+## Code design in Summit
+
+- Start with the existing owner and its callers. Use Matrix and Summit terms in
+  module, type, and function names so the behavior is easy to find. Keep one
+  rule with one owner. Share implementation when callers share the same rule.
+- Keep domain rules, values, and service contracts in `crates/core`. Put Matrix
+  SDK adaptation in `crates/matrix`. Use `crates/app` for presentation, UI state,
+  and interaction. Wire platform capabilities and concrete implementations in
+  `crates/shell`. Check nearby code before choosing where a new rule belongs.
+- Reuse existing primitives and interaction patterns in `crates/app`. Extend the
+  shared component when the new option belongs to it, such as an optional icon
+  in an existing button. Keep feature-specific policy with the calling feature.
+- Scout the touched path and adjacent callers for unclear ownership, duplicated
+  rules, and dead branches. Fold in directly related cleanup that makes the
+  ticket easier to implement or safer to maintain. Capture wider cleanup as
+  separate follow-up work. Preserve existing behavior outside the ticket.
+- For stateful changes, walk the success and failure paths through the UI,
+  state model, and adapters. Check whether the user can actually perform the
+  action the state offers, including retry and recovery after a failed read.
 
 ## Workspace UI direction
 
@@ -65,9 +89,11 @@ in [issue #5](https://github.com/mijelsma/summit/issues/5).
 
 ## GitHub workflow and authority
 
-- GitHub Issues and Milestones are the sole planning system. Search issues and
-  PRs before creating work; every non-trivial change needs one focused issue with
-  outcome, scope, acceptance criteria, dependencies, exclusions, and verification.
+- GitHub Issues and Milestones are the source of truth for approved work and
+  release scope. Multica handles intake, handoffs, and review for its tickets.
+  Search existing issues and PRs first. One focused GitHub issue should record
+  the outcome, scope, verifiable acceptance criteria, and any relevant
+  dependencies, exclusions, or verification needs.
 - Broad roadmap issues are parents, not automatically executable tasks. Before
   implementing one, split it into focused child issues where needed, preserve
   parent acceptance coverage, and identify the next unblocked vertical slice.
@@ -85,6 +111,35 @@ in [issue #5](https://github.com/mijelsma/summit/issues/5).
 - Keep GitHub pipelines off at the owner's request. Run local verification and
   follow actual PR review comments. Reapply the affected checks after review
   changes and keep separate worktrees for unrelated pending PRs.
+
+## Multica handoffs
+
+- **Planner** uses the code checkout only for investigation. Ask questions when the
+  answer changes behavior, scope, or acceptance. Distinguish observed bug
+  behavior from a hypothesis and record expected behavior and verification
+  evidence. For an improvement, capture the desired outcome and a few testable
+  criteria. Deliver a concise ticket that leaves implementation choices to the
+  Coder. Hand the ticket to the owner for review.
+- **Ticket approval** comes from the human project lead. In Multica the lead posts
+  `Ticket akkoord` after the final ticket text and moves it to Bouwen. Edits to
+  the title or description require a fresh approval.
+  The Coder checks the human approval before any implementation or GitHub write.
+- **Coder** links an existing GitHub issue when possible or creates one from the
+  approved ticket if needed. Put the Multica key in the PR title and link the
+  GitHub issue in the body. Deliver the affected checks and any remaining gaps
+  with the PR. Keep rework on the same branch and PR.
+- **Reviewer / Tester** reviews the current PR head independently. Read actual
+  CodeRabbit findings and compare each acceptance criterion with the code and
+  test evidence. Check functional and security regressions, affected callers,
+  error and retry paths, and maintainability. For each finding, give a file and
+  line, the scenario, the impact, and the behavior to restore. Separate blocking
+  findings from optional suggestions. A skipped or pending CodeRabbit review is
+  still awaiting review. Only send the ticket to the owner when the relevant
+  checks and review have passed for the same commit.
+- Send confirmed blockers back to the Coder up to three times. Count one return
+  per reviewed commit. When a blocker remains after the third repair, ask the
+  owner to decide. Waiting for evidence is not a repair round. The owner has the
+  final review and merges the PR.
 
 ## Mandatory execution and review gates
 
