@@ -834,6 +834,8 @@ mod tests {
         history.set_phase(HistoryPhase::Loaded(Box::new(LoadedHistory {
             timeline,
             layout: TimelineLayoutCache::default(),
+            source: MatrixDataSource::Homeserver,
+            cached_refresh: None,
             earlier: EarlierHistory::Loading {
                 position: "before-old".into(),
                 _task: Task::ready(()),
