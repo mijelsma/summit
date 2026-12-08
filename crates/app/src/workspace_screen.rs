@@ -2,6 +2,7 @@ mod attachment_delivery;
 mod attachment_download;
 mod attachment_preview;
 mod attachment_thumbnail;
+mod call_device_controls;
 mod composer_emoji;
 mod composer_mentions;
 mod conversation_bookmarks;
@@ -97,6 +98,7 @@ use workspace_reload::WorkspaceReload;
 
 pub struct WorkspaceScreen {
     appearance: Entity<AppearanceSettings>,
+    call_devices: Option<call_device_controls::CallDeviceServices>,
     navigation_settings: Entity<LocalPreferenceSettings<NavigationPreferences>>,
     typing_indicator: Entity<LocalPreferenceSettings<TypingIndicatorVisibility>>,
     _typing_indicator_changes: Subscription,
@@ -241,6 +243,24 @@ impl WorkspaceScreen {
         self
     }
 
+    pub fn with_call_devices(
+        mut self,
+        backend: Rc<dyn matrix_workspace_core::CallDeviceBackend>,
+        store: Rc<dyn LocalPreferenceStore<matrix_workspace_core::CallDevicePreferences>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let settings = cx.new(|cx| {
+            let mut settings = LocalPreferenceSettings::default();
+            settings.restore(store, cx);
+            settings
+        });
+        self.call_devices = Some(call_device_controls::CallDeviceServices {
+            backend,
+            defaults: settings,
+        });
+        self
+    }
+
     pub fn preview(
         appearance_store: Rc<dyn AppearancePreferenceStore>,
         window: &mut Window,
@@ -362,6 +382,7 @@ impl WorkspaceScreen {
 
         Self {
             appearance,
+            call_devices: None,
             navigation_settings,
             typing_indicator,
             _typing_indicator_changes: typing_indicator_changes,
