@@ -2,7 +2,16 @@ mod incoming_call_alert;
 pub use incoming_call_alert::IncomingCallAlert;
 mod ringtone_playback;
 pub use ringtone_playback::RingtonePlayback;
+mod call_device_backend;
+mod call_device_kind;
+mod call_device_preferences;
 mod call_ringtone;
+pub use call_device_backend::{
+    CallDevice, CallDeviceBackend, CallDeviceCheck, CallDeviceError, CallDeviceFuture,
+    CallDeviceInventory, CallDeviceSample,
+};
+pub use call_device_kind::CallDeviceKind;
+pub use call_device_preferences::CallDevicePreferences;
 pub use call_ringtone::CallRingtone;
 mod gif_error;
 mod gif_integration;

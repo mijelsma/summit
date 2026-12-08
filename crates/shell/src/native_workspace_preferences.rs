@@ -2,8 +2,8 @@ use crate::native_preference_file::{preferences_directory, read_value, write_val
 use gpui_kit::{App, BackgroundExecutor};
 use matrix_workspace_core::{
     AppearancePreference, AppearancePreferenceStore, AppearanceStorageFuture,
-    AppearanceStorageUnavailable, HomeUnreadDot, LocalPreferenceFuture, LocalPreferenceStore,
-    NavigationPreferences, TypingIndicatorVisibility,
+    AppearanceStorageUnavailable, CallDevicePreferences, HomeUnreadDot, LocalPreferenceFuture,
+    LocalPreferenceStore, NavigationPreferences, TypingIndicatorVisibility,
 };
 use std::path::{Path, PathBuf};
 
@@ -146,5 +146,17 @@ mod tests {
         fs::write(&directory, []).unwrap();
         assert!(save_preference(&directory, AppearancePreference::Dark).is_err());
         assert!(load_preference(&directory).is_err());
+    }
+}
+
+const CALL_DEVICES_FILE: &str = "call-devices";
+
+impl LocalPreferenceStore<CallDevicePreferences> for WorkspacePreferencesStore {
+    fn load_local(&self) -> LocalPreferenceFuture<CallDevicePreferences> {
+        self.load_value(CALL_DEVICES_FILE, CallDevicePreferences::from_storage)
+    }
+
+    fn save_local(&self, preferences: CallDevicePreferences) -> LocalPreferenceFuture<bool> {
+        self.save_value(CALL_DEVICES_FILE, preferences.storage_value())
     }
 }

@@ -11,7 +11,7 @@ pub(crate) struct LocalPreferenceSettings<T> {
     operation: Option<Task<()>>,
 }
 
-impl<T: Copy + PartialEq + 'static> LocalPreferenceSettings<T> {
+impl<T: Clone + PartialEq + 'static> LocalPreferenceSettings<T> {
     pub(crate) fn restore(
         &mut self,
         store: Rc<dyn LocalPreferenceStore<T>>,
@@ -39,12 +39,12 @@ impl<T: Copy + PartialEq + 'static> LocalPreferenceSettings<T> {
         if self.is_busy() {
             return;
         }
-        let mut next = self.preferences;
+        let mut next = self.preferences.clone();
         edit(&mut next);
         if next == self.preferences && !self.save_failed {
             return;
         }
-        self.preferences = next;
+        self.preferences = next.clone();
         self.save_failed = false;
         if let Some(store) = &self.store {
             let save = store.save_local(next);

@@ -20,6 +20,11 @@ may create and update issues, labels, milestones, branches, commits, pushes, and
 draft or ready pull requests. The owner decides on releases, deployments, paid
 services, and when 0.1.0 is ready.
 
+On Linux, install the ALSA development headers and libclang before building the
+native shell. The device adapters use ALSA for audio and Video4Linux headers for
+camera enumeration. On Debian-based systems the packages are
+`libasound2-dev`, `libclang-dev`, and `linux-libc-dev`.
+
 ## Commit messages
 
 Use Conventional Commits with the GitHub issue number, for example:

@@ -35,6 +35,7 @@ use self::{
 
 use super::{
     WorkspaceScreen,
+    call_device_controls::CallDeviceControls,
     conversation_notifications::{
         ConversationNotifications, notification_rule_control, notification_rule_notice,
     },
@@ -61,6 +62,11 @@ actions!(
 
 struct PreferencesDialog {
     category: Option<Category>,
+    device_services: Option<(
+        std::rc::Rc<dyn matrix_workspace_core::CallDeviceBackend>,
+        Entity<LocalPreferenceSettings<matrix_workspace_core::CallDevicePreferences>>,
+    )>,
+    device_controls: Option<Entity<CallDeviceControls>>,
     appearance: Entity<AppearanceSettings>,
     theme_preview: Entity<ThemePreview>,
     navigation: Entity<LocalPreferenceSettings<NavigationPreferences>>,
@@ -170,6 +176,8 @@ impl WorkspaceScreen {
             });
             PreferencesDialog {
                 category: (!is_compact(window)).then_some(Category::Availability),
+                device_services: self.call_devices.clone(),
+                device_controls: None,
                 appearance: self.appearance.clone(),
                 theme_preview: cx.new(|_| ThemePreview::default()),
                 navigation,
@@ -221,6 +229,7 @@ impl WorkspaceScreen {
                 .keyboard(false)
                 .on_close(move |_, window, cx| {
                     closing.update(cx, |settings, cx| {
+                        settings.stop_device_checks(cx);
                         settings.restore_compact_focus(window, cx)
                     });
                 })
@@ -243,6 +252,12 @@ impl PreferencesDialog {
         if self.category != Some(category) {
             self.page_scroll = ScrollHandle::new();
             self.category = Some(category);
+            self.stop_device_checks(cx);
+            if category == Category::AudioAndVideo {
+                self.device_controls = self.device_services.as_ref().map(|(backend, defaults)| {
+                    cx.new(|cx| CallDeviceControls::new(backend.clone(), defaults.clone(), cx))
+                });
+            }
         }
         if category == Category::Notifications
             && let Some(connection) = &self.connection
@@ -252,6 +267,12 @@ impl PreferencesDialog {
             });
         }
         cx.notify();
+    }
+
+    fn stop_device_checks(&mut self, cx: &mut Context<Self>) {
+        if let Some(controls) = self.device_controls.take() {
+            controls.update(cx, |controls, cx| controls.stop_check(cx));
+        }
     }
 
     fn restore_compact_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -338,7 +359,10 @@ impl PreferencesDialog {
             Category::LanguageAndRegion => language_and_region::language_and_region(palette),
             Category::Accessibility => accessibility::accessibility(cx.reduce_motion(), palette),
             Category::MarkAsRead => mark_as_read::mark_as_read(palette),
-            Category::AudioAndVideo => audio_and_video::audio_and_video(palette),
+            Category::AudioAndVideo => audio_and_video::audio_and_video(
+                self.device_controls.clone().map(IntoElement::into_any_element),
+                palette,
+            ),
             Category::Advanced => advanced::advanced(palette),
             Category::PrivacyAndVisibility => privacy_and_visibility::privacy_and_visibility(
                 WorkspaceConnection::notification_preview_preference(self.connection.as_ref(), cx),
@@ -361,6 +385,7 @@ impl Render for PreferencesDialog {
                 if event.keystroke.key == "escape" {
                     window.prevent_default();
                     cx.stop_propagation();
+                    settings.stop_device_checks(cx);
                     window.close_dialog(cx);
                     settings.restore_compact_focus(window, cx);
                 }
@@ -437,6 +462,7 @@ impl Render for PreferencesDialog {
                                     .track_focus(&self.back)
                                     .on_click(cx.listener(|settings, _, window, cx| {
                                         if let Some(category) = settings.category.take() {
+                                            settings.stop_device_checks(cx);
                                             settings.category_focus(category).focus(window, cx);
                                             cx.notify();
                                         }
