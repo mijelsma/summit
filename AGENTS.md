@@ -123,10 +123,13 @@ in [issue #5](https://github.com/mijelsma/summit/issues/5).
   evidence. For an improvement, capture the desired outcome and a few testable
   criteria. Deliver a concise ticket that leaves implementation choices to the
   Coder. Hand the ticket to the owner for review.
-- **Ticket approval** comes from the human project lead. In Multica the lead posts
-  `Ticket approved` after the final ticket text and moves it to Implementation.
-  Edits to the title or description require a fresh approval.
-  The Coder checks the human approval before any implementation or GitHub write.
+- **Ticket approval** is the human project lead's recorded move from Ticket
+  Review to Implementation. A comment is optional. Before implementing or
+  writing to GitHub, the Coder verifies the approval in the Multica activity
+  log. It covers the approved ticket version and repairs to that version.
+  Edits to the title or description and a return to Refinement require a fresh
+  approval. For review feedback, leave a comment and return the ticket to
+  Refinement to start the Planner.
 - **Coder** links an existing GitHub issue when possible or creates one from the
   approved ticket if needed. Put the Multica key in the PR title and link the
   GitHub issue in the body. Deliver the affected checks and any remaining gaps
