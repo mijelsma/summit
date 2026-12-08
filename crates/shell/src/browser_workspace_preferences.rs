@@ -89,16 +89,6 @@ impl LocalPreferenceStore<HomeUnreadDot> for WorkspacePreferencesStore {
     }
 }
 
-const HOME_UNREAD_DOT_KEY: &str = "matrix-workspace-client.home-unread-dot";
-
-const TYPING_INDICATOR_KEY: &str = "matrix-workspace-client.typing-indicator";
-
-const NAVIGATION_KEY: &str = "matrix-workspace-client.navigation";
-
-const STORAGE_KEY: &str = "matrix-workspace-client.appearance";
-
-const CALL_DEVICES_KEY: &str = "matrix-workspace-client.call-devices";
-
 impl LocalPreferenceStore<CallDevicePreferences> for WorkspacePreferencesStore {
     fn load_local(&self) -> LocalPreferenceFuture<CallDevicePreferences> {
         self.load_value(CALL_DEVICES_KEY, CallDevicePreferences::from_storage)
@@ -108,3 +98,12 @@ impl LocalPreferenceStore<CallDevicePreferences> for WorkspacePreferencesStore {
         self.save_value(CALL_DEVICES_KEY, preferences.storage_value())
     }
 }
+
+const CALL_DEVICES_KEY: &str = "matrix-workspace-client.call-devices";
+const HOME_UNREAD_DOT_KEY: &str = "matrix-workspace-client.home-unread-dot";
+
+const TYPING_INDICATOR_KEY: &str = "matrix-workspace-client.typing-indicator";
+
+const NAVIGATION_KEY: &str = "matrix-workspace-client.navigation";
+
+const STORAGE_KEY: &str = "matrix-workspace-client.appearance";

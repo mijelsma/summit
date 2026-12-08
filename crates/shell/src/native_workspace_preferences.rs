@@ -98,6 +98,17 @@ impl LocalPreferenceStore<HomeUnreadDot> for WorkspacePreferencesStore {
     }
 }
 
+impl LocalPreferenceStore<CallDevicePreferences> for WorkspacePreferencesStore {
+    fn load_local(&self) -> LocalPreferenceFuture<CallDevicePreferences> {
+        self.load_value(CALL_DEVICES_FILE, CallDevicePreferences::from_storage)
+    }
+
+    fn save_local(&self, preferences: CallDevicePreferences) -> LocalPreferenceFuture<bool> {
+        self.save_value(CALL_DEVICES_FILE, preferences.storage_value())
+    }
+}
+
+const CALL_DEVICES_FILE: &str = "call-devices";
 const HOME_UNREAD_DOT_FILE: &str = "home-unread-dot";
 
 const TYPING_INDICATOR_FILE: &str = "typing-indicator";
@@ -146,17 +157,5 @@ mod tests {
         fs::write(&directory, []).unwrap();
         assert!(save_preference(&directory, AppearancePreference::Dark).is_err());
         assert!(load_preference(&directory).is_err());
-    }
-}
-
-const CALL_DEVICES_FILE: &str = "call-devices";
-
-impl LocalPreferenceStore<CallDevicePreferences> for WorkspacePreferencesStore {
-    fn load_local(&self) -> LocalPreferenceFuture<CallDevicePreferences> {
-        self.load_value(CALL_DEVICES_FILE, CallDevicePreferences::from_storage)
-    }
-
-    fn save_local(&self, preferences: CallDevicePreferences) -> LocalPreferenceFuture<bool> {
-        self.save_value(CALL_DEVICES_FILE, preferences.storage_value())
     }
 }
