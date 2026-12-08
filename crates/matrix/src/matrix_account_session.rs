@@ -543,6 +543,15 @@ impl LocalMatrixData for MatrixAccountSession {
     fn clear_cached_messages(&self, account: AuthenticatedAccount) -> LocalMatrixDataFuture {
         let authenticated_client = self.authenticated_client.clone();
         let operation = async move {
+            #[cfg(not(target_family = "wasm"))]
+            let index = select_active_client(&authenticated_client, &account, |active| {
+                active.history_index.clone()
+            })
+            .ok_or(LocalMatrixDataError::AccountUnavailable)?;
+            #[cfg(not(target_family = "wasm"))]
+            let mut index = index.lock().await;
+            #[cfg(not(target_family = "wasm"))]
+            index.stop().await;
             let client = active_client(&authenticated_client, &account)
                 .ok_or(LocalMatrixDataError::AccountUnavailable)?;
             let cache = client
@@ -551,7 +560,14 @@ impl LocalMatrixData for MatrixAccountSession {
             cache
                 .clear_all_rooms()
                 .await
-                .map_err(|_| LocalMatrixDataError::StorageUnavailable)
+                .map_err(|_| LocalMatrixDataError::StorageUnavailable)?;
+            #[cfg(not(target_family = "wasm"))]
+            client
+                .search_index()
+                .clear()
+                .await
+                .map_err(|_| LocalMatrixDataError::StorageUnavailable)?;
+            Ok(())
         };
         run_sdk_operation(operation, LocalMatrixDataError::StorageUnavailable)
     }
@@ -697,6 +713,396 @@ mod tests {
         session_credential_storage::{LEGACY_SESSION_KEY, SESSION_INDEX_KEY},
         test_secret_store::MemorySecretStore,
     };
+
+    #[tokio::test]
+    async fn first_markdown_heading_survives_sending_editing_and_history() {
+        use matrix_workspace_core::{ConversationTimeline, OutgoingMessageEdit};
+        use serde_json::json;
+        use std::sync::Mutex;
+        use wiremock::{
+            Request,
+            matchers::{path_regex, query_param},
+        };
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let local = TempDir::new().unwrap();
+        let session = MatrixAccountSession::with_native_persistence(NativeSessionPersistence::new(
+            local.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        ));
+        let account = session
+            .authenticate(
+                PasswordSignInRequest::new(
+                    server.uri(),
+                    "alice".into(),
+                    "synthetic-password".into(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let room_id = "!heading:example.org";
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch":"headings", "rooms":{"join":{(room_id):{}}}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        session.load_room_directory(account.clone()).await.unwrap();
+        Mock::given(method("GET"))
+            .and(path_regex(
+                r"/_matrix/client/v3/rooms/[^/]+/state/m\.room\.encryption/?$",
+            ))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+                "errcode":"M_NOT_FOUND", "error":"Unencrypted synthetic room"
+            })))
+            .mount(&server)
+            .await;
+
+        let original =
+            "# 01-02-2030\n\n## Weekly update\n### Previous week\n- First task\n  - Follow-up";
+        let revised = original.replacen("# 01-02-2030", "#\u{00a0}08-02-2030", 1);
+        let send = OutgoingText::new(room_id.into(), original.into()).unwrap();
+        let edit =
+            OutgoingMessageEdit::new(room_id.into(), "$weekly".into(), revised.clone()).unwrap();
+        let stored_events = Arc::new(Mutex::new(Vec::new()));
+        for (request, (id, ts)) in [
+            (send.transaction_id(), ("$weekly", 1)),
+            (edit.text().transaction_id(), ("$revised", 2)),
+        ] {
+            let put_events = stored_events.clone();
+            Mock::given(method("PUT"))
+                .and(path_regex(format!(
+                    r"/_matrix/client/v3/rooms/[^/]+/send/m\.room\.message/{request}$"
+                )))
+                .respond_with(move |request: &Request| {
+                    let content: serde_json::Value = request.body_json().unwrap();
+                    put_events.lock().unwrap().push(json!({
+                        "type":"m.room.message", "sender":"@alice:example.org", "room_id":room_id,
+                        "event_id":id, "origin_server_ts":ts, "content":content
+                    }));
+                    ResponseTemplate::new(200).set_body_json(json!({"event_id":id}))
+                })
+                .expect(1)
+                .mount(&server)
+                .await;
+            let get_events = stored_events.clone();
+            Mock::given(method("GET"))
+                .and(path_regex(format!(
+                    r"/_matrix/client/v3/rooms/[^/]+/event/(%24|\$){}$",
+                    &id[1..]
+                )))
+                .respond_with(move |_: &Request| {
+                    let events = get_events.lock().unwrap();
+                    ResponseTemplate::new(200)
+                        .set_body_json(events.iter().find(|event| event["event_id"] == id).unwrap())
+                })
+                .mount(&server)
+                .await;
+        }
+        let assert_outline = |html: &str, date: &str| {
+            assert!(html.starts_with(&format!("<h1>{date}</h1>")), "{html}");
+            assert!(html.contains("<h2>Weekly update</h2>"));
+            assert!(html.contains("<h3>Previous week</h3>"));
+            assert!(html.contains("<li>First task\n<ul>\n<li>Follow-up</li>"));
+        };
+        let sent = session.send_text(account.clone(), send).await.unwrap();
+        assert_outline(sent.formatted_body().unwrap().html(), "01-02-2030");
+        let edited = session.edit_message(account.clone(), edit).await.unwrap();
+        assert_eq!(edited.body, revised);
+        assert_outline(edited.formatted.unwrap().html(), "08-02-2030");
+
+        let saved = stored_events.lock().unwrap().clone();
+        assert_outline(
+            saved[0]["content"]["formatted_body"].as_str().unwrap(),
+            "01-02-2030",
+        );
+        assert_outline(
+            saved[1]["content"]["m.new_content"]["formatted_body"]
+                .as_str()
+                .unwrap(),
+            "08-02-2030",
+        );
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .and(query_param("since", "headings"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch":"headings-edited",
+                "rooms":{"join":{(room_id):{"timeline":{"events":[saved[1]],"limited":false}}}}
+            })))
+            .with_priority(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        let update = session.sync_room_updates(account.clone()).await.unwrap();
+        let [timeline] = update.timelines.as_slice() else {
+            panic!("expected the room update carrying the edit");
+        };
+        let [edit] = timeline.timeline.edits.as_slice() else {
+            panic!("expected the replacement from sync");
+        };
+        assert_outline(edit.formatted.as_ref().unwrap().html(), "08-02-2030");
+
+        Mock::given(method("GET"))
+            .and(path_regex(r"/_matrix/client/v3/rooms/[^/]+/messages$"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "start":"current", "chunk":[saved[1], saved[0]]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let history = session
+            .load_room_history(account, room_id.into(), RoomHistoryRequest::Recent)
+            .await
+            .unwrap();
+        let mut timeline = ConversationTimeline::default();
+        timeline.append(history.timeline);
+        let [message] = timeline.messages() else {
+            panic!("expected one edited message")
+        };
+        assert_eq!(message.body(), revised);
+        assert_outline(message.formatted_body().unwrap().html(), "08-02-2030");
+    }
+
+    #[tokio::test]
+    async fn searches_room_scoped_server_pages_without_loading_timeline_history() {
+        use serde_json::json;
+        use wiremock::matchers::query_param;
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let session = MatrixAccountSession::default();
+        let request =
+            PasswordSignInRequest::new(server.uri(), "alice".into(), "synthetic-password".into())
+                .unwrap();
+        let account = session.authenticate(request).await.unwrap();
+        let room = "!search:example.org";
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch":"search-sync", "rooms":{"join":{(room):{}}}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/_matrix/client/v3/rooms/{room}/state/m.room.encryption/"
+            )))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+                "errcode":"M_NOT_FOUND", "error":"Unencrypted fixture"
+            })))
+            .mount(&server)
+            .await;
+        session.sync_room_updates(account.clone()).await.unwrap();
+        let hit = |room_id, id, time| {
+            json!({"rank":1.0, "result":{
+                "room_id":room_id, "event_id":id, "sender":"@alice:example.org",
+                "type":"m.room.message", "origin_server_ts":time,
+                "content":{"msgtype":"m.text","body":"Synthetic lighthouse"}
+            }})
+        };
+        for (cursor, next, results) in [
+            (
+                None,
+                Some("older"),
+                vec![
+                    hit(room, "$recent", 2),
+                    hit("!other:example.org", "$other", 3),
+                ],
+            ),
+            (Some("older"), None, vec![hit(room, "$older", 1)]),
+        ] {
+            let mut request = Mock::given(method("POST"))
+                .and(path("/_matrix/client/v3/search"))
+                .and(bearer_token("synthetic-access-token"))
+                .and(body_partial_json(
+                    json!({"search_categories":{"room_events":{
+                        "search_term":"lighthouse", "filter":{"rooms":[room],"limit":10},
+                        "order_by":"recent"
+                    }}}),
+                ));
+            if let Some(cursor) = cursor {
+                request = request.and(query_param("next_batch", cursor));
+            }
+            request
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "search_categories":{"room_events":{"results":results,"next_batch":next}}
+                })))
+                .expect(1)
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+        }
+        let first = session
+            .search_conversation(account.clone(), room.into(), "lighthouse".into(), None)
+            .await
+            .unwrap();
+        assert_eq!(first.messages.len(), 1);
+        assert_eq!(first.messages[0].id, "$recent");
+        assert_eq!(first.next.as_deref(), Some("older"));
+        let second = session
+            .search_conversation(account, room.into(), "lighthouse".into(), first.next)
+            .await
+            .unwrap();
+        assert_eq!(second.messages[0].id, "$older");
+        assert_eq!(second.next, None);
+        let requests = server.received_requests().await.unwrap();
+        assert!(
+            !requests
+                .iter()
+                .any(|request| request.url.path().ends_with("/messages"))
+        );
+    }
+
+    #[tokio::test]
+    async fn search_finds_older_megolm_history_and_clears_it() {
+        use matrix_sdk::ruma::room_id;
+        use matrix_sdk_crypto::{
+            encrypt_room_key_export,
+            olm::{InboundGroupSession, SenderData},
+            types::EventEncryptionAlgorithm,
+            vodozemac::{
+                megolm::{GroupSession, SessionConfig},
+                olm::Account,
+            },
+        };
+        use serde_json::json;
+        use std::time::Duration;
+        use wiremock::matchers::query_param;
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let directory = TempDir::new().unwrap();
+        let persistence = NativeSessionPersistence::new(
+            directory.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        );
+        let session = MatrixAccountSession::with_native_persistence(persistence.clone());
+        let request =
+            PasswordSignInRequest::new(server.uri(), "alice".into(), "synthetic-password".into())
+                .unwrap();
+        let account = session.authenticate(request).await.unwrap();
+        let room = room_id!("!search:example.org");
+        let sender = Account::new();
+        let mut group = GroupSession::new(SessionConfig::version_1());
+        let inbound = InboundGroupSession::new(
+            sender.curve25519_key(),
+            sender.ed25519_key(),
+            room,
+            &group.session_key(),
+            SenderData::unknown(),
+            None,
+            EventEncryptionAlgorithm::MegolmV1AesSha2,
+            None,
+            false,
+        )
+        .unwrap();
+        let export = directory.path().join("synthetic-search-key.txt");
+        std::fs::write(
+            &export,
+            encrypt_room_key_export(&[inbound.export().await], "fixture", 10).unwrap(),
+        )
+        .unwrap();
+        let client = active_client(&session.authenticated_client, &account).unwrap();
+        assert_eq!(
+            client
+                .encryption()
+                .import_room_keys(export.clone(), "fixture")
+                .await
+                .unwrap()
+                .imported_count,
+            1
+        );
+        std::fs::remove_file(export).unwrap();
+        drop(client);
+
+        let encryption = json!({
+            "type":"m.room.encryption", "state_key":"", "sender":"@alice:example.org",
+            "event_id":"$encryption", "origin_server_ts":0,
+            "content":{"algorithm":"m.megolm.v1.aes-sha2"}
+        });
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch":"search-sync",
+                "rooms":{"join":{(room.as_str()):{
+                    "state":{"events":[encryption]},
+                    "timeline":{"events":[{
+                        "type":"m.room.message", "sender":"@alice:example.org", "event_id":"$recent",
+                        "origin_server_ts":900, "content":{"msgtype":"m.text","body":"Synthetic recent message"}
+                    }],"limited":true,"prev_batch":"before-index"}
+                }}}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let ciphertext = group.encrypt(
+            json!({
+                "type":"m.room.message","room_id":room,
+                "content":{"msgtype":"m.text","body":"Synthetic pinecone in encrypted history"}
+            })
+            .to_string(),
+        );
+        Mock::given(method("GET"))
+            .and(path(format!("/_matrix/client/v3/rooms/{room}/messages")))
+            .and(query_param("from", "before-index"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "start":"before-index","chunk":[{
+                    "type":"m.room.encrypted", "sender":"@bob:example.org", "event_id":"$encrypted-hit",
+                    "origin_server_ts":700, "room_id":room,
+                    "content":{"algorithm":"m.megolm.v1.aes-sha2","session_id":inbound.session_id(),
+                        "sender_key":sender.curve25519_key().to_base64(), "device_id":"FIXTURE",
+                        "ciphertext":ciphertext.to_base64()}
+                }]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/_matrix/client/v3/search"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        session.sync_room_updates(account.clone()).await.unwrap();
+        let search = |session: &MatrixAccountSession| {
+            session.search_conversation(account.clone(), room.to_string(), "pinecone".into(), None)
+        };
+        let results = tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                let page = search(&session).await.unwrap();
+                if !page.messages.is_empty() {
+                    break page;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("background search index contains the older encrypted event");
+        assert_eq!(results.messages[0].id, "$encrypted-hit");
+        assert_eq!(
+            results.messages[0].body(),
+            "Synthetic pinecone in encrypted history"
+        );
+
+        drop(session);
+        let restored = MatrixAccountSession::with_native_persistence(persistence);
+        assert_eq!(restored.restore().await.unwrap(), Some(account.clone()));
+        assert_eq!(
+            search(&restored).await.unwrap().messages[0].id,
+            "$encrypted-hit"
+        );
+        restored
+            .clear_cached_messages(account.clone())
+            .await
+            .unwrap();
+        assert!(search(&restored).await.unwrap().messages.is_empty());
+    }
 
     #[tokio::test]
     async fn formats_message_links_from_local_matrix_state() {
@@ -1268,6 +1674,95 @@ mod tests {
                 .count(),
             3
         );
+    }
+
+    #[tokio::test]
+    async fn loads_message_context_in_conversation_order() {
+        use matrix_workspace_core::MessageReferenceError;
+        use serde_json::json;
+        use wiremock::matchers::{path_regex, query_param};
+
+        let server = matrix_homeserver().await;
+        mock_login(&server, 200, successful_login()).await;
+        let local = TempDir::new().unwrap();
+        let session = MatrixAccountSession::with_native_persistence(NativeSessionPersistence::new(
+            local.path().into(),
+            Arc::new(MemorySecretStore::default()),
+        ));
+        let account = session
+            .authenticate(
+                PasswordSignInRequest::new(
+                    server.uri(),
+                    "alice".into(),
+                    "synthetic-password".into(),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let room_id = "!context:example.org";
+        Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "next_batch":"context-start", "rooms":{"join":{(room_id):{}}}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        session.load_room_directory(account.clone()).await.unwrap();
+
+        let message = |id, time, body| {
+            json!({
+                "type":"m.room.message", "sender":"@alice:example.org", "origin_server_ts":time,
+                "event_id":id, "room_id":room_id, "content":{"msgtype":"m.text","body":body}
+            })
+        };
+        let mut edit = message("$edit", 6, "* Updated target");
+        edit["content"]["m.new_content"] = json!({"msgtype":"m.text","body":"Updated target"});
+        edit["content"]["m.relates_to"] = json!({"rel_type":"m.replace","event_id":"$target"});
+        Mock::given(method("GET"))
+            .and(path_regex(
+                r"/_matrix/client/v3/rooms/[^/]+/context/(%24|\$)target$",
+            ))
+            .and(query_param("limit", "20"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "event": message("$target", 3, "Original target"),
+                "events_before": [message("$two", 2, "Two"), message("$one", 1, "One")],
+                "events_after": [message("$four", 4, "Four"), message("$five", 5, "Five"), edit],
+                "state": [],
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path_regex(
+                r"/_matrix/client/v3/rooms/[^/]+/context/(%24|\$)unavailable$",
+            ))
+            .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+                "errcode": "M_NOT_FOUND", "error": "Synthetic absent event"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let context = session
+            .load_message_context(account.clone(), room_id.into(), "$target".into())
+            .await
+            .unwrap();
+        assert_eq!(
+            context
+                .messages
+                .iter()
+                .map(|message| message.body())
+                .collect::<Vec<_>>(),
+            ["One", "Two", "Updated target", "Four", "Five"]
+        );
+        assert!(!context.missing_keys);
+        assert!(matches!(
+            session
+                .load_message_context(account, room_id.into(), "$unavailable".into())
+                .await,
+            Err(MessageReferenceError::Unavailable)
+        ));
     }
 
     #[tokio::test]
@@ -1975,7 +2470,19 @@ mod tests {
 
     #[tokio::test]
     async fn reopens_and_selectively_clears_cached_events_during_an_outage() {
-        use matrix_workspace_core::MatrixDataSource;
+        use matrix_sdk::ruma::room_id;
+        use matrix_sdk_crypto::{
+            encrypt_room_key_export,
+            olm::{InboundGroupSession, SenderData},
+            types::EventEncryptionAlgorithm,
+            vodozemac::{
+                megolm::{GroupSession, SessionConfig},
+                olm::Account,
+            },
+        };
+        use matrix_workspace_core::{ConversationTimeline, MatrixDataSource};
+        use serde_json::json;
+        use wiremock::matchers::query_param;
 
         let server = matrix_homeserver().await;
         mock_login(&server, 200, successful_login()).await;
@@ -1989,15 +2496,65 @@ mod tests {
             PasswordSignInRequest::new(server.uri(), "alice".into(), "synthetic-password".into())
                 .unwrap();
         let account = session.authenticate(request).await.unwrap();
+        let room_id = room_id!("!offline:example.org");
+        let sender = Account::new();
+        let mut group = GroupSession::new(SessionConfig::version_1());
+        let inbound = InboundGroupSession::new(
+            sender.curve25519_key(),
+            sender.ed25519_key(),
+            room_id,
+            &group.session_key(),
+            SenderData::unknown(),
+            None,
+            EventEncryptionAlgorithm::MegolmV1AesSha2,
+            None,
+            false,
+        )
+        .unwrap();
+        let export = directory.path().join("synthetic-room-key.txt");
+        std::fs::write(
+            &export,
+            encrypt_room_key_export(&[inbound.export().await], "fixture", 10).unwrap(),
+        )
+        .unwrap();
+        let client = active_client(&session.authenticated_client, &account).unwrap();
+        let imported = client
+            .encryption()
+            .import_room_keys(export.clone(), "fixture")
+            .await
+            .unwrap();
+        assert_eq!(imported.imported_count, 1);
+        std::fs::remove_file(export).unwrap();
+        drop(client);
+        let encrypted = |id, time, event: matrix_sdk_crypto::vodozemac::megolm::MegolmMessage| {
+            json!({
+                "type":"m.room.encrypted", "sender":"@bob:example.org", "event_id":id,
+                "origin_server_ts":time, "room_id":room_id,
+                "content":{"algorithm":"m.megolm.v1.aes-sha2", "session_id":inbound.session_id(),
+                    "sender_key":sender.curve25519_key().to_base64(), "device_id":"FIXTURE",
+                    "ciphertext":event.to_base64()}
+            })
+        };
+        let encrypted_message = group.encrypt(
+            json!({
+                "type":"m.room.message", "room_id":room_id,
+                "content":{"msgtype":"m.text","body":"An older encrypted fixture message"}
+            })
+            .to_string(),
+        );
         Mock::given(method("GET"))
             .and(path("/_matrix/client/v3/sync"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "next_batch":"cached-sync",
                 "rooms":{"join":{
-                    "!offline:example.org":{"timeline":{"events":[{
+                    "!offline:example.org":{"state":{"events":[{
+                        "type":"m.room.encryption", "state_key":"", "sender":"@alice:example.org",
+                        "event_id":"$encryption", "origin_server_ts":0,
+                        "content":{"algorithm":"m.megolm.v1.aes-sha2"}
+                    }]},"timeline":{"events":[{
                         "type":"m.room.message", "sender":"@bob:example.org", "event_id":"$cached-message", "origin_server_ts":1760000000000u64,
                         "content":{"msgtype":"m.text","body":"Synthetic saved text"}
-                    }],"limited":false}},
+                    }],"limited":true,"prev_batch":"before-restart"}},
                     "!empty:example.org":{}
                 }}
             })))
@@ -2009,6 +2566,66 @@ mod tests {
             updates.timelines[0].timeline.messages[0].id,
             "$cached-message"
         );
+        let text = |id, time, body| {
+            json!({
+                "type":"m.room.message", "sender":"@bob:example.org", "event_id":id,
+                "origin_server_ts":time, "room_id":"!offline:example.org",
+                "content":{"msgtype":"m.text","body":body}
+            })
+        };
+        let file = json!({
+            "type":"m.room.message", "sender":"@bob:example.org", "event_id":"$archive-file",
+            "origin_server_ts":1000, "room_id":"!offline:example.org",
+            "content":{"msgtype":"m.file","body":"archive.txt","url":"mxc://example.org/archive"}
+        });
+        let redaction = json!({
+            "type":"m.room.redaction", "sender":"@bob:example.org", "event_id":"$remove",
+            "origin_server_ts":4000, "room_id":"!offline:example.org", "redacts":"$removed",
+            "content":{"redacts":"$removed"}
+        });
+        Mock::given(method("GET"))
+            .and(path(
+                "/_matrix/client/v3/rooms/!offline:example.org/messages",
+            ))
+            .and(query_param("from", "before-restart"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "start":"before-restart", "end":"archive-start",
+                "chunk":[redaction, text("$removed", 3000, "Discarded synthetic content"), file]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/_matrix/client/v3/rooms/!offline:example.org/messages",
+            ))
+            .and(query_param("from", "archive-start"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "start":"archive-start",
+                "chunk":[encrypted("$encrypted-archive", 700, encrypted_message), text("$archive-link", 500, "https://example.test/older-link")]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let older = session
+            .load_room_history(
+                account.clone(),
+                "!offline:example.org".into(),
+                RoomHistoryRequest::Before("$cached-message".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(older.previous.as_deref(), Some("$archive-file"));
+        let earliest = session
+            .load_room_history(
+                account.clone(),
+                "!offline:example.org".into(),
+                RoomHistoryRequest::Before(older.previous.unwrap()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(earliest.timeline.messages[0].id, "$archive-link");
+        assert!(earliest.previous.is_none());
         let draft = ConversationDraft::new("Synthetic offline draft".into(), None);
         session
             .save_draft(
@@ -2072,8 +2689,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(page.source, MatrixDataSource::DeviceCache);
-        assert_eq!(page.timeline.messages[0].body(), "Synthetic saved text");
         assert_eq!(page.previous, None);
+        let mut timeline = ConversationTimeline::default();
+        timeline.append(page.timeline);
+        let rows = timeline.messages();
+        assert_eq!(rows[0].body(), "https://example.test/older-link");
+        assert_eq!(rows[1].body(), "An older encrypted fixture message");
+        assert_eq!(rows[2].attachment().unwrap().name(), "archive.txt");
+        assert_eq!(rows.last().unwrap().body(), "Synthetic saved text");
+        assert!(
+            rows.iter()
+                .all(|message| message.body() != "Discarded synthetic content")
+        );
         let page = restored
             .load_room_history(
                 account.clone(),
@@ -2084,6 +2711,43 @@ mod tests {
             .unwrap();
         assert_eq!(page.source, MatrixDataSource::DeviceCache);
         assert!(page.timeline.messages.is_empty());
+
+        // A shorter, fresh server snapshot still overlaps the cached suffix.
+        let online = Mock::given(method("GET"))
+            .and(path(
+                "/_matrix/client/v3/rooms/!offline:example.org/messages",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "start":"online", "end":"before-restart",
+                "chunk":[
+                    text("$fresh", 1760000001000u64, "New synthetic message"),
+                    text("$cached-message", 1760000000000u64, "Synthetic saved text")
+                ]
+            })))
+            .with_priority(1)
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let page = restored
+            .load_room_history(
+                account.clone(),
+                "!offline:example.org".into(),
+                RoomHistoryRequest::Refresh,
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.source, MatrixDataSource::Homeserver);
+        assert_eq!(page.timeline.messages.first().unwrap().id, "$archive-link");
+        assert_eq!(page.timeline.messages.last().unwrap().id, "$fresh");
+        drop(online);
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/_matrix/client/v3/rooms/!offline:example.org/messages",
+            ))
+            .respond_with(unavailable)
+            .mount(&server)
+            .await;
 
         let client = active_client(&restored.authenticated_client, &account).unwrap();
         let device = client.device_id().unwrap().to_owned();
@@ -3866,7 +4530,7 @@ mod tests {
                     "next_batch":"updated-name",
                     "rooms":{"join":{
                         "!zebra:example.org":{
-                            "timeline":{"events":[
+                            "timeline":{"limited":true,"prev_batch":"earlier-name","events":[
                                 {"type":"m.room.name","state_key":"","sender":"@alice:example.org",
                                  "origin_server_ts":12345,"event_id":"$new-name","content":{"name":"New name"}}
                             ]},
@@ -3894,6 +4558,7 @@ mod tests {
             .sync_room_updates(account.clone())
             .await
             .expect("sync should register the room name and typing activity");
+        assert_eq!(updated.history_gaps, ["!zebra:example.org"]);
         let updated_directory = updated
             .directory
             .expect("room state in the timeline updates the sidebar without a membership change");
@@ -3994,6 +4659,24 @@ mod tests {
                 .await,
             Err(RoomHistoryError::RoomUnavailable),
         ));
+        let pagination_sync = Mock::given(method("GET"))
+            .and(path("/_matrix/client/v3/sync"))
+            .and(wiremock::matchers::query_param("since", "main-receipt"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "next_batch":"history-sync", "rooms":{"join":{
+                    "!zebra:example.org":{"timeline":{"limited":true,"prev_batch":"older-position","events":[
+                        {"type":"m.room.message","sender":"@alice:example.org","origin_server_ts":60000,
+                         "event_id":"$old","content":{"msgtype":"m.text","body":"First synthetic message"}}
+                    ]}}
+                }}
+            })))
+            .with_priority(1)
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        session.sync_room_updates(account.clone()).await.unwrap();
+        drop(pagination_sync);
+
         Mock::given(method("GET"))
             .and(wiremock::matchers::path_regex(r"/_matrix/client/v3/rooms/.*zebra.*/messages$"))
             .and(wiremock::matchers::query_param("dir", "b"))
@@ -4023,7 +4706,7 @@ mod tests {
             )
             .await
             .expect("SDK should return recent text");
-        assert_eq!(history.previous.as_deref(), Some("older-position"));
+        assert_eq!(history.previous.as_deref(), Some("$old"));
         let history = history.timeline;
         assert!(history.has_unavailable_encrypted_events);
         assert_eq!(history.messages.len(), 2);
@@ -4090,7 +4773,6 @@ mod tests {
             .and(wiremock::matchers::query_param("from", "older-position"))
             .respond_with(ResponseTemplate::new(200).set_body_raw(
                 r#"{"start":"older-position","chunk":[
-                    {"type":"m.room.message","sender":"@alice:example.org","origin_server_ts":60000,"room_id":"!zebra:example.org","event_id":"$old","content":{"msgtype":"m.text","body":"First synthetic message"}},
                     {"type":"m.room.message","sender":"@alice:example.org","origin_server_ts":30000,"room_id":"!zebra:example.org","event_id":"$earlier","content":{"msgtype":"m.text","body":"Earlier synthetic message"}}
                 ]}"#,
                 "application/json",
@@ -4103,13 +4785,13 @@ mod tests {
             .load_room_history(
                 account.clone(),
                 "!zebra:example.org".into(),
-                RoomHistoryRequest::Before("older-position".into()),
+                RoomHistoryRequest::Before("$old".into()),
             )
             .await
-            .expect("SDK should continue from the previous token");
+            .expect("SDK should continue from the event at the page edge");
         assert!(earlier.previous.is_none());
         assert_eq!(earlier.timeline.messages[0].id, "$earlier");
-        assert_eq!(earlier.timeline.messages[1].id, "$old");
+        assert_eq!(earlier.timeline.messages.len(), 1);
 
         let request = OutgoingText::new(
             "!zebra:example.org".into(),

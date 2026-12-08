@@ -81,10 +81,19 @@ pub async fn open_persistent_client(
         return Err(PersistentClientError::StoreUnavailable);
     }
 
-    let client = Client::builder()
+    let mut builder = Client::builder()
         .homeserver_url(homeserver)
         .request_config(RequestConfig::short_retry())
-        .handle_refresh_tokens()
+        .handle_refresh_tokens();
+    if let Some(key) = store_passphrase {
+        builder = builder.search_index_store(
+            matrix_sdk::search_index::SearchIndexStoreKind::EncryptedDirectory(
+                store_path.as_ref().join("search"),
+                key.to_owned(),
+            ),
+        );
+    }
+    let client = builder
         .sqlite_store(store_path, store_passphrase)
         .build()
         .await?;

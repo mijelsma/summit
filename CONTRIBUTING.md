@@ -13,12 +13,19 @@ Thank you for helping build Summit.
    evidence or review is pending. Re-run affected checks after review fixes.
 6. Keep the issue state accurate. The owner decides when to merge.
 
-GitHub Issues and Milestones are the sole planning system. Open milestones hold
-agreed release scope; closed or retired milestones remain historical records.
-Unscheduled features remain backlog issues. Agents
+GitHub Issues and Milestones are the source of truth for approved work and
+release scope. Multica tickets use the intake, approval, and review steps in
+[AGENTS.md](AGENTS.md#multica-handoffs). Open milestones hold agreed release
+scope; closed or retired milestones remain historical records. Unscheduled
+features remain backlog issues. Agents
 may create and update issues, labels, milestones, branches, commits, pushes, and
 draft or ready pull requests. The owner decides on releases, deployments, paid
 services, and when 0.1.0 is ready.
+
+On Linux, install the ALSA development headers and libclang before building the
+native shell. The device adapters use ALSA for audio and Video4Linux headers for
+camera enumeration. On Debian-based systems the packages are
+`libasound2-dev`, `libclang-dev`, and `linux-libc-dev`.
 
 ## Commit messages
 

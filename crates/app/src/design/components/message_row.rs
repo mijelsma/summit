@@ -1,21 +1,26 @@
 use std::sync::Arc;
 
 use gpui_kit::component::{
+    ActiveTheme as _,
     button::{Button, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
-    text::{TextView, TextViewStyle},
+    text::{TextView, TextViewState, TextViewStyle},
 };
 use gpui_kit::{
-    Anchor, AnyElement, ClipboardItem, FontWeight, IntoElement, Overflow, Pixels, RenderImage,
-    StyleRefinement, TestSupportExt as _, div, prelude::*, px, rems, rgb,
+    Anchor, AnyElement, App, AvailableSpace, ClipboardItem, FontWeight, IntoElement, Overflow,
+    Pixels, RenderImage, StyleRefinement, TestSupportExt as _, Window, div, prelude::*, px, rems,
+    rgb, size,
 };
-use matrix_workspace_core::{Message, is_message_link};
+use matrix_workspace_core::{Message, is_message_link, plain_web_links};
 
-use super::{AvatarStyle, attachment_card, avatar};
+use super::{AvatarStyle, MessageActionBar, attachment_card, avatar};
 
 use crate::{
     MessageExtras,
-    design::tokens::{color::Palette, dimension, space, typography},
+    design::tokens::{
+        color::{self, Palette},
+        dimension, space, typography,
+    },
     open_external_url::open_external_url,
 };
 
@@ -43,7 +48,7 @@ pub(crate) struct MessageRowStyle {
 #[derive(Default)]
 pub(crate) struct MessageRowAccessories {
     pub(crate) author_photo: Option<Arc<RenderImage>>,
-    pub(crate) action: Option<AnyElement>,
+    pub(crate) action: Option<MessageActionBar>,
     pub(crate) reply: Option<AnyElement>,
     pub(crate) reaction_chips: Vec<AnyElement>,
     pub(crate) attachment: Option<AnyElement>,
@@ -93,58 +98,7 @@ pub(crate) fn message_row(
                 TextView::markdown("message-body", message.body().to_owned())
             }
         };
-        let mut code = StyleRefinement::default()
-            .whitespace_nowrap()
-            .pt(px(dimension::MESSAGE_CODE_HEADER))
-            .pb(px(space::SM))
-            .bg(rgb(palette.surface_subtle))
-            .border_color(rgb(palette.border));
-        code.overflow.x = Some(Overflow::Scroll);
-        // Keep vertical mouse-wheel gestures for the conversation rather than
-        // converting them into horizontal movement inside the code block.
-        code.restrict_scroll_to_axis = Some(true);
-        body.style(
-            TextViewStyle::default()
-                .paragraph_gap(rems(0.5))
-                .code_block(code),
-        )
-        .code_block_actions(move |block, _, _| {
-            let code = block.code();
-            div()
-                .flex()
-                .items_center()
-                .gap(px(space::SM))
-                .text_size(px(typography::SECTION))
-                .text_color(rgb(palette.text_muted))
-                .child(block.lang().unwrap_or_else(|| "Code".into()))
-                .child(
-                    Button::new("copy-code")
-                        .ghost()
-                        .compact()
-                        .h(px(space::XL))
-                        .label("Copy")
-                        .accessibility_label("Copy code")
-                        .on_click(move |_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
-                        }),
-                )
-        })
-        .link(|link, _| is_message_link(link.url.as_str()).then(|| link.clone()))
-        .on_link_click(|url, _, _, cx| {
-            if is_message_link(url.as_str()) {
-                open_external_url(url.as_str(), cx);
-            }
-        })
-        .selectable(true)
-        .scrollable(false)
-        .w(body_width)
-        .max_w(body_width)
-        .min_w(px(0.))
-        .whitespace_normal()
-        .text_size(px(typography::BODY))
-        .when(redacted, |text| text.text_color(rgb(palette.text_muted)))
-        .line_height(px(dimension::MESSAGE_LINE))
-        .into_any_element()
+        styled_message_body(body, body_width, palette, redacted).into_any_element()
     };
     let mut content = div()
         .id(("message-content", index))
@@ -228,7 +182,9 @@ pub(crate) fn message_row(
                 .test_support()
                 .aria_label(readers.clone())
                 .h(px(dimension::MESSAGE_READ_RECEIPT))
+                .flex_shrink_0()
                 .text_size(px(typography::META))
+                .line_height(px(dimension::MESSAGE_READ_RECEIPT))
                 .text_color(rgb(palette.text_muted))
                 .truncate()
                 .child(readers),
@@ -268,6 +224,19 @@ pub(crate) fn message_row(
         .flex()
         .gap(px(space::MD))
         .hover(|style| style.bg(rgb(palette.surface_hover)))
+        .when_some(
+            action.as_ref().map(|actions| actions.focus.clone()),
+            |row, focus| {
+                row.on_click(move |event, window, cx| {
+                    if window.last_input_was_touch()
+                        && event.standard_click()
+                        && !focus.contains_focused(window, cx)
+                    {
+                        focus.focus(window, cx);
+                    }
+                })
+            },
+        )
         .child(author_gutter.flex_shrink_0())
         .child(content)
         .children(action.map(|action| {
@@ -283,6 +252,84 @@ pub(crate) fn message_row(
         }))
 }
 
+pub(crate) fn formatted_message_height(
+    html: &str,
+    width: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Pixels {
+    // Measure the same document without touching a visible row's selection state.
+    let state = cx.new(|cx| TextViewState::html(html, cx));
+    let palette = color::for_dark_mode(cx.theme().is_dark());
+    styled_message_body(TextView::new(&state), width, palette, false)
+        .into_any_element()
+        .layout_as_root(
+            size(AvailableSpace::Definite(width), AvailableSpace::MaxContent),
+            window,
+            cx,
+        )
+        .height
+}
+
+fn styled_message_body(
+    body: TextView,
+    body_width: Pixels,
+    palette: Palette,
+    redacted: bool,
+) -> TextView {
+    let mut code = StyleRefinement::default()
+        .whitespace_nowrap()
+        .pt(px(dimension::MESSAGE_CODE_HEADER))
+        .pb(px(space::SM))
+        .bg(rgb(palette.surface_subtle))
+        .border_color(rgb(palette.border));
+    code.overflow.x = Some(Overflow::Scroll);
+    // Keep vertical mouse-wheel gestures for the conversation rather than
+    // converting them into horizontal movement inside the code block.
+    code.restrict_scroll_to_axis = Some(true);
+    body.style(
+        TextViewStyle::default()
+            .paragraph_gap(rems(0.5))
+            .code_block(code),
+    )
+    .code_block_actions(move |block, _, _| {
+        let code = block.code();
+        div()
+            .flex()
+            .items_center()
+            .gap(px(space::SM))
+            .text_size(px(typography::SECTION))
+            .text_color(rgb(palette.text_muted))
+            .child(block.lang().unwrap_or_else(|| "Code".into()))
+            .child(
+                Button::new("copy-code")
+                    .ghost()
+                    .compact()
+                    .h(px(space::XL))
+                    .label("Copy")
+                    .accessibility_label("Copy code")
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
+                    }),
+            )
+    })
+    .link(|link, _| is_message_link(link.url.as_str()).then(|| link.clone()))
+    .on_link_click(|url, _, _, cx| {
+        if is_message_link(url.as_str()) {
+            open_external_url(url.as_str(), cx);
+        }
+    })
+    .selectable(true)
+    .scrollable(false)
+    .w(body_width)
+    .max_w(body_width)
+    .min_w(px(0.))
+    .whitespace_normal()
+    .text_size(px(typography::BODY))
+    .when(redacted, |text| text.text_color(rgb(palette.text_muted)))
+    .line_height(px(dimension::MESSAGE_LINE))
+}
+
 fn message_details(
     message: &Message,
     palette: Palette,
@@ -291,9 +338,7 @@ fn message_details(
 ) -> AnyElement {
     let full = message.timestamp.full();
     let compact = message.timestamp.compact();
-    let links = message
-        .formatted_body()
-        .map_or(&[][..], |body| body.links());
+    let links = message.web_links();
     if full == compact && links.is_empty() {
         return div()
             .flex_shrink_0()
@@ -304,7 +349,7 @@ fn message_details(
     }
     let full = full.to_owned();
     let sender = message.sender.clone();
-    let links = links.to_vec();
+    let links: Vec<_> = links.into_iter().map(str::to_owned).collect();
     let label = if header == MessageHeader::Continuation {
         format!("Message details · {} · {full}", message.author_label())
     } else {
@@ -375,13 +420,34 @@ fn available_body_width(narrow: bool, row_width: Pixels) -> Pixels {
 }
 
 fn plain_text_document(text: &str) -> String {
-    // TextView has selectable Markdown and HTML modes. Escape the remote text
-    // before putting it inside a text node to keep markup and images inert.
-    let escaped = text
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;");
-    format!("<p>{}</p>", escaped.replace('\n', "<br>"))
+    let mut html = String::from("<p>");
+    let mut start = 0;
+    for link in plain_web_links(text) {
+        push_escaped_message_text(&mut html, &text[start..link.start]);
+        let url = &text[link.clone()];
+        html.push_str("<a href=\"");
+        push_escaped_message_text(&mut html, url);
+        html.push_str("\">");
+        push_escaped_message_text(&mut html, url);
+        html.push_str("</a>");
+        start = link.end;
+    }
+    push_escaped_message_text(&mut html, &text[start..]);
+    html.push_str("</p>");
+    html
+}
+
+fn push_escaped_message_text(html: &mut String, text: &str) {
+    for ch in text.chars() {
+        match ch {
+            '&' => html.push_str("&amp;"),
+            '<' => html.push_str("&lt;"),
+            '>' => html.push_str("&gt;"),
+            '"' => html.push_str("&quot;"),
+            '\n' => html.push_str("<br>"),
+            _ => html.push(ch),
+        }
+    }
 }
 
 pub(crate) fn reaction_pill(label: String, palette: Palette, selected: bool) -> impl IntoElement {
@@ -415,7 +481,17 @@ mod tests {
     fn remote_message_markup_remains_literal() {
         assert_eq!(
             plain_text_document("<img src=\"url\"> & **text**\nnext"),
-            "<p>&lt;img src=\"url\"&gt; &amp; **text**<br>next</p>",
+            "<p>&lt;img src=&quot;url&quot;&gt; &amp; **text**<br>next</p>",
+        );
+    }
+
+    #[test]
+    fn plain_text_links_keep_the_same_visible_text_and_escape_the_href() {
+        assert_eq!(
+            plain_text_document(
+                "Read (https://example.test/?x=1&y=2#part), then\nhttps://example.test/again."
+            ),
+            "<p>Read (<a href=\"https://example.test/?x=1&amp;y=2#part\">https://example.test/?x=1&amp;y=2#part</a>), then<br><a href=\"https://example.test/again\">https://example.test/again</a>.</p>"
         );
     }
 }

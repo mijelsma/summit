@@ -26,41 +26,42 @@ use matrix_workspace_core::{
     AppearancePreference, AppearancePreferenceStore, AppearanceStorageFuture,
     AppearanceStorageUnavailable, AttachmentInfo, AttachmentKind, AuthenticatedAccount,
     ChannelCreationError, ChannelCreationFuture, ChannelJoinError, ChannelJoinFuture,
-    ConversationDraft, ConversationDraftStore, DeviceChangeFuture, DeviceListFuture, DeviceName,
-    DeviceRequestError, DeviceRevocation, DeviceRevocationAuthorization, DeviceRevocationChallenge,
-    DeviceRevocationFuture, DeviceRevocationProgress, DeviceVerification,
-    DeviceVerificationAttempt, DeviceVerificationDecision, DeviceVerificationDecisionFuture,
-    DeviceVerificationNotice, DeviceVerificationNoticeFuture, DeviceVerificationProgress,
-    DeviceVerificationProgressFuture, DeviceVerifier, DirectChatError, DirectChatFuture,
-    DisplayNameEdit, DockBounce, DownloadAttachmentError, DownloadAttachmentFuture,
-    DraftStorageError, EditMessageError, EditMessageFuture, EncryptionRecovery,
-    FormattedMessageBody, GroupCreationError, GroupCreationFuture, HistoryRecoveryError,
-    HistoryRecoveryFuture, HistoryRecoveryOutcome, HistoryRecoveryRequest, HomeserverDiscovery,
-    HomeserverDiscoveryError, HomeserverDiscoveryFuture, HomeserverDiscoveryResult,
-    IncomingDeviceVerification, InvalidMessageAlertSchedule, InvitationError, InvitationFuture,
-    InvitationResponse, LoadDisplayNameFuture, LoadDraftFuture, LoadProfilePictureFuture,
-    LocalMatrixData, LocalMatrixDataError, LocalMatrixDataFuture, MarkRoomReadError,
-    MarkRoomReadFuture, MatrixDataSource, MatrixSpace, MemberAvatar, MemberAvatars, Message,
-    MessageAlertBackend, MessageAlertChange, MessageAlertFuture, MessageAlertPermission,
-    MessageAlertPreferences, MessageAlertPreferencesRead, MessageAlertReadError,
-    MessageAlertScheduleField, MessageEdit, MessageMention, MessagePermalinkFuture,
-    MessageReaction, MessageReferenceSource, MessageThreadFuture, NotificationDock,
-    OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction,
-    OutgoingText, PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture,
-    PendingNotificationPause, PinChangeFuture, ProfileError, ProfilePicture, ProfilePictureEdit,
-    ReactionError, ReactionFuture, RedactMessageError, RedactMessageFuture,
-    ReferencedMessagesFuture, RemoteSignOutStatus, RetainedMatrixAccount,
-    RetainedMatrixAccountsFuture, Room, RoomAccess, RoomDirectory, RoomDirectoryError,
-    RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryPage,
-    RoomHistoryRequest, RoomInvitation, RoomMentionTargets, RoomMentionTargetsFuture,
-    RoomNotificationError, RoomNotificationFuture, RoomNotificationMode, RoomNotificationRules,
-    RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch, RoomSyncError, RoomSyncFuture,
-    RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate, SaveDisplayNameFuture, SaveDraftFuture,
-    SaveProfilePictureFuture, SavedAccountsFuture, SendAttachmentError, SendAttachmentFuture,
-    SendTextError, SendTextFuture, SessionRestoreError, SessionRestoreFuture, SessionRestorer,
-    SessionSignOut, SignInAttempt, SignInCapabilities, SignInProvider, SignOutError, SignOutFuture,
-    SignOutOutcome, SsoAuthenticator, SsoSignInError, SsoSignInFuture, SsoSignInOutcome,
-    StartDeviceVerificationFuture, TypingNoticeFuture, VerificationEmoji, WorkspaceSnapshot,
+    ConversationDraft, ConversationDraftStore, ConversationSearchFuture, ConversationSearchPage,
+    DeviceChangeFuture, DeviceListFuture, DeviceName, DeviceRequestError, DeviceRevocation,
+    DeviceRevocationAuthorization, DeviceRevocationChallenge, DeviceRevocationFuture,
+    DeviceRevocationProgress, DeviceVerification, DeviceVerificationAttempt,
+    DeviceVerificationDecision, DeviceVerificationDecisionFuture, DeviceVerificationNotice,
+    DeviceVerificationNoticeFuture, DeviceVerificationProgress, DeviceVerificationProgressFuture,
+    DeviceVerifier, DirectChatError, DirectChatFuture, DisplayNameEdit, DockBounce,
+    DownloadAttachmentError, DownloadAttachmentFuture, DraftStorageError, EditMessageError,
+    EditMessageFuture, EncryptionRecovery, FormattedMessageBody, GroupCreationError,
+    GroupCreationFuture, HistoryRecoveryError, HistoryRecoveryFuture, HistoryRecoveryOutcome,
+    HistoryRecoveryRequest, HomeserverDiscovery, HomeserverDiscoveryError,
+    HomeserverDiscoveryFuture, HomeserverDiscoveryResult, IncomingDeviceVerification,
+    InvalidMessageAlertSchedule, InvitationError, InvitationFuture, InvitationResponse,
+    LoadDisplayNameFuture, LoadDraftFuture, LoadProfilePictureFuture, LocalMatrixData,
+    LocalMatrixDataError, LocalMatrixDataFuture, MarkRoomReadError, MarkRoomReadFuture,
+    MatrixDataSource, MatrixSpace, MemberAvatar, MemberAvatars, Message, MessageAlertBackend,
+    MessageAlertChange, MessageAlertFuture, MessageAlertPermission, MessageAlertPreferences,
+    MessageAlertPreferencesRead, MessageAlertReadError, MessageAlertScheduleField,
+    MessageContextFuture, MessageEdit, MessageMention, MessagePermalinkFuture, MessageReaction,
+    MessageReferenceSource, MessageThreadFuture, NotificationDock, OutgoingAttachment,
+    OutgoingMessageEdit, OutgoingMessageRedaction, OutgoingReaction, OutgoingText,
+    PasswordAuthenticator, PasswordSignInError, PasswordSignInFuture, PendingNotificationPause,
+    PinChangeFuture, ProfileError, ProfilePicture, ProfilePictureEdit, ReactionError,
+    ReactionFuture, RedactMessageError, RedactMessageFuture, ReferencedMessagesFuture,
+    RemoteSignOutStatus, RetainedMatrixAccount, RetainedMatrixAccountsFuture, Room, RoomAccess,
+    RoomDirectory, RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteFuture, RoomHistoryError,
+    RoomHistoryFuture, RoomHistoryPage, RoomHistoryRequest, RoomInvitation, RoomMentionTargets,
+    RoomMentionTargetsFuture, RoomNotificationError, RoomNotificationFuture, RoomNotificationMode,
+    RoomNotificationRules, RoomParticipant, RoomReadState, RoomReadUpdate, RoomSyncBatch,
+    RoomSyncError, RoomSyncFuture, RoomTimeline, RoomTimelineUpdate, RoomTypingUpdate,
+    SaveDisplayNameFuture, SaveDraftFuture, SaveProfilePictureFuture, SavedAccountsFuture,
+    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, SessionRestoreError,
+    SessionRestoreFuture, SessionRestorer, SessionSignOut, SignInAttempt, SignInCapabilities,
+    SignInProvider, SignOutError, SignOutFuture, SignOutOutcome, SsoAuthenticator, SsoSignInError,
+    SsoSignInFuture, SsoSignInOutcome, StartDeviceVerificationFuture, TypingNoticeFuture,
+    VerificationEmoji, WorkspaceSnapshot,
 };
 
 #[path = "workspace_screen/favorites.rs"]
@@ -68,6 +69,9 @@ mod favorites;
 
 #[path = "workspace_screen/shared_items.rs"]
 mod shared_items;
+
+#[path = "workspace_screen/message_toolbar.rs"]
+mod message_toolbar;
 
 #[path = "workspace_screen/message_links.rs"]
 mod message_links;
@@ -496,6 +500,113 @@ fn narrow_channel_list_returns_focus_and_keeps_each_draft(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn selected_dm_is_revealed_in_a_short_sidebar_without_locking_scroll(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let rooms = (0..20)
+        .map(|index| {
+            Room::new(
+                format!("!contact-{index}:example.org"),
+                format!("Contact {index:02}"),
+                "",
+                0,
+                Vec::new(),
+            )
+            .with_kind(matrix_workspace_core::RoomKind::Direct)
+        })
+        .collect();
+    let snapshot = WorkspaceSnapshot::new("Studio", rooms, None).unwrap();
+    let window = open_test_workspace(
+        cx,
+        1080.,
+        WorkspacePresentation::new(snapshot),
+        Rc::default(),
+    );
+    cx.simulate_window_resize(window, size(px(1080.), px(360.)));
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-conversation-search", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window
+                .find_by_label("Search channels, DMs and groups")
+                .focused(),
+            Some(true)
+        );
+        window.input("Contact 19", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.press("enter", cx))
+        .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Message Contact 19");
+        let last = window.find_by_label("Open Contact 19").bounds();
+        let viewport = window.find("conversation-sidebar-list").bounds();
+        assert!(
+            last.top() >= viewport.top() && last.bottom() <= viewport.bottom(),
+            "{last:?} is outside {viewport:?}"
+        );
+        assert!(last.bottom() < window.find("conversation-sidebar").bounds().bottom());
+
+        window.scroll(
+            "conversation-sidebar-list",
+            ScrollDelta::Pixels(point(px(0.), px(2000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        let first = window.find_by_label("Open Contact 00").bounds();
+        assert!(first.top() >= viewport.top() && first.bottom() <= viewport.bottom());
+        assert!(window.find_by_label("Open Contact 19").bounds().top() >= viewport.bottom());
+        window.scroll(
+            "conversation-sidebar-list",
+            ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+            cx,
+        );
+        window.render_frame(cx);
+        assert!(window.find_by_label("Open Contact 19").bounds().bottom() <= viewport.bottom());
+        window.click("rail-dms", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+
+    for _ in 0..40 {
+        let reached_last = cx
+            .update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                let last = window.find_by_label("Open Contact 19");
+                if last.focused() == Some(true) {
+                    let viewport = window.find("conversation-sidebar-list").bounds();
+                    assert!(last.bounds().top() >= viewport.top());
+                    assert!(
+                        last.bounds().bottom() <= viewport.bottom(),
+                        "Focused DM {:?} is outside {viewport:?}",
+                        last.bounds()
+                    );
+                    true
+                } else {
+                    window.press("tab", cx);
+                    false
+                }
+            })
+            .unwrap();
+        if reached_last {
+            return;
+        }
+        cx.run_until_parked();
+    }
+    panic!("Keyboard navigation did not reach the final DM");
+}
+
+#[gpui_kit::test]
 fn narrow_channel_list_scrolls_below_a_fixed_back_control_and_resets_on_resize(
     cx: &mut TestAppContext,
 ) {
@@ -684,10 +795,11 @@ fn searches_messages_in_only_the_selected_conversation(cx: &mut TestAppContext) 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find_by_label("Search loaded messages").focused(),
+            window.find_by_label("Search messages").focused(),
             Some(true)
         );
         window.input("research notes", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -715,6 +827,7 @@ fn searches_messages_in_only_the_selected_conversation(cx: &mut TestAppContext) 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.input("research notes", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -735,40 +848,46 @@ fn searches_messages_in_only_the_selected_conversation(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn conversation_search_loads_earlier_matches_on_request(cx: &mut TestAppContext) {
+fn conversation_search_finds_history_before_the_timeline_and_ignores_stale_queries(
+    cx: &mut TestAppContext,
+) {
     let adapter =
         room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
     let room = "!studio:example.org";
-    let waiting = Rc::new(Cell::new(None));
-    let released = Rc::new(Cell::new(false));
-    let waiter = waiting.clone();
-    let ready = released.clone();
-    let pages: [(&str, RoomHistoryFuture); 3] = [
-        (
-            room,
-            Box::pin(async { Ok(history_fixture_page(10..30, Some("before-10"))) }),
-        ),
-        (
-            room,
-            Box::pin(async { Err(RoomHistoryError::RequestFailed) }),
-        ),
-        (
-            room,
-            Box::pin(poll_fn(move |cx| {
-                if ready.get() {
-                    Poll::Ready(Ok(history_fixture_page(0..10, None)))
-                } else {
-                    waiter.set(Some(cx.waker().clone()));
-                    Poll::Pending
-                }
-            })),
-        ),
-    ];
-    adapter.history.borrow_mut().extend(pages);
+    adapter.history.borrow_mut().push_back((
+        room,
+        Box::pin(async { Ok(history_fixture_page(10..30, Some("before-10"))) }),
+    ));
+    adapter.searches.borrow_mut().extend([
+        Box::pin(pending()) as ConversationSearchFuture,
+        Box::pin(async {
+            Ok(ConversationSearchPage {
+                messages: vec![history_fixture_message(5)],
+                next: Some("second-page".into()),
+            })
+        }) as ConversationSearchFuture,
+        Box::pin(async {
+            Ok(ConversationSearchPage {
+                messages: vec![history_fixture_message(4)],
+                next: None,
+            })
+        }) as ConversationSearchFuture,
+    ]);
+    adapter.context_requests.borrow_mut().push_back((
+        "$history-entry-5",
+        Box::pin(async {
+            Ok(matrix_workspace_core::MessageContextPage {
+                messages: (4..7).map(history_fixture_message).collect(),
+                missing_keys: false,
+            })
+        }),
+    ));
     let window = open_restored_workspace(cx, adapter.clone());
     cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| window.click(("room", 0usize), cx))
-        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -776,66 +895,59 @@ fn conversation_search_loads_earlier_matches_on_request(cx: &mut TestAppContext)
     })
     .unwrap();
     cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| window.input("History entry 4", cx))
-        .unwrap();
-    cx.run_until_parked();
-    assert_eq!(adapter.requested_history.borrow().len(), 1);
     cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        let mut search = window.within("room-message-search-dialog");
-        assert!(search.try_find("message-search-empty").is_some());
-        search.click("load-earlier-history", cx);
+        window.input("Outdated", cx);
+        assert!(adapter.requested_searches.borrow().is_empty());
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.resize(size(px(430.), px(610.)));
         window.render_frame(cx);
-        let mut search = window.within("room-message-search-dialog");
-        search.click("retry-earlier-history", cx);
-        window.render_frame(cx);
-        let search = window.within("room-message-search-dialog");
-        assert!(search.try_find("earlier-history-loading").is_some());
-        assert_eq!(
-            window.find_by_label("Search loaded messages").focused(),
-            Some(true)
-        );
+        window.click("room-message-search-input", cx);
         window.press("cmd-a", cx);
-        window.input("History entry 5", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert_eq!(
-        &*adapter.requested_history.borrow(),
-        &[
-            (room.into(), RoomHistoryRequest::Recent),
-            (room.into(), RoomHistoryRequest::Before("before-10".into())),
-            (room.into(), RoomHistoryRequest::Before("before-10".into())),
-        ]
-    );
-
-    released.set(true);
-    waiting.take().expect("earlier page is pending").wake();
-    cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find(("message-search-result", 0usize)).is_some());
-        assert_eq!(
-            window.find_by_label("Search loaded messages").value(),
-            Some("History entry 5")
-        );
-        let search = window.within("room-message-search-dialog");
-        assert!(search.try_find("earlier-history-end").is_some());
+        window.input("History entry", cx);
         window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("room-message-search-dialog").is_none());
-        assert!(window.try_find(("message-content", 5usize)).is_some());
+        assert!(window.try_find("load-earlier-history").is_none());
+        assert!(window.try_find(("message-search-result", 0usize)).is_some());
     })
     .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(("message-search-result", 1usize)).is_some());
+        window.click(("message-search-result", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("room-message-search-dialog").is_none());
+        assert!(window.try_find("message-context-history").is_some());
+    })
+    .unwrap();
+    assert_eq!(
+        &*adapter.requested_searches.borrow(),
+        &[
+            (room.into(), "Outdated".into(), None),
+            (room.into(), "History entry".into(), None),
+            (
+                room.into(),
+                "History entry".into(),
+                Some("second-page".into())
+            ),
+        ],
+    );
+    assert_eq!(
+        &*adapter.requested_history.borrow(),
+        &[(room.into(), RoomHistoryRequest::Recent)],
+    );
 }
 
 #[gpui_kit::test]
@@ -848,6 +960,14 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
         "!studio:example.org",
         Box::pin(async { Ok(history_fixture_page(45..90, Some("before-45"))) }),
     ));
+    for _ in 0..2 {
+        adapter.searches.borrow_mut().push_back(Box::pin(async {
+            Ok(ConversationSearchPage {
+                messages: vec![history_fixture_message(45)],
+                next: None,
+            })
+        }));
+    }
     let earlier_ready = Rc::new(Cell::new(false));
     let earlier_waiting = Rc::new(Cell::new(None));
     let ready = earlier_ready.clone();
@@ -910,7 +1030,7 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
             cx,
         );
         assert!(window.try_find(("message-content", 0usize)).is_none());
-        window.click("conversation-details-tab", cx);
+        open_conversation_details(window, cx);
         window.render_frame(cx);
         window.click("room-message-search", cx);
     })
@@ -918,6 +1038,7 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.input("History entry 45", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -960,6 +1081,7 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.input("History entry 45", cx);
+        window.press("enter", cx);
     })
     .unwrap();
     cx.run_until_parked();
@@ -979,7 +1101,7 @@ fn conversation_search_reveals_offscreen_messages_and_removes_live_redactions(
         assert!(window.try_find("message-search-empty").is_some());
         assert!(window.try_find(("message-search-result", 0usize)).is_none());
         assert_eq!(
-            window.find_by_label("Search loaded messages").value(),
+            window.find_by_label("Search messages").value(),
             Some("History entry 45")
         );
         window.press("enter", cx);
@@ -1004,6 +1126,12 @@ fn revealing_an_older_search_result_keeps_new_messages_unread(cx: &mut TestAppCo
         .read_receipts
         .borrow_mut()
         .push_back(Box::pin(async { Ok(()) }));
+    adapter.searches.borrow_mut().push_back(Box::pin(async {
+        Ok(ConversationSearchPage {
+            messages: vec![history_fixture_message(0)],
+            next: None,
+        })
+    }));
     let window = open_restored_workspace(cx, adapter.clone());
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
@@ -1017,13 +1145,16 @@ fn revealing_an_older_search_result_keeps_new_messages_unread(cx: &mut TestAppCo
         assert!(window.is_window_active());
         assert!(window.try_find(("message-content", 44usize)).is_some());
         assert!(adapter.marked_read.borrow().is_empty());
-        window.click("conversation-details-tab", cx);
+        open_conversation_details(window, cx);
         window.click("room-message-search", cx);
     })
     .unwrap();
     cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| window.input("History entry 0", cx))
-        .unwrap();
+    cx.update_window(window, |_, window, cx| {
+        window.input("History entry 0", cx);
+        window.press("enter", cx);
+    })
+    .unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.dispatch_keystroke(gpui_kit::Keystroke::parse("enter").unwrap(), cx);
@@ -1148,6 +1279,19 @@ fn the_pencil_and_create_menu_share_the_new_message_chooser(cx: &mut TestAppCont
     .unwrap();
 }
 
+fn open_conversation_details(window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    window.click("room-overflow", cx);
+    window.render_frame(cx);
+    let item = window
+        .within("popup-menu")
+        .find_by_label("Conversation details")
+        .path()
+        .last()
+        .unwrap()
+        .clone();
+    window.click(item, cx);
+}
+
 #[gpui_kit::test]
 fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
@@ -1184,19 +1328,16 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
         window.press("right", cx);
         window.render_frame(cx);
         assert_eq!(
-            window.find("conversation-details-tab").focused(),
+            window.find("conversation-messages-tab").focused(),
             Some(true)
         );
         assert_eq!(
             window.find("conversation-messages-tab").selected(),
             Some(true)
         );
-        window.press("enter", cx);
+        assert!(window.try_find("conversation-details-tab").is_none());
+        open_conversation_details(window, cx);
         window.render_frame(cx);
-        assert_eq!(
-            window.find("conversation-details-tab").selected(),
-            Some(true)
-        );
         assert_eq!(
             window.find("conversation-view-panel").label(),
             Some("Details")
@@ -1215,16 +1356,13 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
         let top_bar = window.find("workspace-top-bar").bounds();
         assert!(search.left() >= top_bar.left() && search.right() <= top_bar.right());
         assert!(search.bottom() <= header.top());
-        assert_eq!(
-            window.find("conversation-details-tab").selected(),
-            Some(true)
-        );
+        assert!(window.try_find("conversation-details-tab").is_none());
+        window.find("conversation-details");
         for id in [
             "conversation-messages-tab",
             "conversation-files-tab",
             "conversation-bookmarks-tab",
             "conversation-pins-tab",
-            "conversation-details-tab",
             "room-message-search",
             "room-overflow",
         ] {
@@ -1261,10 +1399,7 @@ fn conversation_tabs_keep_the_draft_and_fit_narrow_windows(cx: &mut TestAppConte
     cx.run_until_parked();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("conversation-details-tab").selected(),
-            Some(true),
-        );
+        window.find("conversation-details");
         window.click("open-channel-navigation", cx);
         window.render_frame(cx);
         window.click(("room", 1usize), cx);
@@ -4671,7 +4806,7 @@ fn moves_public_group_read_receipts_without_broadcasting_local_activity(cx: &mut
     let receipt = |event_id: &str, timestamp_millis| PublicReadReceipt {
         event_id: event_id.into(),
         reader_id: "@bob:example.org".into(),
-        reader_label: "Bob Chen".into(),
+        reader_label: "Avery Pyg".into(),
         timestamp_millis: Some(timestamp_millis),
     };
     let initial = receipt("$first", 1);
@@ -4723,15 +4858,22 @@ fn moves_public_group_read_receipts_without_broadcasting_local_activity(cx: &mut
     })
     .unwrap();
     cx.run_until_parked();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(
-            window.find(("message-read-receipt", 0usize)).label(),
-            Some("Read by Bob Chen")
-        );
-        assert!(window.try_find(("message-read-receipt", 1usize)).is_none());
-    })
-    .unwrap();
+    for width in [1180., 360.] {
+        cx.simulate_window_resize(window, size(px(width), px(780.)));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let receipt = window.find(("message-read-receipt", 0usize));
+            assert_eq!(receipt.label(), Some("Read by Avery Pyg"));
+            let bounds = receipt.bounds();
+            assert!(bounds.size.height >= px(20.));
+            assert!(bounds.right() <= px(width));
+            let next_row = window.find(("message-content", 1usize)).bounds();
+            assert!(bounds.bottom() <= next_row.top());
+            assert!(window.try_find(("message-read-receipt", 1usize)).is_none());
+        })
+        .unwrap();
+    }
 
     release.set(true);
     signal.take().unwrap().wake();
@@ -4743,8 +4885,12 @@ fn moves_public_group_read_receipts_without_broadcasting_local_activity(cx: &mut
             window.render_frame(cx);
             assert!(window.try_find(("message-read-receipt", 0usize)).is_none());
             let receipt = window.find(("message-read-receipt", 1usize));
-            assert_eq!(receipt.label(), Some("Read by Bob Chen"));
-            assert!(receipt.bounds().right() <= px(width));
+            assert_eq!(receipt.label(), Some("Read by Avery Pyg"));
+            let bounds = receipt.bounds();
+            assert!(bounds.size.height >= px(20.));
+            assert!(bounds.right() <= px(width));
+            let composer = window.find("message-composer").bounds();
+            assert!(bounds.bottom() <= composer.top());
         })
         .unwrap();
     }
@@ -4826,17 +4972,19 @@ fn opens_the_full_size_image_and_cancels_its_download_when_closed(cx: &mut TestA
             window.find("attachment-thumbnail-status").label(),
             Some("Open image to preview"),
         );
+        let ready = window.within(("message-content", 0usize));
+        assert!(ready.try_find("attachment-card").is_none());
+        ready.find("save-attachment-$image");
+        let ready_height = ready.find("inline-image-attachment").bounds().size.height;
+        let unavailable = window.within(("message-content", 1usize));
+        unavailable.find("attachment-card");
         assert_eq!(
-            window
-                .within("preview-attachment-$image")
-                .find("attachment-thumbnail")
+            ready_height,
+            unavailable
+                .find("inline-image-attachment")
                 .bounds()
-                .size,
-            window
-                .within("preview-attachment-$unknown-size")
-                .find("attachment-thumbnail")
-                .bounds()
-                .size,
+                .size
+                .height,
         );
     })
     .unwrap();
@@ -4861,12 +5009,14 @@ fn opens_the_full_size_image_and_cancels_its_download_when_closed(cx: &mut TestA
     cx.run_until_parked();
     assert!(cancelled.get());
     open_preview(cx);
+    cx.executor().advance_clock(Duration::from_millis(350));
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
             window.find("attachment-image-preview").label(),
             Some("Preview of diagram.png")
         );
+        assert_image_preview_footer(window);
         window.click("close-attachment-preview", cx);
     })
     .unwrap();
@@ -4891,6 +5041,105 @@ fn opens_the_full_size_image_and_cancels_its_download_when_closed(cx: &mut TestA
             .iter()
             .all(|(room, event)| room == "!studio:example.org" && event == "$image")
     );
+}
+
+fn assert_image_preview_footer(window: &gpui_kit::Window) {
+    let image = window.find("attachment-image-preview").bounds();
+    let footer = window.find("attachment-preview-actions").bounds();
+    let save = window.find("save-previewed-attachment").bounds();
+    let close = window.find("close-attachment-preview").bounds();
+    assert!(image.bottom() <= footer.top());
+    assert!(footer.contains(&save.origin) && save.bottom() <= footer.bottom());
+    assert!(save.right() < close.left() && close.right() <= footer.right());
+    let scale = window.scale_factor();
+    assert!(
+        window.painted_quads().iter().any(|quad| {
+            let paint = quad.bounds.map(|value| px(value.0 / scale));
+            (paint.size.width - save.size.width).abs() <= px(1.)
+                && (paint.size.height - save.size.height).abs() <= px(1.)
+                && paint.contains(&save.center())
+                && quad
+                    .background
+                    .as_solid()
+                    .is_some_and(|color| color.a == 1.)
+        }),
+        "Save image should have an opaque fill"
+    );
+}
+
+#[gpui_kit::test]
+fn narrow_gif_preview_keeps_solid_save_controls_in_light_and_dark(cx: &mut TestAppContext) {
+    let source =
+        room_requests([Box::pin(async { Ok(vec![joined_channel()]) }) as FixtureRoomListFuture]);
+    source.history.borrow_mut().push_back((
+        "!studio:example.org",
+        Box::pin(async {
+            let mut page = RoomHistoryPage::default();
+            page.timeline.messages.push(
+                Message::new("$animated", "Maya", "09:57", "synthetic.gif").with_attachment(
+                    AttachmentInfo::new("synthetic.gif", None).with_kind(AttachmentKind::Image),
+                ),
+            );
+            Ok(page)
+        }),
+    ));
+    for _ in 0..2 {
+        source
+            .downloads
+            .borrow_mut()
+            .push_back(Box::pin(async { Ok(giphy::animated_gif()) }));
+    }
+    let window = open_restored_workspace(cx, source);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("room", 0usize), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.simulate_window_resize(window, size(px(360.), px(570.)));
+    for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        cx.update(|cx| Theme::change(mode, None, cx));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("preview-attachment-$animated", cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(350));
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert_image_preview_footer(window);
+            for _ in 0..12 {
+                if window.find("save-previewed-attachment").focused() == Some(true) {
+                    break;
+                }
+                window.press("tab", cx);
+                window.render_frame(cx);
+            }
+            assert_eq!(
+                window.find("save-previewed-attachment").focused(),
+                Some(true)
+            );
+            window.press("tab", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("close-attachment-preview").focused(),
+                Some(true)
+            );
+            window.press("space", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("attachment-image-preview").is_none());
+        })
+        .unwrap();
+        cx.executor().advance_clock(Duration::from_millis(350));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("attachment-preview-actions").is_none());
+        })
+        .unwrap();
+    }
 }
 
 #[gpui_kit::test]
@@ -4954,7 +5203,11 @@ fn inline_thumbnails_cancel_on_room_switch_and_show_missing_keys_without_hiding_
         assert!(window.try_find("save-attachment-$second-image").is_some());
         let frame = window.find("attachment-thumbnail").bounds();
         let bounds = status.bounds();
-        assert_eq!(frame.size.height, px(160.));
+        assert_eq!(
+            window.find("inline-image-attachment").bounds().size.height,
+            px(160.)
+        );
+        window.find("attachment-card");
         assert!(bounds.left() >= frame.left() && bounds.right() <= frame.right());
         assert!(
             bounds.size.height > px(24.),
@@ -5299,6 +5552,113 @@ fn detailed_message_metadata_remains_available_with_a_compact_header(cx: &mut Te
         );
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+fn formatted_list_leaves_normal_spacing_before_the_next_message(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut html = String::from("<ul>\n");
+    for _ in 0..8 {
+        html.push_str("  <li><p><strong>Fixture update</strong> covers the work scheduled for the next sprint and the checks we plan to finish this week.</p></li>\n");
+    }
+    html.push_str("  <li><p>Last fixture item.</p></li>\n</ul>");
+    let messages = vec![
+        Message::new("$formatted", "Maya", "10:24", "Fixture updates")
+            .with_formatted_body(FormattedMessageBody::from_html(&html)),
+        Message::new("$next", "Jordan", "10:25", "Next fixture message."),
+    ];
+    let presentation = WorkspacePresentation::new(
+        WorkspaceSnapshot::new(
+            "Fixture workspace",
+            vec![Room::new("fixture", "fixture", "", 0, messages)],
+            Some("fixture".into()),
+        )
+        .unwrap(),
+    );
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        presentation,
+        Rc::new(TestAppearanceStore::default()),
+    );
+    for width in [1180., 620., 1180.] {
+        cx.simulate_window_resize(window, size(px(width), px(1020.)));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let bottom = gpui_kit::base::test_support::texts(window)
+                .into_iter()
+                .find(|text| text.text() == "Last fixture item." && text.visible())
+                .expect("last list item should be painted")
+                .bounds()
+                .bottom();
+            let following = window.find(("message-content", 1usize)).bounds().top();
+            let gap = following - bottom;
+            assert!(
+                gap >= px(0.) && gap <= px(24.),
+                "gap at width {width}: {gap:?}"
+            );
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn formatted_headings_and_lists_end_above_the_next_message(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut html = String::new();
+    for team in ["Design", "Documentation", "Operations"] {
+        html.push_str(&format!("<h2>{team}</h2><h3>Last week</h3><ul>"));
+        html.push_str(
+            "<li><strong>Drafted</strong> the example workflow.</li><li>Reviewed notes.</li></ul>",
+        );
+        html.push_str("<h3>This week</h3><ul><li>Check each supported layout against the fixture, including wrapped phrases and compact windows.</li><li>Confirm the next revision.</li></ul>");
+    }
+    html.push_str("<ul><li>Last synthetic bullet.</li></ul>");
+    let presentation = WorkspacePresentation::new(
+        WorkspaceSnapshot::new(
+            "Fixture workspace",
+            vec![Room::new(
+                "fixture",
+                "fixture",
+                "",
+                0,
+                vec![
+                    Message::new("$formatted", "Maya", "10:24", "Fixture updates")
+                        .with_formatted_body(FormattedMessageBody::from_html(&html)),
+                    Message::new("$next", "Jordan", "10:25", "Next fixture message."),
+                ],
+            )],
+            Some("fixture".into()),
+        )
+        .unwrap(),
+    );
+    let window = open_test_workspace(
+        cx,
+        1180.,
+        presentation,
+        Rc::new(TestAppearanceStore::default()),
+    );
+    for width in [1180., 620., 1180.] {
+        cx.simulate_window_resize(window, size(px(width), px(1420.)));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let last_bullet = gpui_kit::base::test_support::texts(window)
+                .into_iter()
+                .find(|text| text.text() == "Last synthetic bullet.")
+                .expect("last list item should be painted");
+            let bottom = last_bullet.bounds().bottom();
+            let following = window.find(("message-content", 1usize)).bounds().top();
+            let gap = following - bottom;
+            assert!(
+                gap >= px(0.) && gap <= px(24.),
+                "gap at width {width}: {gap:?}"
+            );
+            assert!(last_bullet.visible());
+        })
+        .unwrap();
+    }
 }
 
 #[gpui_kit::test]
@@ -6083,6 +6443,11 @@ fn earlier_history_retries_deduplicates_and_preserves_the_visible_row(cx: &mut T
     let room = "!studio:example.org";
     let first = history_fixture_page(30..60, Some("before-30"));
     let mut overlapping = history_fixture_page(24..31, Some("before-24"));
+    overlapping.timeline.messages[0] = history_fixture_message(24).with_formatted_body(
+        FormattedMessageBody::from_html(
+            "<ul>\n  <li><p><strong>Earlier</strong> update.</p></li>\n  <li>Decision and next steps.</li>\n</ul>",
+        ),
+    );
     overlapping
         .timeline
         .messages
@@ -6254,6 +6619,82 @@ fn switching_rooms_and_signing_out_drop_earlier_history_requests(cx: &mut TestAp
     assert!(sign_out.get());
 }
 
+#[gpui_kit::test]
+fn a_sync_gap_discards_retained_history_for_the_affected_room(cx: &mut TestAppContext) {
+    let studio = "!studio:example.org";
+    let other = "!other:example.org";
+    let adapter = room_requests([Box::pin(async move {
+        Ok(vec![
+            joined_channel(),
+            Room::new(other, "other", "", 0, Vec::new()),
+        ])
+    }) as FixtureRoomListFuture]);
+    adapter.history.borrow_mut().extend([
+        (
+            studio,
+            Box::pin(async { Ok(history_fixture_page(0..3, None)) }) as RoomHistoryFuture,
+        ),
+        (
+            other,
+            Box::pin(async { Ok(history_fixture_page(10..13, None)) }),
+        ),
+        (
+            studio,
+            Box::pin(async { Ok(history_fixture_page(30..33, Some("before-30"))) }),
+        ),
+    ]);
+    let released = Rc::new(Cell::new(false));
+    let waiting = Rc::new(Cell::new(None::<Waker>));
+    let ready = released.clone();
+    let waiter = waiting.clone();
+    adapter
+        .updates
+        .borrow_mut()
+        .push_back(Box::pin(poll_fn(move |cx| {
+            if ready.get() {
+                Poll::Ready(Ok(RoomSyncBatch {
+                    history_gaps: vec![studio.into()],
+                    ..RoomSyncBatch::default()
+                }))
+            } else {
+                waiter.set(Some(cx.waker().clone()));
+                Poll::Pending
+            }
+        })));
+    let window = open_restored_workspace(cx, adapter.clone());
+    cx.run_until_parked();
+    for index in [0usize, 1] {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(("room", index), cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    released.set(true);
+    waiting.take().expect("sync is waiting for its gap").wake();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.click(("room", 0usize), cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(adapter.requested_history.borrow().len(), 3);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let painted = gpui_kit::base::test_support::texts(window);
+        assert!(
+            painted
+                .iter()
+                .any(|text| text.text().starts_with("History entry 30"))
+        );
+        assert!(
+            painted
+                .iter()
+                .all(|text| !text.text().starts_with("History entry 0"))
+        );
+    })
+    .unwrap();
+}
+
 fn history_fixture_page(
     indices: std::ops::Range<usize>,
     previous: Option<&str>,
@@ -6344,7 +6785,7 @@ fn live_messages_follow_the_bottom_and_preserve_earlier_reading_position(cx: &mu
             window.render_frame(cx);
             let visible = mounted_message_indices(window, 45);
             assert!(visible.contains(&0));
-            window.click("conversation-details-tab", cx);
+            open_conversation_details(window, cx);
             window.render_frame(cx);
             assert!(window.try_find("timeline").is_none());
             window.click("conversation-messages-tab", cx);
@@ -7165,7 +7606,7 @@ fn keyboard_account_switching_keeps_drafts_and_cancels_the_old_sync(cx: &mut Tes
         window.render_frame(cx);
         window.find_by_label("Message #other");
         *rooms.spaces.borrow_mut() = vec![first_space];
-        window.click("conversation-details-tab", cx);
+        open_conversation_details(window, cx);
         window.render_frame(cx);
         assert!(window.try_find("conversation-details").is_some());
         window.click("workspace-new-message", cx);
@@ -10962,7 +11403,7 @@ fn cached_rooms_remain_readable_until_history_refreshes_on_reconnect(cx: &mut Te
             messages: vec![saved.clone()],
             ..RoomTimeline::default()
         },
-        previous: None,
+        previous: Some("offline-edge".into()),
     };
     let cached_again = cached.clone();
     let reconnect = Rc::new(Cell::new(false));
@@ -11001,8 +11442,26 @@ fn cached_rooms_remain_readable_until_history_refreshes_on_reconnect(cx: &mut Te
             ..RoomSyncBatch::default()
         })
     }));
-    let pages: [(_, RoomHistoryFuture); 4] = [
+    let pages: [(_, RoomHistoryFuture); 5] = [
         ("!studio:example.org", Box::pin(async { Ok(cached) })),
+        (
+            "!studio:example.org",
+            Box::pin(async {
+                Ok(RoomHistoryPage {
+                    source: MatrixDataSource::DeviceCache,
+                    timeline: RoomTimeline {
+                        messages: vec![Message::new(
+                            "$earlier",
+                            "Maya",
+                            "08:40",
+                            "Older cached message",
+                        )],
+                        ..RoomTimeline::default()
+                    },
+                    previous: None,
+                })
+            }),
+        ),
         (
             "!empty:example.org",
             Box::pin(async {
@@ -11052,6 +11511,14 @@ fn cached_rooms_remain_readable_until_history_refreshes_on_reconnect(cx: &mut Te
         window.render_frame(cx);
         assert!(window.try_find("cached-room-history").is_some());
         assert!(window.try_find(("message-content", 0usize)).is_some());
+        window.click("load-earlier-history", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find("cached-room-history");
+        assert_eq!(mounted_message_indices(window, 4), vec![0, 1]);
         window.click(("room", 1usize), cx);
     })
     .unwrap();
@@ -12481,6 +12948,8 @@ struct RoomRequests {
     directory_source: Cell<MatrixDataSource>,
     history: RefCell<VecDeque<(&'static str, RoomHistoryFuture)>>,
     requested_history: RefCell<Vec<(String, RoomHistoryRequest)>>,
+    searches: RefCell<VecDeque<ConversationSearchFuture>>,
+    requested_searches: RefCell<Vec<(String, String, Option<String>)>>,
     participants: RefCell<VecDeque<(&'static str, RoomMentionTargetsFuture)>>,
     sends: RefCell<VecDeque<SendTextFuture>>,
     uploads: RefCell<VecDeque<SendAttachmentFuture>>,
@@ -12498,6 +12967,7 @@ struct RoomRequests {
     message_permalink_requests:
         RefCell<VecDeque<(&'static str, &'static str, MessagePermalinkFuture)>>,
     pin_requests: RefCell<VecDeque<(Vec<String>, ReferencedMessagesFuture)>>,
+    context_requests: RefCell<VecDeque<(&'static str, MessageContextFuture)>>,
     thread_requests: RefCell<VecDeque<(&'static str, Option<&'static str>, MessageThreadFuture)>>,
     pin_changes: RefCell<VecDeque<(&'static str, bool, PinChangeFuture)>>,
     favorites: RefCell<VecDeque<(&'static str, bool, RoomFavoriteFuture)>>,
@@ -12520,6 +12990,23 @@ struct RoomRequests {
 }
 
 impl RoomAccess for RoomRequests {
+    fn search_conversation(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        query: String,
+        next: Option<String>,
+    ) -> ConversationSearchFuture {
+        assert!(self.expected_accounts.borrow().contains(&account));
+        self.requested_searches
+            .borrow_mut()
+            .push((room_id, query, next));
+        self.searches
+            .borrow_mut()
+            .pop_front()
+            .expect("expected a conversation search request")
+    }
+
     fn message_permalink(
         &self,
         account: AuthenticatedAccount,
@@ -12571,6 +13058,23 @@ impl RoomAccess for RoomRequests {
             .pop_front()
             .expect("expected a pinned message request");
         assert_eq!(event_ids, expected_ids);
+        result
+    }
+
+    fn load_message_context(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        event_id: String,
+    ) -> MessageContextFuture {
+        assert!(self.expected_accounts.borrow().contains(&account));
+        assert_eq!(room_id, "!studio:example.org");
+        let (expected_id, result) = self
+            .context_requests
+            .borrow_mut()
+            .pop_front()
+            .expect("expected a message context request");
+        assert_eq!(event_id, expected_id);
         result
     }
 
@@ -12832,6 +13336,8 @@ fn room_requests(requests: impl IntoIterator<Item = FixtureRoomListFuture>) -> R
         directory_source: Cell::default(),
         history: RefCell::default(),
         requested_history: RefCell::default(),
+        searches: RefCell::default(),
+        requested_searches: RefCell::default(),
         participants: RefCell::default(),
         sends: RefCell::default(),
         uploads: RefCell::default(),
@@ -12848,6 +13354,7 @@ fn room_requests(requests: impl IntoIterator<Item = FixtureRoomListFuture>) -> R
         updates: RefCell::default(),
         message_permalink_requests: RefCell::default(),
         pin_requests: RefCell::default(),
+        context_requests: RefCell::default(),
         thread_requests: RefCell::default(),
         pin_changes: RefCell::default(),
         favorites: RefCell::default(),

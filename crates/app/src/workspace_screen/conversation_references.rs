@@ -210,32 +210,26 @@ impl WorkspaceScreen {
                     .rounded(px(radius::MD))
                     .border_1()
                     .border_color(rgb(palette.border));
-                let remove = account.as_ref().and_then(|account| {
-                    let target = MessageActionTarget {
-                        account: account.clone(),
-                        room_id: room_id.clone(),
-                        message_id: id.clone(),
-                    };
-                    match source {
-                        MessageReferenceSource::Pins if room.can_manage_pins() => {
-                            Some(self.unpin_message_button(target, cx))
-                        }
-                        MessageReferenceSource::Bookmarks => {
-                            Some(self.remove_bookmark_button(target, cx))
-                        }
-                        MessageReferenceSource::Pins => None,
+                let target = account.as_ref().map(|account| MessageActionTarget {
+                    account: account.clone(),
+                    room_id: room_id.clone(),
+                    message_id: id.clone(),
+                });
+                let remove = target.clone().and_then(|target| match source {
+                    MessageReferenceSource::Pins if room.can_manage_pins() => {
+                        Some(self.unpin_message_button(target, cx))
                     }
+                    MessageReferenceSource::Bookmarks => {
+                        Some(self.remove_bookmark_button(target, cx))
+                    }
+                    MessageReferenceSource::Pins => None,
                 });
                 if let Some(message) = message {
-                    let copy = account
-                        .as_ref()
-                        .filter(|_| id.starts_with('$') && !message.is_redacted())
-                        .map(|account| {
-                            let target = MessageActionTarget {
-                                account: account.clone(),
-                                room_id: room_id.clone(),
-                                message_id: id.clone(),
-                            };
+                    let available = target.filter(|_| !message.is_redacted());
+                    let copy = available
+                        .clone()
+                        .filter(|_| id.starts_with('$'))
+                        .map(|target| {
                             Button::new(format!("copy-referenced-message-link:{id}"))
                                 .ghost()
                                 .compact()
@@ -257,27 +251,15 @@ impl WorkspaceScreen {
                         },
                         MessageRowAccessories::default(),
                     ));
-                    let reveal =
-                        original
-                            .is_some_and(|message| !message.is_redacted())
-                            .then(|| {
-                                let id = id.clone();
-                                let room_id = room_id.clone();
-                                let account = account.clone();
-                                Button::new(format!("{}:{id}", labels.reveal_id))
-                                    .ghost()
-                                    .compact()
-                                    .label("View in conversation")
-                                    .on_click(cx.listener(move |screen, _, window, cx| {
-                                        if screen.is_selected_conversation(
-                                            account.as_ref(),
-                                            &room_id,
-                                            cx,
-                                        ) {
-                                            screen.reveal_message(id.clone(), window, cx);
-                                        }
-                                    }))
-                            });
+                    let reveal = available.map(|target| {
+                        Button::new(format!("{}:{id}", labels.reveal_id))
+                            .ghost()
+                            .compact()
+                            .label("View in conversation")
+                            .on_click(cx.listener(move |screen, _, window, cx| {
+                                screen.reveal_message_reference(target.clone(), window, cx);
+                            }))
+                    });
                     if reveal.is_some() || copy.is_some() || remove.is_some() {
                         row = row.child(
                             div()

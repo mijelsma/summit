@@ -132,6 +132,7 @@ pub(crate) fn conversation_sidebar(
         .flex_shrink_0()
         .flex()
         .flex_col()
+        .pb(px(space::SM))
         .bg(rgb(palette.nav_sidebar))
         .text_color(rgb(palette.nav_text))
         .child(

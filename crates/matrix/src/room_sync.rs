@@ -80,6 +80,7 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
     let mut pin_updates = BTreeMap::new();
     let mut favorite_updates = BTreeMap::new();
     let mut timelines = Vec::new();
+    let mut history_gaps = Vec::new();
     let mut read_updates = Vec::new();
     let mut typing_updates = Vec::new();
     let mut message_alerts = Vec::new();
@@ -113,6 +114,9 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
             }
         }
         if !room.is_space() {
+            if joined.timeline.limited {
+                history_gaps.push(room_id.to_string());
+            }
             read_updates.push(RoomReadUpdate {
                 room_id: room_id.to_string(),
                 state: project_room_read_state(&room).await,
@@ -171,6 +175,7 @@ pub(crate) async fn sync_room_updates(client: Client) -> Result<RoomSyncBatch, R
         pin_updates,
         favorite_updates,
         timelines,
+        history_gaps,
         read_updates,
         typing_updates,
         message_alerts,

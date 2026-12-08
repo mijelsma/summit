@@ -72,12 +72,6 @@ impl ConversationView {
                 "Pins",
                 IconName::Pin,
             ),
-            (
-                Some(Self::Details),
-                "conversation-details-tab",
-                "Details",
-                IconName::FileText,
-            ),
         ];
         Tabs::new("conversation-views")
             .h(px(dimension::CONVERSATION_TABS))

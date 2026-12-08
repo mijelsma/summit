@@ -4,7 +4,7 @@ use gpui_kit::{
     IntoElement, ObjectFit, RenderImage, Role, TestSupportExt as _, div, img, prelude::*, px, rgb,
 };
 
-use crate::design::tokens::{color::Palette, dimension, radius, space, typography};
+use crate::design::tokens::{color::Palette, radius, space, typography};
 
 pub(crate) enum ImageThumbnailContent {
     Ready(Arc<RenderImage>),
@@ -19,9 +19,7 @@ pub(crate) fn image_thumbnail_frame(
     div()
         .id("attachment-thumbnail")
         .test_support()
-        .w_full()
-        .max_w(px(dimension::IMAGE_THUMBNAIL_WIDTH))
-        .h(px(dimension::IMAGE_THUMBNAIL_HEIGHT))
+        .size_full()
         .flex()
         .items_center()
         .justify_center()

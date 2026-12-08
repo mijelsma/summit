@@ -3,31 +3,35 @@ use std::{future::Future, pin::Pin};
 use matrix_sdk::{Client, SendOutsideWasm};
 use matrix_workspace_core::{
     AuthenticatedAccount, ChannelCreationError, ChannelCreationFuture, ChannelJoinError,
-    ChannelJoinFuture, DirectChatError, DirectChatFuture, DownloadAttachmentError,
-    DownloadAttachmentFuture, EditMessageError, EditMessageFuture, GroupCreationError,
-    GroupCreationFuture, InvitationError, InvitationFuture, InvitationResponse, MarkRoomReadError,
-    MarkRoomReadFuture, MessagePermalinkError, MessagePermalinkFuture, MessageReferenceError,
-    MessageReferenceSource, MessageThreadFuture, OutgoingAttachment, OutgoingMessageEdit,
-    OutgoingMessageRedaction, OutgoingReaction, OutgoingText, PinChangeError, PinChangeFuture,
-    ReactionError, ReactionFuture, RedactMessageError, RedactMessageFuture,
-    ReferencedMessagesFuture, RoomAccess, RoomDirectoryError, RoomDirectoryFuture,
-    RoomFavoriteError, RoomFavoriteFuture, RoomHistoryError, RoomHistoryFuture, RoomHistoryRequest,
-    RoomMentionTargetsError, RoomMentionTargetsFuture, RoomSyncError, RoomSyncFuture,
-    SendAttachmentError, SendAttachmentFuture, SendTextError, SendTextFuture, TypingNoticeError,
-    TypingNoticeFuture,
+    ChannelJoinFuture, ConversationSearchError, ConversationSearchFuture, DirectChatError,
+    DirectChatFuture, DownloadAttachmentError, DownloadAttachmentFuture, EditMessageError,
+    EditMessageFuture, GroupCreationError, GroupCreationFuture, InvitationError, InvitationFuture,
+    InvitationResponse, MarkRoomReadError, MarkRoomReadFuture, MessageContextFuture,
+    MessagePermalinkError, MessagePermalinkFuture, MessageReferenceError, MessageReferenceSource,
+    MessageThreadFuture, OutgoingAttachment, OutgoingMessageEdit, OutgoingMessageRedaction,
+    OutgoingReaction, OutgoingText, PinChangeError, PinChangeFuture, ReactionError, ReactionFuture,
+    RedactMessageError, RedactMessageFuture, ReferencedMessagesFuture, RoomAccess,
+    RoomDirectoryError, RoomDirectoryFuture, RoomFavoriteError, RoomFavoriteFuture,
+    RoomHistoryError, RoomHistoryFuture, RoomHistoryRequest, RoomMentionTargetsError,
+    RoomMentionTargetsFuture, RoomSyncError, RoomSyncFuture, SendAttachmentError,
+    SendAttachmentFuture, SendTextError, SendTextFuture, TypingNoticeError, TypingNoticeFuture,
 };
 
+#[cfg(not(target_family = "wasm"))]
+use super::select_active_client;
 use super::{MatrixAccountSession, active_client};
 use crate::{
-    create_channel::create_channel, create_group::create_group, direct_chat::open_direct_chat,
+    conversation_search::search_conversation, create_channel::create_channel,
+    create_group::create_group, direct_chat::open_direct_chat,
     download_attachment::download_attachment, edit_message::edit_message,
-    join_channel::join_channel, message_permalink::message_permalink,
-    message_references::load_message_references, message_thread::load_message_thread,
-    redact_message::redact_message, room_directory::load_room_directory,
-    room_favorites::set_room_favorite, room_history::load_room_history,
-    room_invitations::respond_to_invitation, room_mention_targets::load_room_mention_targets,
-    room_pins::set_message_pinned, room_read::mark_room_read, room_sync::sync_room_updates,
-    room_typing::set_typing, sdk_operation::run_sdk_operation, send_attachment::send_attachment,
+    join_channel::join_channel, message_context::load_message_context,
+    message_permalink::message_permalink, message_references::load_message_references,
+    message_thread::load_message_thread, redact_message::redact_message,
+    room_directory::load_room_directory, room_favorites::set_room_favorite,
+    room_history::load_room_history, room_invitations::respond_to_invitation,
+    room_mention_targets::load_room_mention_targets, room_pins::set_message_pinned,
+    room_read::mark_room_read, room_sync::sync_room_updates, room_typing::set_typing,
+    sdk_operation::run_sdk_operation, send_attachment::send_attachment,
     send_reaction::send_reaction, send_text::send_text,
 };
 
@@ -66,6 +70,21 @@ impl RoomAccess for MatrixAccountSession {
             RoomHistoryError::RoomUnavailable,
             RoomHistoryError::RequestFailed,
             move |client, _| load_room_history(client, room_id, request),
+        )
+    }
+
+    fn search_conversation(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        query: String,
+        next: Option<String>,
+    ) -> ConversationSearchFuture {
+        self.run_room_operation(
+            account,
+            ConversationSearchError::RoomUnavailable,
+            ConversationSearchError::RequestFailed,
+            move |client, _| search_conversation(client, room_id, query, next),
         )
     }
 
@@ -130,6 +149,20 @@ impl RoomAccess for MatrixAccountSession {
             RoomMentionTargetsError::RoomUnavailable,
             RoomMentionTargetsError::RequestFailed,
             move |client, _| async move { load_room_mention_targets(client, &room_id).await },
+        )
+    }
+
+    fn load_message_context(
+        &self,
+        account: AuthenticatedAccount,
+        room_id: String,
+        event_id: String,
+    ) -> MessageContextFuture {
+        self.run_room_operation(
+            account,
+            MessageReferenceError::Unavailable,
+            MessageReferenceError::RequestFailed,
+            move |client, _| async move { load_message_context(client, &room_id, &event_id).await },
         )
     }
 
@@ -226,11 +259,22 @@ impl RoomAccess for MatrixAccountSession {
     }
 
     fn sync_room_updates(&self, account: AuthenticatedAccount) -> RoomSyncFuture {
+        #[cfg(not(target_family = "wasm"))]
+        let active = self.authenticated_client.clone();
         self.run_room_operation(
             account,
             RoomSyncError::SessionChanged,
             RoomSyncError::Unavailable,
-            |client, _| sync_room_updates(client),
+            move |client, _account| async move {
+                let batch = sync_room_updates(client.clone()).await?;
+                #[cfg(not(target_family = "wasm"))]
+                select_active_client(&active, &_account, |active| {
+                    if let Ok(mut index) = active.history_index.try_lock() {
+                        index.start(active.client());
+                    }
+                });
+                Ok(batch)
+            },
         )
     }
 

@@ -112,6 +112,7 @@ pub(super) fn assemble_mac_bundle(
         "CFBundleShortVersionString": version.split(['-', '+']).next().unwrap_or(version),
         "CFBundleVersion": version,
         "NSHighResolutionCapable": true,
+        "NSMicrophoneUsageDescription": "Summit uses the microphone when you check your input level.",
     });
     if let MacBundleSigning::Release(release) = &signing {
         info["CFBundleVersion"] = json!(release.build_number.to_string());
@@ -132,7 +133,18 @@ pub(super) fn assemble_mac_bundle(
     match signing {
         MacBundleSigning::Release(release) => {
             embed_sparkle(&contents, release)?;
-            sign_for_distribution(bundle, &release.developer_id)?;
+            let entitlements = tempfile::tempdir()?;
+            let permissions = entitlements.path().join("media-entitlements.plist");
+            fs::write(
+                &permissions,
+                concat!(
+                    r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+                    r#"<plist version="1.0"><dict>"#,
+                    "<key>com.apple.security.device.audio-input</key><true/>",
+                    "</dict></plist>",
+                ),
+            )?;
+            sign_for_distribution(bundle, &release.developer_id, Some(&permissions))?;
         }
         MacBundleSigning::Development(identity) => run_command(
             "sign macOS development bundle",
@@ -183,33 +195,38 @@ fn embed_sparkle(contents: &Path, release: &MacReleaseConfiguration) -> Result<(
             .arg(&framework),
     )?;
     let version = framework.join("Versions/B");
-    sign_for_distribution(&version.join("Autoupdate"), &release.developer_id)?;
-    sign_for_distribution(&version.join("Updater.app"), &release.developer_id)?;
+    sign_for_distribution(&version.join("Autoupdate"), &release.developer_id, None)?;
+    sign_for_distribution(&version.join("Updater.app"), &release.developer_id, None)?;
     let services = version.join("XPCServices");
     if services.is_dir() {
         for entry in fs::read_dir(services)? {
             let bundle = entry?.path();
             if bundle.extension().is_some_and(|ext| ext == "xpc") {
-                sign_for_distribution(&bundle, &release.developer_id)?;
+                sign_for_distribution(&bundle, &release.developer_id, None)?;
             }
         }
     }
-    sign_for_distribution(&framework, &release.developer_id)
+    sign_for_distribution(&framework, &release.developer_id, None)
 }
 
-fn sign_for_distribution(path: &Path, identity: &str) -> Result<(), Box<dyn Error>> {
-    run_command(
-        "sign macOS distribution code",
-        Command::new("codesign")
-            .args([
-                "--force",
-                "--timestamp",
-                "--preserve-metadata=entitlements",
-                "--options",
-                "runtime",
-                "--sign",
-                identity,
-            ])
-            .arg(path),
-    )
+fn sign_for_distribution(
+    path: &Path,
+    identity: &str,
+    entitlements: Option<&Path>,
+) -> Result<(), Box<dyn Error>> {
+    let mut command = Command::new("codesign");
+    command.args([
+        "--force",
+        "--timestamp",
+        "--options",
+        "runtime",
+        "--sign",
+        identity,
+    ]);
+    if let Some(entitlements) = entitlements {
+        command.arg("--entitlements").arg(entitlements);
+    } else {
+        command.arg("--preserve-metadata=entitlements");
+    }
+    run_command("sign macOS distribution code", command.arg(path))
 }

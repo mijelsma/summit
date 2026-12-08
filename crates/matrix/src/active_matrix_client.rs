@@ -9,6 +9,9 @@ pub(crate) struct ActiveMatrixClient {
     pub(crate) persistent: PersistentMatrixClient,
     pub(crate) store_id: String,
     pub(crate) verification_inbox: VerificationInbox,
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) history_index:
+        Arc<tokio::sync::Mutex<crate::encrypted_history_index::EncryptedHistoryIndex>>,
     pub(crate) notification_settings: Arc<OnceCell<NotificationSettings>>,
 }
 
@@ -20,6 +23,8 @@ impl ActiveMatrixClient {
             persistent,
             store_id,
             verification_inbox,
+            #[cfg(not(target_family = "wasm"))]
+            history_index: Arc::default(),
             notification_settings: Arc::default(),
         }
     }

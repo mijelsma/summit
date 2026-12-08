@@ -78,6 +78,20 @@ notification rule. Use the avatar’s Notifications menu to pause or resume
 alerts. **Appearance** saves Light, Dark or System on this device. Controls for
 upcoming features are disabled.
 
+### Search messages in a conversation
+
+Open the search button in the conversation header and submit a search term.
+Results include older messages available to your account. Scroll through the
+results to load more, and select a message to open it in context.
+
+Summit searches unencrypted conversations on the Matrix homeserver. Summit
+Desktop searches encrypted conversations in an encrypted local index. On a
+fresh install, available encrypted history becomes searchable as Summit
+downloads and decrypts it in the background. Use Desktop to search encrypted
+messages. Clear local message history to remove the local index.
+
+### GIFs
+
 To search for animated GIFs, open **Preferences → Messages & media**, enable
 online GIF search, and save your own [GIPHY API key](https://developers.giphy.com/).
 Summit ships without a key and starts with online GIF search disabled. The

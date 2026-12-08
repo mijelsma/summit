@@ -1,6 +1,8 @@
 #![cfg_attr(target_family = "wasm", no_main)]
 
 #[cfg(target_family = "wasm")]
+mod browser_call_devices;
+#[cfg(target_family = "wasm")]
 mod browser_message_alerts;
 #[cfg(target_family = "wasm")]
 mod browser_notification_audio;
@@ -18,6 +20,8 @@ mod macos_notification_dock;
 mod macos_updates;
 #[cfg(any(test, target_family = "wasm", target_os = "macos"))]
 mod message_alert_preferences;
+#[cfg(not(target_family = "wasm"))]
+mod native_call_devices;
 #[cfg(not(target_family = "wasm"))]
 mod native_preference_file;
 #[cfg(not(target_family = "wasm"))]
@@ -109,8 +113,12 @@ fn run(launch: LaunchOptions) {
                 }
                 RunMode::Preview => {
                     let appearance_store = Rc::new(WorkspacePreferencesStore::new(cx));
+                    let call_devices = call_device_backend(cx);
                     let workspace = gpui_kit::open_window(window_options, cx, |window, cx| {
-                        cx.new(|cx| WorkspaceScreen::preview(appearance_store, window, cx))
+                        cx.new(|cx| {
+                            WorkspaceScreen::preview(appearance_store.clone(), window, cx)
+                                .with_call_devices(call_devices, appearance_store, cx)
+                        })
                     })
                     .expect("failed to open the workspace preview");
                     connect_preferences_menu(workspace, cx);
@@ -121,6 +129,7 @@ fn run(launch: LaunchOptions) {
                         Some(account_session.clone()
                             as Rc<dyn matrix_workspace_core::SsoAuthenticator>);
                     let appearance_store = Rc::new(WorkspacePreferencesStore::new(cx));
+                    let call_devices = call_device_backend(cx);
                     let workspace = WorkspaceSnapshot::new("Matrix Workspace", Vec::new(), None)
                         .expect("an empty workspace is valid");
                     let opened = gpui_kit::open_window(window_options, cx, |window, cx| {
@@ -161,7 +170,8 @@ fn run(launch: LaunchOptions) {
                             )
                             .with_navigation_preferences(appearance_store.clone(), cx)
                             .with_typing_indicator_preferences(appearance_store.clone(), cx)
-                            .with_home_unread_dot_preferences(appearance_store, cx)
+                            .with_home_unread_dot_preferences(appearance_store.clone(), cx)
+                            .with_call_devices(call_devices, appearance_store, cx)
                             .with_gif_integration(
                                 Rc::new(matrix_workspace_matrix::GiphyIntegration::default()),
                                 window,
@@ -177,6 +187,18 @@ fn run(launch: LaunchOptions) {
             }
             cx.activate(true);
         });
+}
+
+#[cfg(target_family = "wasm")]
+fn call_device_backend(_: &App) -> Rc<dyn matrix_workspace_core::CallDeviceBackend> {
+    Rc::new(browser_call_devices::BrowserCallDevices)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn call_device_backend(cx: &App) -> Rc<dyn matrix_workspace_core::CallDeviceBackend> {
+    Rc::new(native_call_devices::NativeCallDevices(
+        cx.background_executor().clone(),
+    ))
 }
 
 fn connect_preferences_menu(

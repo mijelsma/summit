@@ -12,15 +12,14 @@ use gpui_kit::{
 use matrix_workspace_core::{AttachmentKind, DownloadAttachmentError, Message};
 
 use super::{
-    WorkspaceScreen,
-    attachment_thumbnail::{AUTO_THUMBNAIL_FILE_LIMIT, AttachmentThumbnail},
+    WorkspaceScreen, attachment_thumbnail::AttachmentThumbnail,
     message_actions::MessageActionTarget,
 };
 use crate::{
     attachment_destination::choose_attachment_destination,
     design::{
-        components::{ImageThumbnailContent, attachment_card, image_thumbnail_frame},
-        tokens::{color::Palette, dimension, space, typography},
+        components::attachment_card,
+        tokens::{color::Palette, space, typography},
     },
 };
 
@@ -53,81 +52,58 @@ impl WorkspaceScreen {
         } else {
             format!("Save {}", file.name())
         };
-        let preview = (file.kind() == AttachmentKind::Image).then(|| {
-            let target = target.clone();
-            let preview_target = target.clone();
-            let trigger = Button::new(SharedString::from(format!(
-                "preview-attachment-{}",
-                message.id
-            )))
-            .ghost()
-            .w_full()
-            .max_w(px(dimension::IMAGE_THUMBNAIL_WIDTH))
-            .h(px(dimension::IMAGE_THUMBNAIL_HEIGHT))
-            .px(px(0.))
-            .disabled(busy)
-            .tooltip("Preview image")
-            .accessibility_label(format!("Preview {}", file.name()))
-            .on_click(cx.listener(move |screen, _, window, cx| {
-                screen.open_attachment_preview(preview_target.clone(), window, cx);
-            }));
-            let filename = file.name().to_owned();
-            if file
-                .size()
-                .is_some_and(|bytes| bytes <= AUTO_THUMBNAIL_FILE_LIMIT)
-            {
-                AttachmentThumbnail {
-                    target,
-                    source: live.source.clone(),
-                    filename,
-                    palette,
-                    trigger,
-                }
-                .into_any_element()
-            } else {
-                trigger
-                    .child(image_thumbnail_frame(
-                        ImageThumbnailContent::Status("Open image to preview"),
-                        filename,
-                        palette,
-                    ))
-                    .into_any_element()
-            }
-        });
+        let save_target = target.clone();
+        let save = Button::new(SharedString::from(format!(
+            "save-attachment-{}",
+            message.id
+        )))
+        .ghost()
+        .compact()
+        .icon(IconName::Download)
+        .loading(saving_this)
+        .disabled(busy)
+        .tooltip("Save attachment")
+        .accessibility_label(label)
+        .on_click(cx.listener(move |screen, _, window, cx| {
+            screen.save_message_attachment(save_target.clone(), window, cx);
+        }));
+        if file.kind() != AttachmentKind::Image {
+            return Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::XS))
+                    .min_w(px(0.))
+                    .child(attachment_card(file, palette))
+                    .child(save)
+                    .into_any_element(),
+            );
+        }
+
+        let preview_target = target.clone();
+        let trigger = Button::new(SharedString::from(format!(
+            "preview-attachment-{}",
+            message.id
+        )))
+        .ghost()
+        .w_full()
+        .px(px(0.))
+        .disabled(busy)
+        .tooltip("Preview image")
+        .accessibility_label(format!("Preview {}", file.name()))
+        .on_click(cx.listener(move |screen, _, window, cx| {
+            screen.open_attachment_preview(preview_target.clone(), window, cx);
+        }));
         Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(space::XS))
-                .min_w(px(0.))
-                .children(preview)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(space::XS))
-                        .min_w(px(0.))
-                        .child(attachment_card(file, palette))
-                        .child(
-                            Button::new(SharedString::from(format!(
-                                "save-attachment-{}",
-                                message.id
-                            )))
-                            .ghost()
-                            .compact()
-                            .icon(IconName::Download)
-                            .loading(saving_this)
-                            .disabled(busy)
-                            .tooltip("Save attachment")
-                            .accessibility_label(label)
-                            .on_click(cx.listener(
-                                move |screen, _, window, cx| {
-                                    screen.save_message_attachment(target.clone(), window, cx);
-                                },
-                            )),
-                        ),
-                )
-                .into_any_element(),
+            AttachmentThumbnail {
+                target,
+                source: live.source.clone(),
+                file: file.clone(),
+                palette,
+                trigger,
+                save,
+            }
+            .into_any_element(),
         )
     }
 

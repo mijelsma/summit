@@ -1844,3 +1844,119 @@ fn navigation_preferences_reorder_hide_and_restore_the_workspace_tabs(cx: &mut T
     cx.run_until_parked();
     assert!(!store.current.get().icons_only);
 }
+
+#[gpui_kit::test]
+fn call_device_checks_use_saved_input_and_release_on_preferences_close(cx: &mut TestAppContext) {
+    use matrix_workspace_core::{
+        CallDevice, CallDeviceBackend, CallDeviceCheck, CallDeviceFuture, CallDeviceInventory,
+        CallDeviceKind, CallDevicePreferences, CallDeviceSample,
+    };
+
+    #[derive(Default)]
+    struct DeviceBackend {
+        opened: Rc<RefCell<Vec<Option<String>>>>,
+        live: Rc<Cell<bool>>,
+    }
+    struct DeviceCheck(Rc<Cell<bool>>);
+    impl Drop for DeviceCheck {
+        fn drop(&mut self) {
+            self.0.set(false);
+        }
+    }
+    impl CallDeviceCheck for DeviceCheck {
+        fn sample(
+            &mut self,
+        ) -> Result<Option<CallDeviceSample>, matrix_workspace_core::CallDeviceError> {
+            Ok(Some(CallDeviceSample::Microphone(0.5)))
+        }
+    }
+    impl CallDeviceBackend for DeviceBackend {
+        fn devices(&self) -> CallDeviceFuture<CallDeviceInventory> {
+            Box::pin(async {
+                Ok(CallDeviceInventory {
+                    devices: vec![CallDevice {
+                        kind: CallDeviceKind::Microphone,
+                        id: "usb".into(),
+                        label: "USB microphone".into(),
+                    }],
+                    can_select_speaker: false,
+                    can_preview_camera: false,
+                })
+            })
+        }
+
+        fn check(
+            &self,
+            kind: CallDeviceKind,
+            id: Option<String>,
+        ) -> CallDeviceFuture<Box<dyn CallDeviceCheck>> {
+            assert_eq!(kind, CallDeviceKind::Microphone);
+            self.opened.borrow_mut().push(id);
+            let live = self.live.clone();
+            Box::pin(async move {
+                live.set(true);
+                Ok(Box::new(DeviceCheck(live)) as Box<dyn CallDeviceCheck>)
+            })
+        }
+    }
+
+    struct DeviceDefaults;
+    impl LocalPreferenceStore<CallDevicePreferences> for DeviceDefaults {
+        fn load_local(&self) -> LocalPreferenceFuture<CallDevicePreferences> {
+            Box::pin(async {
+                let mut defaults = CallDevicePreferences::default();
+                defaults.select(CallDeviceKind::Microphone, Some("usb".into()));
+                defaults
+            })
+        }
+
+        fn save_local(&self, _: CallDevicePreferences) -> LocalPreferenceFuture<bool> {
+            Box::pin(async { true })
+        }
+    }
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let backend = Rc::new(DeviceBackend::default());
+    let (window, _) = cx.update(|cx| {
+        gpui_kit::open_window(window_options(1180., 780.), cx, |window, cx| {
+            cx.new(|cx| {
+                WorkspaceScreen::preview(Rc::new(TestAppearanceStore::default()), window, cx)
+                    .with_call_devices(backend.clone(), Rc::new(DeviceDefaults), cx)
+            })
+        })
+        .unwrap()
+    });
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-audio-and-video", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(backend.opened.borrow().is_empty());
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("av-speaker").is_none());
+        assert!(window.try_find("av-camera-preview").is_none());
+        window.click("av-microphone-check", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(&*backend.opened.borrow(), &[Some("usb".into())]);
+    assert!(backend.live.get());
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Microphone input level, 50 percent");
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!backend.live.get());
+}

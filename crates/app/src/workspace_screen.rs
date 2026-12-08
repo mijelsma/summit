@@ -2,6 +2,7 @@ mod attachment_delivery;
 mod attachment_download;
 mod attachment_preview;
 mod attachment_thumbnail;
+mod call_device_controls;
 mod composer_emoji;
 mod composer_mentions;
 mod conversation_bookmarks;
@@ -21,6 +22,7 @@ mod history_recovery_dialog;
 mod live_rooms;
 mod message_actions;
 mod message_alert_history;
+mod message_context;
 mod message_delete_dialog;
 mod message_delivery;
 mod message_edit_dialog;
@@ -96,6 +98,7 @@ use workspace_reload::WorkspaceReload;
 
 pub struct WorkspaceScreen {
     appearance: Entity<AppearanceSettings>,
+    call_devices: Option<call_device_controls::CallDeviceServices>,
     navigation_settings: Entity<LocalPreferenceSettings<NavigationPreferences>>,
     typing_indicator: Entity<LocalPreferenceSettings<TypingIndicatorVisibility>>,
     _typing_indicator_changes: Subscription,
@@ -240,6 +243,24 @@ impl WorkspaceScreen {
         self
     }
 
+    pub fn with_call_devices(
+        mut self,
+        backend: Rc<dyn matrix_workspace_core::CallDeviceBackend>,
+        store: Rc<dyn LocalPreferenceStore<matrix_workspace_core::CallDevicePreferences>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let settings = cx.new(|cx| {
+            let mut settings = LocalPreferenceSettings::default();
+            settings.restore(store, cx);
+            settings
+        });
+        self.call_devices = Some(call_device_controls::CallDeviceServices {
+            backend,
+            defaults: settings,
+        });
+        self
+    }
+
     pub fn preview(
         appearance_store: Rc<dyn AppearancePreferenceStore>,
         window: &mut Window,
@@ -361,6 +382,7 @@ impl WorkspaceScreen {
 
         Self {
             appearance,
+            call_devices: None,
             navigation_settings,
             typing_indicator,
             _typing_indicator_changes: typing_indicator_changes,
@@ -448,14 +470,19 @@ impl WorkspaceScreen {
         self.load_bookmarks(cx);
         self.message_link_copy = Default::default();
         self.message_pin_change = Default::default();
-        if let Some(live) = &mut self.live_rooms {
-            live.history.clear_selection();
+        let restored_scroll = self.live_rooms.as_mut().and_then(|live| {
+            let scroll = live.history.select(
+                previous_room.as_deref(),
+                &room_id,
+                self.timeline_scroll.clone(),
+            );
             live.mention_picker = None;
             // A file selection belongs to this visit to the conversation.
             live.clear_attachment_transfers();
             live.read_progress = read_progress::ReadProgress::Idle;
             live.typing = typing_presence::TypingPresence::default();
-        }
+            scroll
+        });
 
         let previous_draft = self.composer_draft(cx);
         let draft = self.drafts.switch(previous_room, previous_draft, &room_id);
@@ -470,7 +497,13 @@ impl WorkspaceScreen {
             );
             state.set_placeholder(placeholder, window, cx);
         });
-        self.load_room_history(RoomHistoryRequest::Recent, window, cx);
+        if let Some(scroll) = restored_scroll {
+            self.timeline_scroll = scroll;
+            self.retain_timeline_bottom(cx);
+            self.schedule_read_to_bottom(window, cx);
+        } else {
+            self.load_room_history(RoomHistoryRequest::Recent, window, cx);
+        }
         self.restore_saved_draft(window, cx);
         self.narrow_navigation.set_open(false, window, cx);
         cx.notify();
@@ -490,6 +523,12 @@ impl WorkspaceScreen {
     ) {
         if self.conversation_view == view {
             return;
+        }
+        if self.conversation_view == ConversationView::FilesAndLinks
+            && let Some(live) = &mut self.live_rooms
+        {
+            live.history
+                .stop_browsing(room_history::EarlierHistorySurface::SharedItems);
         }
         self.conversation_view = view;
         self.conversation_references = Default::default();
@@ -542,8 +581,8 @@ impl WorkspaceScreen {
         narrow: bool,
         timeline_width: Pixels,
         palette: color::Palette,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let timeline = if self.live_rooms.is_some() {
             self.render_room_history(narrow, timeline_width, palette, window, cx)
@@ -595,8 +634,8 @@ impl WorkspaceScreen {
         narrow: bool,
         timeline_width: Pixels,
         palette: color::Palette,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         let (live_timeline, messages) = self.timeline_source(cx);
         let avatar_source = self.conversation_avatars(cx);
@@ -615,18 +654,25 @@ impl WorkspaceScreen {
         } else {
             &self.preview_timeline_layouts[&room_id]
         };
-        let layout = cache.prepare(
+        let (layout, prepend_height) = cache.prepare(
             TimelineLayoutKey {
                 read_state,
                 width: timeline_width,
                 narrow,
                 font: window.text_style().font(),
+                rem_size: window.rem_size(),
             },
             live_timeline,
             messages,
             &message_extras,
             window,
+            cx,
         );
+        if prepend_height != px(0.) {
+            let mut offset = self.timeline_scroll.offset();
+            offset.y = offset.y.min(px(0.)) - prepend_height;
+            self.timeline_scroll.set_offset(offset);
+        }
         let content_height = layout.height;
         div()
             .id("timeline")
@@ -673,6 +719,7 @@ impl WorkspaceScreen {
                                     return screen.render_earlier_history(
                                         palette,
                                         cx.weak_entity(),
+                                        room_history::EarlierHistorySurface::Timeline,
                                         None,
                                         cx,
                                     );
@@ -706,7 +753,7 @@ impl WorkspaceScreen {
                                     MessageRowAccessories {
                                         author_photo,
                                         action: screen
-                                            .message_actions(message, narrow, palette, cx),
+                                            .message_actions(message, narrow, palette, window, cx),
                                         reply: screen.message_reply_reference(message, palette, cx),
                                         reaction_chips: screen
                                             .message_reaction_chips(message, palette, cx),
@@ -1174,9 +1221,12 @@ impl Render for WorkspaceScreen {
                             .flex()
                             .flex_col()
                             .when(selected_room.is_some(), |panel| {
-                                panel
-                                    .role(Role::TabPanel)
-                                    .aria_label(conversation_view.label())
+                                let role = if conversation_view == ConversationView::Details {
+                                    Role::Group
+                                } else {
+                                    Role::TabPanel
+                                };
+                                panel.role(role).aria_label(conversation_view.label())
                             })
                             .child(match selected_room {
                                 Some(room) if conversation_view == ConversationView::Details => {
@@ -1320,6 +1370,7 @@ fn timeline_message_height(
     width: Pixels,
     has_reactions: bool,
     layout: &TimelineRowLayout,
+    rich_body_height: Option<Pixels>,
     window: &Window,
 ) -> Pixels {
     let has_accessories = has_reactions
@@ -1331,17 +1382,20 @@ fn timeline_message_height(
     } else {
         0.
     };
-    let measured_lines = layout.measure_plain_lines(message, narrow, width, window);
-    px(timeline_row_height(
+    let body_height = rich_body_height.or_else(|| {
+        layout
+            .measure_plain_lines(message, narrow, width, window)
+            .map(|lines| px(lines as f32 * dimension::MESSAGE_LINE))
+    });
+    let row_height = timeline_row_height(
         message,
         narrow,
         width,
         has_accessories,
         layout.header,
-        measured_lines,
-    ) + reply_height)
-        + layout.divider_height()
-        + layout.read_receipt_height()
+        body_height,
+    );
+    px(row_height + reply_height) + layout.divider_height() + layout.read_receipt_height()
 }
 
 fn timeline_row_height(
@@ -1350,7 +1404,7 @@ fn timeline_row_height(
     width: Pixels,
     has_accessories: bool,
     header: MessageHeader,
-    measured_lines: Option<usize>,
+    body_height: Option<Pixels>,
 ) -> f32 {
     let decoration = if has_accessories {
         dimension::MESSAGE_ACCESSORIES
@@ -1358,56 +1412,32 @@ fn timeline_row_height(
         0.
     };
     if let Some(attachment) = message.attachment() {
-        let thumbnail_height = if attachment.kind() == matrix_workspace_core::AttachmentKind::Image
+        let attachment_height = if attachment.kind() == matrix_workspace_core::AttachmentKind::Image
         {
-            dimension::IMAGE_THUMBNAIL_HEIGHT + crate::design::tokens::space::XS
+            dimension::IMAGE_THUMBNAIL_HEIGHT
         } else {
-            0.
+            dimension::ATTACHMENT_CARD_HEIGHT
         };
         return dimension::MESSAGE_ROW_MIN - dimension::MESSAGE_LINE
-            + dimension::ATTACHMENT_CARD_HEIGHT
-            + thumbnail_height
+            + attachment_height
             + decoration;
     }
-    let body_width = f32::from(message_body_width(narrow, width, header));
-    let body_capacity = (body_width / (typography::BODY * 0.53)).floor().max(1.) as usize;
-    let wrapped_lines = |length: usize| length.div_ceil(body_capacity).max(1);
-    let lines: usize = measured_lines.unwrap_or_else(|| {
-        message.formatted_body().map_or_else(
-            || {
-                message
-                    .body()
-                    .split('\n')
-                    .map(|line| wrapped_lines(line.chars().count()))
-                    .sum()
-            },
-            |formatted| {
-                let text = formatted
-                    .line_lengths()
-                    .iter()
-                    .copied()
-                    .map(wrapped_lines)
-                    .sum::<usize>();
-                // Fenced code measures in explicit lines; wide lines scroll
-                // inside the block rather than making the timeline row taller.
-                text + formatted.code_line_count()
-            },
-        )
+    let body_height = body_height.unwrap_or_else(|| {
+        let width = f32::from(message_body_width(narrow, width, header));
+        let capacity = (width / (typography::BODY * 0.53)).floor().max(1.) as usize;
+        let lines: usize = message
+            .body()
+            .split('\n')
+            .map(|line| line.chars().count().div_ceil(capacity).max(1))
+            .sum();
+        px(lines as f32 * dimension::MESSAGE_LINE)
     });
     let base_height = match header {
         MessageHeader::Full => dimension::MESSAGE_ROW_MIN,
         MessageHeader::Continuation if narrow => dimension::MESSAGE_ACTION + 2.,
         MessageHeader::Continuation => dimension::MESSAGE_CONTINUATION_MIN,
     };
-    let height =
-        base_height + (lines.saturating_sub(1) as f32 * dimension::MESSAGE_LINE) + decoration;
-    if let Some(formatted) = message.formatted_body() {
-        height
-            + formatted.code_block_count() as f32 * dimension::MESSAGE_CODE_FRAME
-            + formatted.block_count().saturating_sub(1) as f32 * dimension::MESSAGE_BLOCK_GAP
-    } else {
-        height
-    }
+    base_height + (f32::from(body_height) - dimension::MESSAGE_LINE).max(0.) + decoration
 }
 
 #[cfg(test)]
@@ -1505,36 +1535,6 @@ mod tests {
             timeline_row_height(&message, false, px(868.), false, MessageHeader::Full, None),
             dimension::MESSAGE_ROW_MIN + 6. * dimension::MESSAGE_LINE
         );
-    }
-
-    #[test]
-    fn formatted_rows_make_space_for_rich_blocks_even_with_a_short_plain_fallback() {
-        let plain = Message::new("one", "Maya", "09:12", "Status");
-        let formatted = plain.clone().with_formatted_body(
-            matrix_workspace_core::FormattedMessageBody::from_html(
-                "<p>Status</p><pre><code>let ready = true;\nready;</code></pre>",
-            ),
-        );
-        assert!(
-            timeline_row_height(&formatted, true, px(360.), false, MessageHeader::Full, None)
-                >= timeline_row_height(&plain, true, px(360.), false, MessageHeader::Full, None)
-                    + 2. * dimension::MESSAGE_LINE
-                    + dimension::MESSAGE_CODE_FRAME
-        );
-    }
-
-    #[test]
-    fn long_code_lines_do_not_add_timeline_height_at_narrow_widths() {
-        let code = "x".repeat(130);
-        let html = format!("<pre><code>{code}</code></pre><p>After the code block.</p>");
-        let message = Message::new("one", "Maya", "09:12", &code).with_formatted_body(
-            matrix_workspace_core::FormattedMessageBody::from_html(&html),
-        );
-        let narrow_height =
-            timeline_row_height(&message, true, px(360.), false, MessageHeader::Full, None);
-        let desktop_height =
-            timeline_row_height(&message, false, px(850.), false, MessageHeader::Full, None);
-        assert_eq!(narrow_height, desktop_height);
     }
 
     #[test]

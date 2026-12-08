@@ -1,7 +1,7 @@
 use matrix_workspace_core::{
     AppearancePreference, AppearancePreferenceStore, AppearanceStorageFuture,
-    AppearanceStorageUnavailable, HomeUnreadDot, LocalPreferenceFuture, LocalPreferenceStore,
-    NavigationPreferences, TypingIndicatorVisibility,
+    AppearanceStorageUnavailable, CallDevicePreferences, HomeUnreadDot, LocalPreferenceFuture,
+    LocalPreferenceStore, NavigationPreferences, TypingIndicatorVisibility,
 };
 
 use crate::browser_storage::local_storage;
@@ -89,6 +89,17 @@ impl LocalPreferenceStore<HomeUnreadDot> for WorkspacePreferencesStore {
     }
 }
 
+impl LocalPreferenceStore<CallDevicePreferences> for WorkspacePreferencesStore {
+    fn load_local(&self) -> LocalPreferenceFuture<CallDevicePreferences> {
+        self.load_value(CALL_DEVICES_KEY, CallDevicePreferences::from_storage)
+    }
+
+    fn save_local(&self, preferences: CallDevicePreferences) -> LocalPreferenceFuture<bool> {
+        self.save_value(CALL_DEVICES_KEY, preferences.storage_value())
+    }
+}
+
+const CALL_DEVICES_KEY: &str = "matrix-workspace-client.call-devices";
 const HOME_UNREAD_DOT_KEY: &str = "matrix-workspace-client.home-unread-dot";
 
 const TYPING_INDICATOR_KEY: &str = "matrix-workspace-client.typing-indicator";

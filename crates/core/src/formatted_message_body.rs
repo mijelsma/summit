@@ -1,4 +1,4 @@
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use ruma_html::{
     ElementAttributesSchemes, Html, ListBehavior, NodeRef, PropertiesNames, SanitizerConfig,
@@ -80,20 +80,16 @@ static SANITIZER: LazyLock<SanitizerConfig> = LazyLock::new(|| {
 /// Matrix formatted text restricted to the application's supported markup.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FormattedMessageBody {
-    html: String,
-    line_lengths: Vec<usize>,
+    html: Arc<str>,
     links: Vec<String>,
     excerpt: Option<String>,
-    code_line_count: usize,
-    block_count: usize,
-    code_block_count: usize,
 }
 
 impl FormattedMessageBody {
     pub fn from_html(html: &str) -> Option<Self> {
         let parsed = Html::parse(html);
         parsed.sanitize_with(&SANITIZER);
-        let mut layout = MarkupLayout::default();
+        let mut layout = MarkupText::default();
         for node in parsed.children() {
             layout.visit(node, false);
         }
@@ -101,27 +97,20 @@ impl FormattedMessageBody {
         if visible.is_empty() && layout.code.trim().is_empty() {
             return None;
         }
+        let excerpt = message_excerpt(if visible.is_empty() {
+            &layout.code
+        } else {
+            visible
+        });
         Some(Self {
-            html: parsed.to_string(),
-            line_lengths: visible.lines().map(|line| line.chars().count()).collect(),
+            html: parsed.to_string().into(),
             links: layout.links,
-            excerpt: message_excerpt(if visible.is_empty() {
-                &layout.code
-            } else {
-                visible
-            }),
-            code_line_count: layout.code.lines().count(),
-            block_count: layout.block_count,
-            code_block_count: layout.code_block_count,
+            excerpt,
         })
     }
 
     pub fn html(&self) -> &str {
         &self.html
-    }
-
-    pub fn line_lengths(&self) -> &[usize] {
-        &self.line_lengths
     }
 
     pub fn links(&self) -> &[String] {
@@ -130,18 +119,6 @@ impl FormattedMessageBody {
 
     pub(crate) fn excerpt(&self) -> Option<&str> {
         self.excerpt.as_deref()
-    }
-
-    pub fn code_line_count(&self) -> usize {
-        self.code_line_count
-    }
-
-    pub fn block_count(&self) -> usize {
-        self.block_count
-    }
-
-    pub fn code_block_count(&self) -> usize {
-        self.code_block_count
     }
 }
 
@@ -155,18 +132,16 @@ pub fn is_message_link(url: &str) -> bool {
 }
 
 #[derive(Default)]
-struct MarkupLayout {
+struct MarkupText {
     text: String,
     code: String,
     links: Vec<String>,
-    block_count: usize,
-    code_block_count: usize,
 }
 
-impl MarkupLayout {
+impl MarkupText {
     fn visit(&mut self, node: NodeRef, in_code: bool) {
         if let Some(text) = node.as_text() {
-            self.visible(in_code).push_str(text.borrow().as_ref());
+            self.visible(in_code).push_str(&text.borrow());
             return;
         }
         let Some(element) = node.as_element() else {
@@ -174,7 +149,6 @@ impl MarkupLayout {
         };
         let tag = element.name.local.as_ref();
         let in_code = in_code || tag == "pre";
-        self.code_block_count += usize::from(tag == "pre");
         if tag == "a" {
             element.attrs.borrow_mut().retain(|attribute| {
                 if attribute.name.local.as_ref() != "href" {
@@ -202,21 +176,20 @@ impl MarkupLayout {
                 | "h6"
                 | "hr"
                 | "li"
+                | "ol"
                 | "p"
                 | "pre"
                 | "tr"
+                | "ul"
         );
-        if tag == "br" {
-            self.visible(in_code).push('\n');
-        } else if is_block {
-            self.block_count += 1;
-            finish_line(self.visible(in_code));
+        if tag == "br" || is_block {
+            self.finish_line(in_code);
         }
         for child in node.children() {
             self.visit(child, in_code);
         }
         if is_block {
-            finish_line(self.visible(in_code));
+            self.finish_line(in_code);
         }
     }
 
@@ -227,11 +200,12 @@ impl MarkupLayout {
             &mut self.text
         }
     }
-}
 
-fn finish_line(visible: &mut String) {
-    if !visible.is_empty() && !visible.ends_with('\n') {
-        visible.push('\n');
+    fn finish_line(&mut self, in_code: bool) {
+        let visible = self.visible(in_code);
+        if !visible.is_empty() && !visible.ends_with('\n') {
+            visible.push('\n');
+        }
     }
 }
 
@@ -307,14 +281,11 @@ mod tests {
     }
 
     #[test]
-    fn records_visible_lines_for_paragraphs_and_code() {
+    fn separates_blocks_and_explicit_breaks_in_the_excerpt() {
         let formatted = FormattedMessageBody::from_html(
-            "<p>Fix <code>this</code><br>today.</p><pre><code>one\ntwo</code></pre>",
+            "<h2>Notes</h2><ul><li>One <b>two</b></li><li>Next<br>line</li></ul><pre><code>not part of the text excerpt</code></pre>",
         )
-        .expect("formatted message");
-        assert_eq!(formatted.line_lengths(), &[8, 6]);
-        assert_eq!(formatted.code_line_count(), 2);
-        assert_eq!(formatted.block_count(), 2);
-        assert_eq!(formatted.code_block_count(), 1);
+        .unwrap();
+        assert_eq!(formatted.excerpt(), Some("Notes One two Next line"));
     }
 }

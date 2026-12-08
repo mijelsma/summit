@@ -26,6 +26,7 @@ impl RenderOnce for SidebarSpaceRow {
             SharedString::from(format!("sidebar-space-focus:{id}")),
             self.scroll,
             self.index,
+            false,
             window,
             cx,
         );

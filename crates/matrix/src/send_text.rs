@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use matrix_sdk::{
     Client, Room,
     room::reply::{EnforceThread, Reply, ReplyError},
@@ -92,7 +94,8 @@ pub(crate) async fn outgoing_message_content(
     RoomMessageEventContentWithoutRelation,
     Option<FormattedMessageBody>,
 ) {
-    let formatted = FormattedBody::markdown(body)
+    let markdown = markdown_with_first_heading_space(body);
+    let formatted = FormattedBody::markdown(&markdown)
         .and_then(|formatted| FormattedMessageBody::from_html(&formatted.body));
     let content = match &formatted {
         Some(formatted) => RoomMessageEventContent::text_html(body, formatted.html()),
@@ -100,7 +103,7 @@ pub(crate) async fn outgoing_message_content(
     };
     let mut mentions = Mentions::new();
     let mut room_mention_requested = false;
-    for mention in MessageMention::in_markdown(body) {
+    for mention in MessageMention::in_markdown(&markdown) {
         match mention.target {
             MentionTarget::Room(room_id) => {
                 room_mention_requested |= room_id == room.room_id().as_str();
@@ -130,4 +133,17 @@ pub(crate) async fn outgoing_message_content(
         RoomMessageEventContentWithoutRelation::from(content).add_mentions(mentions),
         formatted,
     )
+}
+
+// Pasted headings can contain a non-breaking space after the marker.
+// CommonMark needs an ASCII separator. Keep the Matrix plain body verbatim.
+fn markdown_with_first_heading_space(body: &str) -> Cow<'_, str> {
+    let after_marker = body.trim_start_matches('#');
+    let marker_len = body.len() - after_marker.len();
+    if (1..=6).contains(&marker_len)
+        && let Some(title) = after_marker.strip_prefix(['\u{00a0}', '\u{202f}'])
+    {
+        return Cow::Owned(format!("{} {title}", &body[..marker_len]));
+    }
+    Cow::Borrowed(body)
 }
