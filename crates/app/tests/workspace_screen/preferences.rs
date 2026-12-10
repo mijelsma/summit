@@ -1848,39 +1848,56 @@ fn navigation_preferences_reorder_hide_and_restore_the_workspace_tabs(cx: &mut T
 #[gpui_kit::test]
 fn call_device_checks_use_saved_input_and_release_on_preferences_close(cx: &mut TestAppContext) {
     use matrix_workspace_core::{
-        CallDevice, CallDeviceBackend, CallDeviceCheck, CallDeviceFuture, CallDeviceInventory,
-        CallDeviceKind, CallDevicePreferences, CallDeviceSample,
+        CallDevice, CallDeviceBackend, CallDeviceCheck, CallDeviceError, CallDeviceFuture,
+        CallDeviceInventory, CallDeviceKind, CallDevicePreferences, CallDeviceSample,
     };
 
     #[derive(Default)]
     struct DeviceBackend {
-        opened: Rc<RefCell<Vec<Option<String>>>>,
+        opened: RefCell<Vec<(CallDeviceKind, Option<String>)>>,
         live: Rc<Cell<bool>>,
+        deny_camera: Cell<bool>,
     }
-    struct DeviceCheck(Rc<Cell<bool>>);
+    struct DeviceCheck {
+        live: Rc<Cell<bool>>,
+        kind: CallDeviceKind,
+    }
     impl Drop for DeviceCheck {
         fn drop(&mut self) {
-            self.0.set(false);
+            self.live.set(false);
         }
     }
     impl CallDeviceCheck for DeviceCheck {
-        fn sample(
-            &mut self,
-        ) -> Result<Option<CallDeviceSample>, matrix_workspace_core::CallDeviceError> {
-            Ok(Some(CallDeviceSample::Microphone(0.5)))
+        fn sample(&mut self) -> Result<Option<CallDeviceSample>, CallDeviceError> {
+            Ok(Some(if self.kind == CallDeviceKind::Camera {
+                CallDeviceSample::Camera {
+                    width: 16,
+                    height: 9,
+                    rgba: [90, 40, 125, 255].repeat(16 * 9),
+                }
+            } else {
+                CallDeviceSample::Microphone(0.5)
+            }))
         }
     }
     impl CallDeviceBackend for DeviceBackend {
         fn devices(&self) -> CallDeviceFuture<CallDeviceInventory> {
             Box::pin(async {
                 Ok(CallDeviceInventory {
-                    devices: vec![CallDevice {
-                        kind: CallDeviceKind::Microphone,
-                        id: "usb".into(),
-                        label: "USB microphone".into(),
-                    }],
+                    devices: vec![
+                        CallDevice {
+                            kind: CallDeviceKind::Microphone,
+                            id: "usb-mic".into(),
+                            label: "USB microphone".into(),
+                        },
+                        CallDevice {
+                            kind: CallDeviceKind::Camera,
+                            id: "usb-camera".into(),
+                            label: "USB camera".into(),
+                        },
+                    ],
                     can_select_speaker: false,
-                    can_preview_camera: false,
+                    can_preview_camera: true,
                 })
             })
         }
@@ -1890,12 +1907,15 @@ fn call_device_checks_use_saved_input_and_release_on_preferences_close(cx: &mut 
             kind: CallDeviceKind,
             id: Option<String>,
         ) -> CallDeviceFuture<Box<dyn CallDeviceCheck>> {
-            assert_eq!(kind, CallDeviceKind::Microphone);
-            self.opened.borrow_mut().push(id);
+            self.opened.borrow_mut().push((kind, id));
+            let denied = kind == CallDeviceKind::Camera && self.deny_camera.replace(false);
             let live = self.live.clone();
             Box::pin(async move {
+                if denied {
+                    return Err(CallDeviceError::PermissionDenied);
+                }
                 live.set(true);
-                Ok(Box::new(DeviceCheck(live)) as Box<dyn CallDeviceCheck>)
+                Ok(Box::new(DeviceCheck { live, kind }) as Box<dyn CallDeviceCheck>)
             })
         }
     }
@@ -1905,7 +1925,8 @@ fn call_device_checks_use_saved_input_and_release_on_preferences_close(cx: &mut 
         fn load_local(&self) -> LocalPreferenceFuture<CallDevicePreferences> {
             Box::pin(async {
                 let mut defaults = CallDevicePreferences::default();
-                defaults.select(CallDeviceKind::Microphone, Some("usb".into()));
+                defaults.select(CallDeviceKind::Microphone, Some("usb-mic".into()));
+                defaults.select(CallDeviceKind::Camera, Some("usb-camera".into()));
                 defaults
             })
         }
@@ -1943,17 +1964,79 @@ fn call_device_checks_use_saved_input_and_release_on_preferences_close(cx: &mut 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("av-speaker").is_none());
-        assert!(window.try_find("av-camera-preview").is_none());
+        assert!(window.try_find("av-camera-frame").is_none());
         window.click("av-microphone-check", cx);
     })
     .unwrap();
     cx.run_until_parked();
-    assert_eq!(&*backend.opened.borrow(), &[Some("usb".into())]);
+    assert_eq!(
+        &*backend.opened.borrow(),
+        &[(CallDeviceKind::Microphone, Some("usb-mic".into()))]
+    );
     assert!(backend.live.get());
 
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.find_by_label("Microphone input level, 50 percent");
+        window.press("escape", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!backend.live.get());
+
+    backend.deny_camera.set(true);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("workspace-preferences", cx);
+        window.render_frame(cx);
+        window.click("preferences-category-audio-and-video", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("av-camera-preview", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!backend.live.get());
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.find_by_label("Allow access in your device or browser settings and try again.");
+        assert!(window.try_find("av-camera-frame").is_none());
+        window.click("av-camera-preview", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(backend.live.get());
+    assert_eq!(
+        backend.opened.borrow().last(),
+        Some(&(CallDeviceKind::Camera, Some("usb-camera".into())))
+    );
+
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find_by_label("Live camera preview").visible());
+        window.click("av-camera-preview", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!backend.live.get());
+
+    cx.simulate_window_resize(window, size(px(460.), px(780.)));
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("av-camera-frame").is_none());
+        window.click("av-camera-preview", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let frame = window.find("av-camera-frame");
+        assert!(frame.visible());
+        assert!(frame.bounds().right() <= px(460.));
         window.press("escape", cx);
     })
     .unwrap();
