@@ -196,7 +196,7 @@ fn call_device_backend(_: &App) -> Rc<dyn matrix_workspace_core::CallDeviceBacke
 
 #[cfg(not(target_family = "wasm"))]
 fn call_device_backend(cx: &App) -> Rc<dyn matrix_workspace_core::CallDeviceBackend> {
-    Rc::new(native_call_devices::NativeCallDevices(
+    Rc::new(native_call_devices::NativeCallDevices::new(
         cx.background_executor().clone(),
     ))
 }

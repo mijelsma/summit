@@ -47,7 +47,7 @@ pub(super) struct CallDeviceControls {
     check: Option<(CallDeviceKind, Task<()>)>,
     capture: Option<Box<dyn CallDeviceCheck>>,
     check_generation: u64,
-    error: Option<&'static str>,
+    error: Option<(CallDeviceKind, &'static str)>,
     inventory_error: bool,
     level: f32,
     preview: Option<Arc<RenderImage>>,
@@ -95,8 +95,8 @@ impl CallDeviceControls {
 
     pub(super) fn stop_check(&mut self, cx: &mut Context<Self>) {
         self.check_generation += 1;
-        // Release the device immediately, even if a platform timer has yet to
-        // poll the cancelled sampling task.
+        // Drop the capture independently of the sampling task so native
+        // shutdown can begin without waiting for the next sample.
         self.capture = None;
         self.check = None;
         self.level = 0.;
@@ -139,7 +139,7 @@ impl CallDeviceControls {
                         true
                     }
                     Err(error) => {
-                        controls.check_failed(error, cx);
+                        controls.check_failed(kind, error, cx);
                         false
                     }
                 }
@@ -148,7 +148,7 @@ impl CallDeviceControls {
                 return;
             }
             while entity
-                .update(cx, |controls, cx| controls.sample(generation, cx))
+                .update(cx, |controls, cx| controls.sample(kind, generation, cx))
                 .unwrap_or_default()
             {
                 executor.timer(Duration::from_millis(100)).await;
@@ -157,7 +157,7 @@ impl CallDeviceControls {
         self.check = Some((kind, task));
     }
 
-    fn sample(&mut self, generation: u64, cx: &mut Context<Self>) -> bool {
+    fn sample(&mut self, kind: CallDeviceKind, generation: u64, cx: &mut Context<Self>) -> bool {
         if self.check_generation != generation {
             return false;
         }
@@ -168,16 +168,21 @@ impl CallDeviceControls {
             Ok(Some(sample)) => self.update_sample(sample, cx),
             Ok(None) => {}
             Err(error) => {
-                self.check_failed(error, cx);
+                self.check_failed(kind, error, cx);
                 return false;
             }
         }
         true
     }
 
-    fn check_failed(&mut self, error: CallDeviceError, cx: &mut Context<Self>) {
+    fn check_failed(
+        &mut self,
+        kind: CallDeviceKind,
+        error: CallDeviceError,
+        cx: &mut Context<Self>,
+    ) {
         self.stop_check(cx);
-        self.error = Some(match error {
+        let message = match error {
             CallDeviceError::PermissionDenied => {
                 "Allow access in your device or browser settings and try again."
             }
@@ -187,7 +192,8 @@ impl CallDeviceControls {
             CallDeviceError::Unavailable => {
                 "Couldn’t open the device. Check whether another app is using it and try again."
             }
-        });
+        };
+        self.error = Some((kind, message));
     }
 
     fn update_sample(&mut self, sample: CallDeviceSample, cx: &mut Context<Self>) {
@@ -352,6 +358,17 @@ impl Render for CallDeviceControls {
             .as_ref()
             .is_some_and(|devices| devices.can_select_speaker);
         let save_failed = self.defaults.read(cx).save_failed;
+        let device_error = |kind| {
+            self.error
+                .filter(|(failed, _)| *failed == kind)
+                .map(|(_, message)| {
+                    hint(message, palette)
+                        .id("av-device-error")
+                        .test_support()
+                        .role(Role::Alert)
+                        .aria_label(message)
+                })
+        };
         div()
             .flex()
             .flex_col()
@@ -368,15 +385,22 @@ impl Render for CallDeviceControls {
                             palette,
                         ))
                     })
+                    .children(device_error(Camera))
                     .children(self.preview.as_ref().map(|preview| {
-                        img(preview.clone())
-                            .object_fit(ObjectFit::Contain)
+                        div()
                             .id("av-camera-frame")
                             .test_support()
+                            .role(Role::Image)
+                            .aria_label("Live camera preview")
                             .aspect_ratio(16. / 9.)
                             .w_full()
                             .max_w(px(dimension::PREFERENCES_CAMERA_PREVIEW_WIDTH))
-                            .rounded(px(radius::MD))
+                            .child(
+                                img(preview.clone())
+                                    .object_fit(ObjectFit::Contain)
+                                    .size_full()
+                                    .rounded(px(radius::MD)),
+                            )
                     })),
             )
             .child(divider(palette))
@@ -384,6 +408,7 @@ impl Render for CallDeviceControls {
                 section("Microphone")
                     .child(self.device_picker(Microphone, palette, cx))
                     .child(self.check_button(Microphone, cx))
+                    .children(device_error(Microphone))
                     .child(self.meter(palette)),
             )
             .child(divider(palette))
@@ -392,7 +417,6 @@ impl Render for CallDeviceControls {
             } else {
                 hint("Uses the system audio output.", palette).into_any_element()
             }))
-            .children(self.error.map(|error| hint(error, palette)))
             .when(self.inventory_error, |layout| {
                 layout.child(hint("Couldn’t list devices.", palette))
             })

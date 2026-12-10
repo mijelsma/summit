@@ -12,32 +12,44 @@ use matrix_workspace_core::{
     CallDevice, CallDeviceBackend, CallDeviceCheck, CallDeviceError, CallDeviceFuture,
     CallDeviceInventory, CallDeviceKind, CallDeviceSample,
 };
+#[cfg(not(target_os = "macos"))]
 use nokhwa::utils::CameraIndex;
 
-pub(crate) struct NativeCallDevices(pub BackgroundExecutor);
+#[cfg(target_os = "macos")]
+#[path = "macos_camera.rs"]
+mod macos_camera;
+
+pub(crate) struct NativeCallDevices {
+    executor: BackgroundExecutor,
+    #[cfg(target_os = "macos")]
+    camera: macos_camera::MacCamera,
+}
+
+impl NativeCallDevices {
+    pub(crate) fn new(executor: BackgroundExecutor) -> Self {
+        Self {
+            executor,
+            #[cfg(target_os = "macos")]
+            camera: macos_camera::MacCamera::default(),
+        }
+    }
+}
 
 impl CallDeviceBackend for NativeCallDevices {
     fn devices(&self) -> CallDeviceFuture<CallDeviceInventory> {
-        Box::pin(self.0.spawn(async {
+        Box::pin(self.executor.spawn(async {
             let host = cpal::default_host();
             let microphones = host.input_devices().ok().into_iter().flatten();
             let speakers = host.output_devices().ok().into_iter().flatten();
-            let cameras = nokhwa::native_api_backend()
-                .and_then(|backend| nokhwa::query(backend).ok())
-                .unwrap_or_default();
             let devices = microphones
                 .filter_map(|device| audio_device(device, CallDeviceKind::Microphone))
                 .chain(speakers.filter_map(|device| audio_device(device, CallDeviceKind::Speaker)))
-                .chain(cameras.into_iter().map(|camera| CallDevice {
-                    kind: CallDeviceKind::Camera,
-                    id: camera_id(&camera),
-                    label: camera.human_name(),
-                }))
+                .chain(camera_devices())
                 .collect();
             Ok(CallDeviceInventory {
                 devices,
                 can_select_speaker: true,
-                can_preview_camera: false,
+                can_preview_camera: cfg!(target_os = "macos"),
             })
         }))
     }
@@ -47,7 +59,11 @@ impl CallDeviceBackend for NativeCallDevices {
         input: CallDeviceKind,
         id: Option<String>,
     ) -> CallDeviceFuture<Box<dyn CallDeviceCheck>> {
-        let worker = self.0.spawn(async move {
+        #[cfg(target_os = "macos")]
+        if input == CallDeviceKind::Camera {
+            return self.camera.check(id);
+        }
+        let worker = self.executor.spawn(async move {
             if input != CallDeviceKind::Microphone {
                 return Err(CallDeviceError::Unavailable);
             }
@@ -57,16 +73,23 @@ impl CallDeviceBackend for NativeCallDevices {
     }
 }
 
-fn camera_id(camera: &nokhwa::utils::CameraInfo) -> String {
-    // AVFoundation's unique ID survives changes to the order of attached cameras.
-    #[cfg(target_os = "macos")]
-    if !camera.misc().is_empty() {
-        return format!("avfoundation:{}", camera.misc());
-    }
-    match camera.index() {
-        CameraIndex::Index(id) => format!("index:{id}"),
-        CameraIndex::String(id) => format!("path:{id}"),
-    }
+#[cfg(target_os = "macos")]
+use macos_camera::camera_devices;
+
+#[cfg(not(target_os = "macos"))]
+fn camera_devices() -> impl Iterator<Item = CallDevice> {
+    nokhwa::native_api_backend()
+        .and_then(|backend| nokhwa::query(backend).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|camera| CallDevice {
+            kind: CallDeviceKind::Camera,
+            id: match camera.index() {
+                CameraIndex::Index(id) => format!("index:{id}"),
+                CameraIndex::String(id) => format!("path:{id}"),
+            },
+            label: camera.human_name(),
+        })
 }
 
 fn audio_device(device: Device, kind: CallDeviceKind) -> Option<CallDevice> {

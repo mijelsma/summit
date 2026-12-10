@@ -112,6 +112,7 @@ pub(super) fn assemble_mac_bundle(
         "CFBundleShortVersionString": version.split(['-', '+']).next().unwrap_or(version),
         "CFBundleVersion": version,
         "NSHighResolutionCapable": true,
+        "NSCameraUsageDescription": include_str!("../../crates/shell/assets/macos/camera-usage.txt").trim(),
         "NSMicrophoneUsageDescription": "Summit uses the microphone when you check your input level.",
     });
     if let MacBundleSigning::Release(release) = &signing {
@@ -140,6 +141,7 @@ pub(super) fn assemble_mac_bundle(
                 concat!(
                     r#"<?xml version="1.0" encoding="UTF-8"?>"#,
                     r#"<plist version="1.0"><dict>"#,
+                    "<key>com.apple.security.device.camera</key><true/>",
                     "<key>com.apple.security.device.audio-input</key><true/>",
                     "</dict></plist>",
                 ),
