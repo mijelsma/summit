@@ -1,5 +1,6 @@
 use std::{
     sync::{Arc, Mutex, TryLockError},
+    thread,
     time::Duration,
 };
 
@@ -44,27 +45,7 @@ impl MacCamera {
         Box::pin(async move {
             let selector = camera_selector(id.as_deref())?;
             let system = CameraSystem::new();
-            match system
-                .permission_status(&BackendId::AV_FOUNDATION)
-                .map_err(camera_error)?
-            {
-                PermissionStatus::Authorized => {}
-                PermissionStatus::NotDetermined => {
-                    // This library waits synchronously for macOS inside its async API.
-                    let handle = tokio::runtime::Handle::current();
-                    let request = system.clone();
-                    let granted = task::spawn_blocking(move || {
-                        handle.block_on(request.request_permission(&BackendId::AV_FOUNDATION))
-                    })
-                    .await
-                    .map_err(|_| CallDeviceError::Unavailable)?
-                    .map_err(camera_error)?;
-                    if !granted {
-                        return Err(CallDeviceError::PermissionDenied);
-                    }
-                }
-                _ => return Err(CallDeviceError::PermissionDenied),
-            }
+            ensure_permission(&system, capture.clone()).await?;
 
             let (stop, mut stopped) = oneshot::channel();
             let latest = LatestSample::default();
@@ -87,6 +68,45 @@ impl MacCamera {
                 latest,
             }) as Box<dyn CallDeviceCheck>)
         })
+    }
+}
+
+async fn ensure_permission(
+    system: &CameraSystem,
+    capture: Arc<tokio::sync::Mutex<()>>,
+) -> Result<(), CallDeviceError> {
+    let active = capture.lock_owned().await;
+    match system
+        .permission_status(&BackendId::AV_FOUNDATION)
+        .map_err(camera_error)?
+    {
+        PermissionStatus::Authorized => Ok(()),
+        PermissionStatus::NotDetermined => {
+            // The async library call blocks until macOS answers. A detached thread
+            // keeps app shutdown independent of the prompt and serializes retries.
+            let (send, reply) = oneshot::channel();
+            let handle = tokio::runtime::Handle::current();
+            let system = system.clone();
+            thread::Builder::new()
+                .name("summit-camera-permission".into())
+                .spawn(move || {
+                    let _active = active;
+                    let result =
+                        handle.block_on(system.request_permission(&BackendId::AV_FOUNDATION));
+                    let _ = send.send(result);
+                })
+                .map_err(|_| CallDeviceError::Unavailable)?;
+            if reply
+                .await
+                .map_err(|_| CallDeviceError::Unavailable)?
+                .map_err(camera_error)?
+            {
+                Ok(())
+            } else {
+                Err(CallDeviceError::PermissionDenied)
+            }
+        }
+        _ => Err(CallDeviceError::PermissionDenied),
     }
 }
 
